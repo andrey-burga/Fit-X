@@ -1,10 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { UserAvatar } from '../layout/UserAvatar';
 import { formatUserRoleLabel } from '../../utils/roleDisplay';
 import { authBridge } from '../../services/catalystClient';
-
-const EMBEDDED_CONTAINER_ID = 'vigor-catalyst-auth-container';
 
 function detectIframeHost(): boolean {
   if (typeof window === 'undefined') return false;
@@ -21,7 +19,6 @@ export const AuthModal: React.FC = () => {
     isAuthenticated,
     isDemoMode,
     startDemoMode,
-    completeCatalystSession,
     logout,
     isLoggingOut,
     isAuthModalOpen,
@@ -29,67 +26,19 @@ export const AuthModal: React.FC = () => {
     navigate,
   } = useApp();
 
-  const [isMounting, setIsMounting] = useState(false);
-  const [isExchanging, setIsExchanging] = useState(false);
+  const [isRedirecting, setIsRedirecting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [mountNonce, setMountNonce] = useState(0);
   const isInIframe = useMemo(() => detectIframeHost(), []);
-
-  const handleEmbeddedSuccess = useCallback(async () => {
-    setIsExchanging(true);
-    setErrorMessage(null);
-    const res = await completeCatalystSession();
-    setIsExchanging(false);
-    if (res.success) {
-      closeAuthModal();
-    } else {
-      setErrorMessage(res.error || 'No se pudo completar el inicio de sesión en Catalyst.');
-    }
-  }, [closeAuthModal, completeCatalystSession]);
-
-  useEffect(() => {
-    if (!isAuthModalOpen || (isAuthenticated && !isDemoMode)) {
-      return;
-    }
-
-    let active = true;
-    const mountWidget = async () => {
-      setIsMounting(true);
-      setErrorMessage(null);
-      try {
-        await authBridge.mountEmbeddedSignIn(
-          EMBEDDED_CONTAINER_ID,
-          async () => {
-            if (!active) return;
-            await handleEmbeddedSuccess();
-          },
-          '/auth/callback'
-        );
-      } catch (err: any) {
-        if (!active) return;
-        setErrorMessage(
-          err?.message || 'No se pudo inicializar el acceso embebido de Zoho Catalyst.'
-        );
-      } finally {
-        if (active) {
-          setIsMounting(false);
-        }
-      }
-    };
-
-    void mountWidget();
-    return () => {
-      active = false;
-    };
-  }, [isAuthModalOpen, isAuthenticated, isDemoMode, handleEmbeddedSuccess, mountNonce]);
 
   if (!isAuthModalOpen) return null;
 
-  const handleHostedFallback = async () => {
+  const handleHostedLogin = async () => {
     setErrorMessage(null);
+    setIsRedirecting(true);
     try {
       await authBridge.startHostedLogin('/auth/callback');
     } catch (err: any) {
+      setIsRedirecting(false);
       setErrorMessage(
         err?.message || 'No se pudo iniciar la redirección con Zoho Catalyst.'
       );
@@ -124,7 +73,7 @@ export const AuthModal: React.FC = () => {
               <p className="font-label-sm text-label-sm text-on-surface-variant">
                 {isAuthenticated && !isDemoMode
                   ? 'Gestión de credenciales y sesión'
-                  : 'Inicio de sesión embebido con Zoho Catalyst'}
+                  : 'Hosted Login Top-Level con Zoho Catalyst'}
               </p>
             </div>
           </div>
@@ -222,7 +171,7 @@ export const AuthModal: React.FC = () => {
             </div>
           )}
 
-          {/* Embedded Sign-In for unauthenticated or Demo upgrade */}
+          {/* Hosted Login Top-Level for unauthenticated or Demo upgrade */}
           {(!isAuthenticated || isDemoMode) && (
             <div className="space-y-4">
               {errorMessage && (
@@ -231,15 +180,8 @@ export const AuthModal: React.FC = () => {
                     <span className="material-symbols-outlined text-base shrink-0 mt-0.5">error</span>
                     <span className="font-medium">{errorMessage}</span>
                   </div>
-                  <div className="flex flex-wrap gap-2 pl-6">
-                    <button
-                      type="button"
-                      onClick={() => setMountNonce(n => n + 1)}
-                      className="px-2.5 py-1 rounded-lg bg-surface-container-lowest border border-surface-container text-on-surface font-semibold text-[11px] cursor-pointer"
-                    >
-                      Reintentar
-                    </button>
-                    {isInIframe ? (
+                  {isInIframe && (
+                    <div className="flex flex-wrap gap-2 pl-6">
                       <button
                         type="button"
                         onClick={handleOpenInNewTab}
@@ -247,37 +189,37 @@ export const AuthModal: React.FC = () => {
                       >
                         Abrir en pestaña nueva
                       </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={handleHostedFallback}
-                        className="px-2.5 py-1 rounded-lg bg-primary text-on-primary font-semibold text-[11px] cursor-pointer"
-                      >
-                        Usar Hosted Login
-                      </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
               )}
 
-              <div className="relative rounded-2xl bg-surface-container-low/60 border border-surface-container overflow-hidden min-h-[400px]">
-                {(isMounting || isExchanging) && (
-                  <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 bg-surface-container-lowest/85 backdrop-blur-xs p-4 text-center">
-                    <span className="material-symbols-outlined text-2xl text-primary animate-spin">
-                      progress_activity
-                    </span>
-                    <span className="text-xs font-semibold text-on-surface">
-                      {isExchanging
-                        ? 'Activando sesión cifrada...'
-                        : 'Cargando acceso embebido...'}
-                    </span>
-                  </div>
-                )}
-                <div
-                  id={EMBEDDED_CONTAINER_ID}
-                  className="w-full min-h-[400px]"
-                />
-              </div>
+              <button
+                type="button"
+                onClick={handleHostedLogin}
+                disabled={isRedirecting}
+                className="w-full py-3 px-4 bg-primary hover:bg-primary-container text-on-primary rounded-xl font-bold text-sm transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-60 cursor-pointer"
+              >
+                <span className={`material-symbols-outlined text-base ${isRedirecting ? 'animate-spin' : ''}`}>
+                  {isRedirecting ? 'progress_activity' : 'login'}
+                </span>
+                <span>
+                  {isRedirecting
+                    ? 'Redirigiendo a Zoho Catalyst...'
+                    : 'Iniciar sesión con Zoho Catalyst'}
+                </span>
+              </button>
+
+              {isInIframe && (
+                <button
+                  type="button"
+                  onClick={handleOpenInNewTab}
+                  className="w-full py-2 px-3 bg-amber-600/15 hover:bg-amber-600/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-sm">open_in_new</span>
+                  <span>Abrir en pestaña nueva</span>
+                </button>
+              )}
 
               <div className="pt-2 border-t border-surface-container/60 flex flex-col gap-2">
                 <p className="text-[11px] text-on-surface-variant text-center">

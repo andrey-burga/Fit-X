@@ -63,22 +63,26 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 2. Public Landing Page: Accessible immediately without an authenticated session
+  const isAuthCallbackPathname =
+    typeof window !== 'undefined' &&
+    window.location.pathname.replace(/\/+$/, '') === '/auth/callback';
+
+  // 2. Initializing state on /auth/callback or protected/auth routes: ProtectedRoute displays the secure branded loader (Zero data leakage)
+  if (authStatus === 'initializing' && (isAuthCallbackPathname || currentPath !== 'landing')) {
+    return (
+      <ProtectedRoute>
+        <div />
+      </ProtectedRoute>
+    );
+  }
+
+  // 3. Public Landing Page: Accessible immediately without an authenticated session
   if (currentPath === 'landing') {
     return (
       <>
         <LandingView />
         <ToastNotification />
       </>
-    );
-  }
-
-  // 3. Initializing state on protected/auth routes: ProtectedRoute displays the secure branded loader (Zero data leakage)
-  if (authStatus === 'initializing') {
-    return (
-      <ProtectedRoute>
-        <div />
-      </ProtectedRoute>
     );
   }
 

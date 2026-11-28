@@ -156,6 +156,57 @@ function formatCredentialInitError(err: unknown): string {
   return raw;
 }
 
+export function buildCleanCatalystCallbackUrl(): string {
+  if (typeof window === 'undefined' || !window.location?.origin) {
+    return '/auth/callback';
+  }
+  const origin = window.location.origin.replace(/\/+$/, '');
+  return `${origin}/auth/callback`;
+}
+
+function consumeCallbackAccessTokenFromUrl(): string | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const pathname = (window.location.pathname || '').replace(/\/+$/, '');
+  if (pathname !== '/auth/callback') {
+    return null;
+  }
+
+  let foundToken = '';
+  const searchParams = new URLSearchParams(window.location.search || '');
+  const queryToken = searchParams.get('access_token');
+  if (queryToken && queryToken.trim()) {
+    foundToken = queryToken.trim();
+  }
+
+  const rawHash = (window.location.hash || '').replace(/^#/, '');
+  if (!foundToken && rawHash && !rawHash.startsWith('/')) {
+    const hashParams = new URLSearchParams(rawHash);
+    const hashToken = hashParams.get('access_token');
+    if (hashToken && hashToken.trim()) {
+      foundToken = hashToken.trim();
+    }
+  }
+
+  if (!foundToken || /[\r\n]/.test(foundToken)) {
+    return null;
+  }
+
+  try {
+    searchParams.delete('access_token');
+    searchParams.delete('token');
+    searchParams.delete('id_token');
+    const remainingQs = searchParams.toString();
+    const cleanedUrl = remainingQs ? `${pathname}?${remainingQs}` : pathname;
+    window.history.replaceState({}, '', cleanedUrl);
+  } catch {
+    // Ignore history scrub errors in restricted environments
+  }
+
+  return foundToken;
+}
+
 /**
  * Dynamically resolves Catalyst Web SDK (`@zcatalyst/auth/web`) in memory without importing it
  * eagerly at module startup (prevents unwanted `/__catalyst/sdk/init` fetches in `/` mock mode).
@@ -164,7 +215,7 @@ export function createBrowserCatalystWebAuthSdk(
   customLoader?: () => Promise<ICatalystWebAuthSdk | null>
 ): ICatalystWebAuthSdk {
   let cachedPromise: Promise<ICatalystWebAuthSdk> | null = null;
-  let fallbackConfigApplied = false;
+  let ephemeralCallbackToken: string | null = null;
 
   const patchSdkRequester = (sdk: NonNullable<CatalystWebModule['zcAuth']>) => {
     const requester = sdk.requester;
@@ -259,7 +310,6 @@ export function createBrowserCatalystWebAuthSdk(
         api_domain: apiDomain,
         environment,
       });
-      fallbackConfigApplied = true;
       return true;
     } catch {
       return false;
@@ -326,8 +376,15 @@ export function createBrowserCatalystWebAuthSdk(
     }
   };
 
+  const captureCallbackTokenOnce = () => {
+    if (!ephemeralCallbackToken) {
+      ephemeralCallbackToken = consumeCallbackAccessTokenFromUrl();
+    }
+  };
+
   const sdkInstance: ICatalystWebAuthSdk = {
     async init(): Promise<void> {
+      captureCallbackTokenOnce();
       const sdk = await ensureSdk();
       const domainUrl = resolveCatalystDomainUrl();
 
@@ -358,158 +415,75 @@ export function createBrowserCatalystWebAuthSdk(
       }
     },
     async hostedSignIn(redirectUrl?: string): Promise<void> {
-      const sdk = await ensureSdk();
       const domainUrl = resolveCatalystDomainUrl();
-      if (
-        typeof window !== 'undefined' &&
-        (shouldTargetRemoteCatalystDomain(domainUrl) || fallbackConfigApplied)
-      ) {
-        const safeRedirect = redirectUrl || '/auth/callback';
+      if (typeof window !== 'undefined') {
+        const cleanRedirectUri = buildCleanCatalystCallbackUrl();
         const loginUrl =
-          domainUrl && !domainUrl.includes('accounts.zoho.')
-            ? `${domainUrl}/__catalyst/auth/login?redirect_url=${encodeURIComponent(
-                new URL(safeRedirect, window.location.origin).toString()
-              )}`
-            : `/__catalyst/auth/login?redirect_url=${encodeURIComponent(safeRedirect)}`;
+          shouldTargetRemoteCatalystDomain(domainUrl) &&
+          domainUrl &&
+          !domainUrl.includes('accounts.zoho.')
+            ? `${domainUrl}/__catalyst/auth/login?redirect_url=${encodeURIComponent(cleanRedirectUri)}`
+            : `/__catalyst/auth/login?redirect_url=${encodeURIComponent(cleanRedirectUri)}`;
         window.location.assign(loginUrl);
         return;
       }
-      try {
-        await sdk.hostedSignIn(redirectUrl);
-      } catch (err) {
-        const applied = await applyEnvFallbackConfig();
-        if (applied && typeof window !== 'undefined') {
-          const safeRedirect = redirectUrl || '/auth/callback';
-          window.location.assign(
-            `${domainUrl}/__catalyst/auth/login?redirect_url=${encodeURIComponent(
-              new URL(safeRedirect, window.location.origin).toString()
-            )}`
-          );
-          return;
-        }
-        throw new CleanSlateRepositoryError(
-          'CATALYST_HOSTED_LOGIN_FAILED',
-          formatCredentialInitError(err),
-          503,
-          { origin: 'client_synthetic' }
-        );
-      }
-    },
-    async mountEmbeddedSignIn(
-      containerId: string,
-      onSuccess?: () => void | Promise<void>,
-      options?: { redirectUrl?: string }
-    ): Promise<void> {
-      if (typeof document === 'undefined') return;
-      const container = document.getElementById(containerId);
-      if (!container) {
-        throw new CleanSlateRepositoryError(
-          'EMBEDDED_SIGNIN_CONTAINER_MISSING',
-          `No se encontró el contenedor DOM #${containerId} para montar el acceso de Zoho Catalyst.`,
-          400,
-          { origin: 'client_synthetic' }
-        );
-      }
-
       const sdk = await ensureSdk();
-      await sdkInstance.init();
-
-      const existingUser = await sdk.isUserAuthenticated().catch(() => false);
-      if (existingUser) {
-        if (typeof existingUser === 'object' && existingUser.is_confirmed === false) {
-          throw new CleanSlateRepositoryError(
-            'EMAIL_VERIFICATION_REQUIRED',
-            'Tu cuenta aún requiere confirmar el correo electrónico en Zoho Catalyst.',
-            403,
-            { origin: 'client_synthetic' }
-          );
-        }
-        if (onSuccess) {
-          await onSuccess();
-          return;
-        }
-      }
-
-      if (typeof sdk.signIn !== 'function') {
-        throw new CleanSlateRepositoryError(
-          'EMBEDDED_SIGNIN_UNAVAILABLE',
-          'La función signIn() no está disponible en @zcatalyst/auth/web.',
-          501,
-          { origin: 'client_synthetic' }
-        );
-      }
-
-      const redirectUrl = options?.redirectUrl || '/auth/callback';
-      const domainUrl = resolveCatalystDomainUrl();
-      const targetRedirect =
-        typeof window !== 'undefined' && shouldTargetRemoteCatalystDomain(domainUrl)
-          ? new URL(redirectUrl, window.location.origin).toString()
-          : redirectUrl;
-
-      try {
-        await sdk.signIn(containerId, {
-          redirectUrl: targetRedirect,
-          serviceUrl: targetRedirect,
-          signinButtonLabel: 'Continuar con Zoho Catalyst',
-        });
-
-        const iframeEl = container.querySelector('iframe') as HTMLIFrameElement | null;
-        if (iframeEl) {
-          if (typeof window !== 'undefined' && shouldTargetRemoteCatalystDomain(domainUrl)) {
-            const curOrigin = window.location.origin;
-            if (iframeEl.src.startsWith(`${curOrigin}/accounts/`)) {
-              const rewritten = new URL(`${domainUrl}${iframeEl.src.slice(curOrigin.length)}`);
-              const svc = rewritten.searchParams.get('serviceurl');
-              if (svc && svc.startsWith(`${curOrigin}/__catalyst/`)) {
-                rewritten.searchParams.set(
-                  'serviceurl',
-                  `${domainUrl}${svc.slice(curOrigin.length)}`
-                );
-              }
-              iframeEl.src = rewritten.toString();
-            }
-          }
-          iframeEl.style.width = '100%';
-          iframeEl.style.minHeight = '400px';
-          iframeEl.style.border = 'none';
-          iframeEl.style.borderRadius = '12px';
-        }
-
-        const authedAfterMount = await sdk.isUserAuthenticated().catch(() => false);
-        if (authedAfterMount && onSuccess) {
-          await onSuccess();
-        }
-      } catch (err) {
-        const message = formatCredentialInitError(err);
-        const spanishMsg = /popup|iframe|blocked|not allowed/i.test(message)
-          ? 'El navegador o el preview en iFrame bloqueó el widget embebido de Zoho Catalyst. Abre en pestaña nueva o usa Hosted Login.'
-          : message || 'No se pudo cargar el acceso embebido de Zoho Catalyst.';
-        throw new CleanSlateRepositoryError('EMBEDDED_SIGNIN_FAILED', spanishMsg, 503, {
-          origin: 'client_synthetic',
-        });
-      }
+      await sdk.hostedSignIn(redirectUrl || '/auth/callback');
     },
     async generateAuthToken(feature: 'functions'): Promise<CatalystGeneratedAuthToken> {
+      captureCallbackTokenOnce();
       const sdk = await ensureSdk();
-      return sdk.generateAuthToken(feature);
+      try {
+        const tokenPayload = await sdk.generateAuthToken(feature);
+        if (tokenPayload?.access_token) {
+          ephemeralCallbackToken = null;
+          return tokenPayload;
+        }
+      } catch (err) {
+        if (ephemeralCallbackToken) {
+          const token = ephemeralCallbackToken;
+          ephemeralCallbackToken = null;
+          return { access_token: token, expires_in_sec: 300 };
+        }
+        throw err;
+      }
+      if (ephemeralCallbackToken) {
+        const token = ephemeralCallbackToken;
+        ephemeralCallbackToken = null;
+        return { access_token: token, expires_in_sec: 300 };
+      }
+      throw new CleanSlateRepositoryError(
+        'EPHEMERAL_AUTH_TOKEN_UNAVAILABLE',
+        'No se pudo obtener el token efímero de Catalyst Authentication.',
+        401,
+        { origin: 'client_synthetic' }
+      );
     },
     async isUserAuthenticated(orgId?: string): Promise<CatalystWebUserSnapshot | false> {
+      captureCallbackTokenOnce();
       const sdk = await ensureSdk();
-      return sdk.isUserAuthenticated(orgId);
+      try {
+        const userSnapshot = await sdk.isUserAuthenticated(orgId);
+        if (userSnapshot) {
+          return userSnapshot;
+        }
+      } catch (err) {
+        if (ephemeralCallbackToken) {
+          return { status: 'ACTIVE', is_confirmed: true };
+        }
+        throw err;
+      }
+      if (ephemeralCallbackToken) {
+        return { status: 'ACTIVE', is_confirmed: true };
+      }
+      return false;
     },
     async signOut(redirectUrl?: string): Promise<void> {
+      ephemeralCallbackToken = null;
       const sdk = await ensureSdk();
       await sdk.signOut(redirectUrl);
     },
   };
 
   return sdkInstance;
-}
-
-export async function mountEmbeddedSignIn(
-  containerId: string,
-  onSuccess?: () => void | Promise<void>
-): Promise<void> {
-  const sdk = createBrowserCatalystWebAuthSdk();
-  await sdk.mountEmbeddedSignIn?.(containerId, onSuccess, { redirectUrl: '/auth/callback' });
 }

@@ -1245,6 +1245,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return;
       }
 
+      setIsDemoMode(false);
+      localStorage.setItem('vigor_is_demo', 'false');
       setAuthStatus('initializing');
       setAuthError(null);
 
@@ -1276,10 +1278,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const profile = await hydrateRemoteWorkspace(uid, sessionResult.actor);
         if (!isStillMounted()) return;
 
+        let savedPostLoginPath: string | null = null;
+        try {
+          savedPostLoginPath = sessionStorage.getItem('vigor_post_login_path');
+          sessionStorage.removeItem('vigor_post_login_path');
+        } catch {
+          // Ignore storage restrictions
+        }
+
+        const resolvedNextPath =
+          route.safeNextPath && route.safeNextPath !== '/'
+            ? resolveTargetPathFromSafeNext(route.safeNextPath)
+            : savedPostLoginPath &&
+                isPrivatePath(savedPostLoginPath) &&
+                savedPostLoginPath !== 'onboarding'
+              ? (savedPostLoginPath as NavigationPath)
+              : 'dashboard-nutricional';
+
         const targetPath: NavigationPath =
-          profile.onboardingCompleted === false
-            ? 'onboarding'
-            : resolveTargetPathFromSafeNext(route.safeNextPath);
+          profile.onboardingCompleted === false ? 'onboarding' : resolvedNextPath;
 
         navigateBrowserPath('/', { replace: true });
         if (typeof window !== 'undefined') {
