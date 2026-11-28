@@ -32,9 +32,9 @@ import {
   PHASE_5_8_CANDIDATE_MANIFEST_NAME,
   PHASE_5_8_CANDIDATE_RELEASE_NAME,
   PHASE_5_8_CANDIDATE_ZIP_NAME,
-  PHASE_5_10_CANDIDATE_MANIFEST_NAME,
-  PHASE_5_10_CANDIDATE_RELEASE_NAME,
-  PHASE_5_10_CANDIDATE_ZIP_NAME,
+  PHASE_5_11_CANDIDATE_MANIFEST_NAME,
+  PHASE_5_11_CANDIDATE_RELEASE_NAME,
+  PHASE_5_11_CANDIDATE_ZIP_NAME,
   PRESERVED_HISTORICAL_ZIPS,
   REQUIRED_DIST_DIRS,
   RUNTIME_PACKAGES,
@@ -56,15 +56,15 @@ const __dirname = path.dirname(__filename);
 const POC_ROOT = path.resolve(__dirname, '..');
 const ARTIFACTS_DIR = path.join(POC_ROOT, 'artifacts');
 
-const CANDIDATE_ZIP_PATH = path.join(ARTIFACTS_DIR, PHASE_5_10_CANDIDATE_ZIP_NAME);
-const CANDIDATE_MANIFEST_PATH = path.join(ARTIFACTS_DIR, PHASE_5_10_CANDIDATE_MANIFEST_NAME);
-const CANDIDATE_RELEASE_PATH = path.join(ARTIFACTS_DIR, PHASE_5_10_CANDIDATE_RELEASE_NAME);
+const CANDIDATE_ZIP_PATH = path.join(ARTIFACTS_DIR, PHASE_5_11_CANDIDATE_ZIP_NAME);
+const CANDIDATE_MANIFEST_PATH = path.join(ARTIFACTS_DIR, PHASE_5_11_CANDIDATE_MANIFEST_NAME);
+const CANDIDATE_RELEASE_PATH = path.join(ARTIFACTS_DIR, PHASE_5_11_CANDIDATE_RELEASE_NAME);
 
 const EXPECTED_PHASE_5_8_SHA256 = '75db5ec6a516f6d5b349b80bf97ec443a798cf3b68cdc17a661d3e648e1d8354';
 const EXPECTED_CANDIDATE_ENTRY_COUNT = 905;
-const EXPECTED_CANDIDATE_SIZE_BYTES = 1_289_853;
-const EXPECTED_CANDIDATE_UNCOMPRESSED_BYTES = 3_833_201;
-const EXPECTED_CANDIDATE_SHA256 = '154384e6f878ae9361aac0988db6e6862bf2b748692bbdfe3d331db2316be682';
+const EXPECTED_CANDIDATE_SIZE_BYTES = 1_290_409;
+const EXPECTED_CANDIDATE_UNCOMPRESSED_BYTES = 3_836_734;
+const EXPECTED_CANDIDATE_SHA256 = '09948d27975c7e53d1a4a615d38f267179c10816a0d29be08abe23d575d2c5d9';
 
 const HISTORICAL_ARCHIVE_BASELINE: ReadonlyArray<{
   filename: string;
@@ -121,6 +121,11 @@ const HISTORICAL_ARCHIVE_BASELINE: ReadonlyArray<{
     sizeBytes: 1_289_175,
     sha256: '9379a10139614b334b5c757bb27a4670576cecd6dceef4707f477b89ca3191f7',
   },
+  {
+    filename: 'vigor_api-phase-5.10-bearer-exchange-development-candidate.zip',
+    sizeBytes: 1_289_853,
+    sha256: '154384e6f878ae9361aac0988db6e6862bf2b748692bbdfe3d331db2316be682',
+  },
 ];
 
 function sha256File(filePath: string): string {
@@ -140,8 +145,8 @@ function walkRelativeFiles(dir: string, root: string = dir): string[] {
   return out;
 }
 
-test('Phase 5.8/5.9/5.10 [LOCAL_VERIFIED / PASS-STATIC] All 10 historical archives remain byte-for-byte untouched and overwrite guard fails closed', () => {
-  assert.equal(PRESERVED_HISTORICAL_ZIPS.size, 10);
+test('Phase 5.8/5.9/5.10/5.11 [LOCAL_VERIFIED / PASS-STATIC] All 11 historical archives remain byte-for-byte untouched and overwrite guard fails closed', () => {
+  assert.equal(PRESERVED_HISTORICAL_ZIPS.size, 11);
   for (const item of HISTORICAL_ARCHIVE_BASELINE) {
     const p = path.join(ARTIFACTS_DIR, item.filename);
     assert.equal(fs.existsSync(p), true, `Missing preserved historical archive ${item.filename}`);
@@ -255,8 +260,8 @@ test('Phase 5.8 [LOCAL_VERIFIED / PASS-STATIC] Manifest, release metadata, struc
     compiledEntrySha256s: Array<{ path: string; uncompressedSize: number; sha256: string }>;
   };
 
-  assert.equal(releaseMeta.candidateName, PHASE_5_10_CANDIDATE_ZIP_NAME);
-  assert.equal(releaseMeta.phase, '5.10');
+  assert.equal(releaseMeta.candidateName, PHASE_5_11_CANDIDATE_ZIP_NAME);
+  assert.equal(releaseMeta.phase, '5.11');
   assert.equal(releaseMeta.targetEnvironment, 'Development');
   assert.equal(releaseMeta.readinessStatus, 'READY_FOR_DEVELOPMENT_OPERATOR_REVIEW');
   assert.equal(releaseMeta.entryPoint, 'dist/server/catalystEntry.js');
@@ -485,6 +490,53 @@ test('Phase 5.8 [LOCAL_VERIFIED / PASS-UNIT] Exact 53-route contract parity, sta
     () => hostedRuntime.sendPasswordReset('athlete58@vigorcore.lat'),
     /INT_08_LIVE_VERIFICATION_PENDING/
   );
+
+  // Phase 5.11 hardening: circular transport/TLS error objects never throw during redactErrorMessage()
+  const circularErr: Record<string, unknown> = { statusCode: 500, token: 'SECRET_CIRCULAR_TOK_511' };
+  circularErr.self = circularErr;
+  const redactedCircular = hostedRuntime.redactErrorMessage(circularErr, {
+    authorization: 'Bearer SECRET_BEARER_HEADER_511',
+  });
+  assert.equal(typeof redactedCircular, 'string');
+  assert.equal(redactedCircular.includes('SECRET_BEARER_HEADER_511'), false);
+});
+
+test('Phase 5.11 [LOCAL_VERIFIED / PASS-LOOPBACK] Express async wrapper & extracted catalystEntry prevent UnhandledPromiseRejection on unexpected middleware throws', async () => {
+  const { createVigorCoreExpressApp } = await import('../src/server/advancedIoApp.js');
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+
+  const throwingDispatcher = {
+    async dispatch() {
+      throw new Error('Synthetic unexpected failure');
+    },
+  } as unknown as Parameters<typeof createVigorCoreExpressApp>[0]['dispatcher'];
+
+  const app = createVigorCoreExpressApp({
+    dispatcher: throwingDispatcher,
+    redactMessage: msg => {
+      if (msg.includes('Synthetic')) {
+        throw new Error('Redactor failed');
+      }
+      return msg;
+    },
+  });
+
+  const srv = http.createServer(app);
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', () => resolve()));
+  try {
+    const port = (srv.address() as { port: number }).port;
+    const res = await fetch(`http://127.0.0.1:${port}/api/v1/athlete/workspace`);
+    assert.equal(res.status, 500);
+    const body = (await res.json()) as { error?: string };
+    assert.equal(body.error, 'INTERNAL_ERROR');
+    await new Promise(r => setTimeout(r, 25));
+    assert.equal(unhandled.length, 0, 'Must emit zero unhandledRejection events under Node 22');
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    await new Promise<void>(resolve => srv.close(() => resolve()));
+  }
 });
 
 test('Phase 5.8 [LOCAL_VERIFIED / PASS-STATIC] docs/50 and docs/51 capture required Phase 5.8 packaging, audit, and Development runbook details', () => {

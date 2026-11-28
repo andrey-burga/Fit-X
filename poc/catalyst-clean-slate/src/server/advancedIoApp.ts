@@ -211,7 +211,7 @@ export function createVigorCoreExpressApp(
     });
   });
 
-  app.use(async (req: Request, res: Response) => {
+  const handleRequestAsync = async (req: Request, res: Response): Promise<void> => {
     const startMs = Date.now();
     let normalizedPath = req.path || '/';
     try {
@@ -225,11 +225,13 @@ export function createVigorCoreExpressApp(
           durationMs: Date.now() - startMs,
           errorCode: err.code,
         });
-        res.status(400).json({
-          success: false,
-          error: err.code,
-          message: err.message,
-        });
+        if (!res.headersSent && !res.writableEnded) {
+          res.status(400).json({
+            success: false,
+            error: err.code,
+            message: err.message,
+          });
+        }
         return;
       }
       throw err;
@@ -252,31 +254,38 @@ export function createVigorCoreExpressApp(
           }
         } catch (err) {
           if (err instanceof HttpSecurityError) {
-            res.status(err.statusCode).json({
-              success: false,
-              error: err.code,
-              message: err.message,
-            });
+            if (!res.headersSent && !res.writableEnded) {
+              res.status(err.statusCode).json({
+                success: false,
+                error: err.code,
+                message: err.message,
+              });
+            }
             return;
           }
+          throw err;
         }
       }
-      res.status(200).json({
-        success: true,
-        service: deps.serviceName ?? 'vigorcore-advanced-io',
-        routeCount: ROUTE_DEFINITIONS.length,
-        status: 'ok',
-      });
+      if (!res.headersSent && !res.writableEnded) {
+        res.status(200).json({
+          success: true,
+          service: deps.serviceName ?? 'vigorcore-advanced-io',
+          routeCount: ROUTE_DEFINITIONS.length,
+          status: 'ok',
+        });
+      }
       return;
     }
 
     const upperMethod = req.method.toUpperCase();
     if (!SUPPORTED_DISPATCH_METHODS.has(upperMethod)) {
-      res.status(405).json({
-        success: false,
-        error: 'METHOD_NOT_ALLOWED',
-        message: `HTTP method '${upperMethod}' is not supported.`,
-      });
+      if (!res.headersSent && !res.writableEnded) {
+        res.status(405).json({
+          success: false,
+          error: 'METHOD_NOT_ALLOWED',
+          message: `HTTP method '${upperMethod}' is not supported.`,
+        });
+      }
       return;
     }
 
@@ -299,7 +308,7 @@ export function createVigorCoreExpressApp(
         incomingReq
       );
 
-      if (result.headers) {
+      if (result.headers && !res.headersSent) {
         const crossSiteCookies = deps.httpPolicy?.isCrossSiteCookiesEnabled() ?? false;
         for (const [hdrName, hdrVal] of Object.entries(result.headers)) {
           if (hdrName.toLowerCase() === 'set-cookie') {
@@ -327,6 +336,9 @@ export function createVigorCoreExpressApp(
         ...(typeof safeBody.error === 'string' ? { errorCode: safeBody.error } : {}),
       });
 
+      if (res.headersSent || res.writableEnded) {
+        return;
+      }
       if (result.status === 204) {
         res.status(204).end();
         return;
@@ -341,6 +353,9 @@ export function createVigorCoreExpressApp(
         await executeDispatch();
       }
     } catch (err) {
+      if (res.headersSent || res.writableEnded) {
+        return;
+      }
       let corsHeaders: Record<string, string> = {};
       if (deps.httpPolicy && headers.origin) {
         try {
@@ -354,14 +369,23 @@ export function createVigorCoreExpressApp(
       }
 
       if (err instanceof AuthGuardError || err instanceof HttpSecurityError) {
-        const safeMsg = redact(err.message);
-        deps.logger?.({
-          method: upperMethod,
-          normalizedPath,
-          status: err.statusCode,
-          durationMs: Date.now() - startMs,
-          errorCode: err.code,
-        });
+        let safeMsg = err.code;
+        try {
+          safeMsg = redact(err.message);
+        } catch {
+          safeMsg = err.code;
+        }
+        try {
+          deps.logger?.({
+            method: upperMethod,
+            normalizedPath,
+            status: err.statusCode,
+            durationMs: Date.now() - startMs,
+            errorCode: err.code,
+          });
+        } catch {
+          // ignore logger failures in error path
+        }
         res.status(err.statusCode).json({
           success: false,
           error: err.code,
@@ -370,20 +394,59 @@ export function createVigorCoreExpressApp(
         return;
       }
 
-      const safeMsg = redact(err instanceof Error ? err.message : 'Internal server error.');
-      deps.logger?.({
-        method: upperMethod,
-        normalizedPath,
-        status: 500,
-        durationMs: Date.now() - startMs,
-        errorCode: 'INTERNAL_ERROR',
-      });
+      let safeMsg = 'Internal server error.';
+      try {
+        safeMsg = redact(err instanceof Error ? err.message : safeMsg);
+      } catch {
+        safeMsg = 'Internal server error.';
+      }
+      try {
+        deps.logger?.({
+          method: upperMethod,
+          normalizedPath,
+          status: 500,
+          durationMs: Date.now() - startMs,
+          errorCode: 'INTERNAL_ERROR',
+        });
+      } catch {
+        // ignore logger failures in error path
+      }
       res.status(500).json({
         success: false,
         error: 'INTERNAL_ERROR',
         message: safeMsg,
       });
     }
+  };
+
+  app.use((req: Request, res: Response) => {
+    void handleRequestAsync(req, res).catch((fatalErr: unknown) => {
+      if (res.headersSent || res.writableEnded) {
+        return;
+      }
+      let safeMsg = 'Internal server error.';
+      try {
+        safeMsg = redact(fatalErr instanceof Error ? fatalErr.message : safeMsg);
+      } catch {
+        safeMsg = 'Internal server error.';
+      }
+      try {
+        deps.logger?.({
+          method: req.method || 'UNKNOWN',
+          normalizedPath: req.path || '/',
+          status: 500,
+          durationMs: 0,
+          errorCode: 'INTERNAL_ERROR',
+        });
+      } catch {
+        // ignore logger failures in fatal error path
+      }
+      res.status(500).json({
+        success: false,
+        error: 'INTERNAL_ERROR',
+        message: safeMsg,
+      });
+    });
   });
 
   return app;

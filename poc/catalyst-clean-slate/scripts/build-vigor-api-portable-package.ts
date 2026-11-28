@@ -36,9 +36,12 @@ export const PHASE_5_9_CANDIDATE_RELEASE_NAME = 'vigor_api-phase-5.9-cross-site-
 export const PHASE_5_10_CANDIDATE_ZIP_NAME = 'vigor_api-phase-5.10-bearer-exchange-development-candidate.zip';
 export const PHASE_5_10_CANDIDATE_MANIFEST_NAME = 'vigor_api-phase-5.10-bearer-exchange-development-candidate.manifest.json';
 export const PHASE_5_10_CANDIDATE_RELEASE_NAME = 'vigor_api-phase-5.10-bearer-exchange-development-candidate.release.json';
-export const DEFAULT_OUTPUT_ZIP_PATH = path.join(ARTIFACTS_DIR, PHASE_5_10_CANDIDATE_ZIP_NAME);
-export const DEFAULT_OUTPUT_MANIFEST_PATH = path.join(ARTIFACTS_DIR, PHASE_5_10_CANDIDATE_MANIFEST_NAME);
-export const DEFAULT_OUTPUT_RELEASE_PATH = path.join(ARTIFACTS_DIR, PHASE_5_10_CANDIDATE_RELEASE_NAME);
+export const PHASE_5_11_CANDIDATE_ZIP_NAME = 'vigor_api-phase-5.11-invocation-hardened-development-candidate.zip';
+export const PHASE_5_11_CANDIDATE_MANIFEST_NAME = 'vigor_api-phase-5.11-invocation-hardened-development-candidate.manifest.json';
+export const PHASE_5_11_CANDIDATE_RELEASE_NAME = 'vigor_api-phase-5.11-invocation-hardened-development-candidate.release.json';
+export const DEFAULT_OUTPUT_ZIP_PATH = path.join(ARTIFACTS_DIR, PHASE_5_11_CANDIDATE_ZIP_NAME);
+export const DEFAULT_OUTPUT_MANIFEST_PATH = path.join(ARTIFACTS_DIR, PHASE_5_11_CANDIDATE_MANIFEST_NAME);
+export const DEFAULT_OUTPUT_RELEASE_PATH = path.join(ARTIFACTS_DIR, PHASE_5_11_CANDIDATE_RELEASE_NAME);
 
 export const PRESERVED_HISTORICAL_ZIPS = new Set<string>([
   'vigor_api.zip',
@@ -51,6 +54,7 @@ export const PRESERVED_HISTORICAL_ZIPS = new Set<string>([
   'vigor_api-hosted-admin-remediated-portable.zip',
   'vigor_api-phase-5.8-development-candidate.zip',
   'vigor_api-phase-5.9-cross-site-development-candidate.zip',
+  'vigor_api-phase-5.10-bearer-exchange-development-candidate.zip',
 ]);
 
 // Canonical DOS epoch 1980-01-01 00:00:00
@@ -429,7 +433,7 @@ export function generateCandidateReleaseMetadata(params: {
 
   return {
     candidateName: path.basename(params.zipPath),
-    phase: '5.10',
+    phase: '5.11',
     targetEnvironment: 'Development',
     readinessStatus: 'READY_FOR_DEVELOPMENT_OPERATOR_REVIEW',
     sourceStateIdentifier: computeServerSourceStateFingerprint(POC_ROOT),
@@ -509,7 +513,7 @@ export function buildReproduciblePortablePackage(options: BuildPackageOptions = 
       version: '1.0.0',
       private: true,
       type: 'module',
-      description: 'VigorCore Advanced I/O API backend for Zoho Catalyst (Node.js 22) - Phase 5.10 Bearer Exchange Development Candidate',
+      description: 'VigorCore Advanced I/O API backend for Zoho Catalyst (Node.js 22) - Phase 5.11 Invocation-Hardened Development Candidate',
       main: 'dist/server/catalystEntry.js',
       engines: { node: '>=22' },
       dependencies: prodDeps,

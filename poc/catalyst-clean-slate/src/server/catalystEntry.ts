@@ -43,19 +43,38 @@ export function catalystAdvancedIoEntry(
     const safeMsg = redactSecretsFromString(
       err instanceof Error ? err.message : 'Server configuration incomplete.'
     );
-    res.statusCode = 503;
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.end(
-      JSON.stringify({
-        success: false,
-        error: 'SERVER_CONFIGURATION_UNAVAILABLE',
-        message: safeMsg,
-      })
-    );
+    if (!res.headersSent && !res.writableEnded) {
+      res.statusCode = 503;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(
+        JSON.stringify({
+          success: false,
+          error: 'SERVER_CONFIGURATION_UNAVAILABLE',
+          message: safeMsg,
+        })
+      );
+    }
     return;
   }
 
-  (runtime.app as unknown as http.RequestListener)(req, res);
+  try {
+    (runtime.app as unknown as http.RequestListener)(req, res);
+  } catch (err) {
+    const safeMsg = redactSecretsFromString(
+      err instanceof Error ? err.message : 'Internal invocation error.'
+    );
+    if (!res.headersSent && !res.writableEnded) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(
+        JSON.stringify({
+          success: false,
+          error: 'INTERNAL_ERROR',
+          message: safeMsg,
+        })
+      );
+    }
+  }
 }
 
 export function startStandaloneLocalServer(
