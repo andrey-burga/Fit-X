@@ -550,6 +550,10 @@ export class ServerSessionTokenManager {
   }
 }
 
+export interface CatalystAuthLookupOptions {
+  allowBearerExchange?: boolean;
+}
+
 export interface ICatalystAuthRuntime {
   /**
    * Optional pre-check distinguishing requests carrying independently recognized
@@ -562,7 +566,10 @@ export interface ICatalystAuthRuntime {
    *   const catalystApp = zcAuth.init(req);
    *   return await catalystApp.userManagement().getCurrentUser();
    */
-  getCurrentUserFromRequest(req: IncomingHttpRequest): Promise<CatalystIdentitySnapshot | null>;
+  getCurrentUserFromRequest(
+    req: IncomingHttpRequest,
+    options?: CatalystAuthLookupOptions
+  ): Promise<CatalystIdentitySnapshot | null>;
   getUserDetails?(userId: string): Promise<CatalystIdentitySnapshot | null>;
   updateUserStatus(userId: string, status: USER_STATUS): Promise<boolean>;
   sendPasswordReset?(email: string): Promise<void>;
@@ -868,10 +875,13 @@ export class CleanSlateAuthGuard {
     return user;
   }
 
-  private async resolveVerifiedCatalystIdentity(req: IncomingHttpRequest): Promise<CatalystIdentitySnapshot> {
+  private async resolveVerifiedCatalystIdentity(
+    req: IncomingHttpRequest,
+    options?: CatalystAuthLookupOptions
+  ): Promise<CatalystIdentitySnapshot> {
     let user: CatalystIdentitySnapshot | null;
     try {
-      user = await this.authRuntime.getCurrentUserFromRequest(req);
+      user = await this.authRuntime.getCurrentUserFromRequest(req, options);
     } catch (err) {
       if (err instanceof AuthGuardError) {
         throw err;
@@ -1051,7 +1061,9 @@ export class CleanSlateAuthGuard {
 
     // Path 1: Pre-session Catalyst exchange (`catalyst_exchange`) MUST verify Catalyst session
     if (authPolicy === 'catalyst_exchange') {
-      const sessionUser = await this.resolveVerifiedCatalystIdentity(req);
+      const sessionUser = await this.resolveVerifiedCatalystIdentity(req, {
+        allowBearerExchange: true,
+      });
       const userItem = await this.db.fetchItem<UserAccountItem>(
         'Users',
         { pk: KeyBuilders.userPk(sessionUser.user_id) },
@@ -1649,7 +1661,9 @@ export class CleanSlateAuthGuard {
     }
   > {
     assertNoIdentitySpoofing(req, false);
-    const sessionUser = await this.resolveVerifiedCatalystIdentity(req);
+    const sessionUser = await this.resolveVerifiedCatalystIdentity(req, {
+      allowBearerExchange: true,
+    });
 
     const pk = KeyBuilders.userPk(sessionUser.user_id);
     const existing = await this.db.fetchItem<UserAccountItem>(

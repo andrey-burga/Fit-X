@@ -25,7 +25,7 @@ import {
   compareContentManifests,
   createDeterministicPortableZip,
   extractCanonicalContentManifest,
-  PHASE_5_9_CANDIDATE_ZIP_NAME,
+  PHASE_5_10_CANDIDATE_ZIP_NAME,
   parseZipEntries,
 } from '../scripts/build-vigor-api-portable-package.js';
 import { CleanSlateInMemoryNoSQLAdapter } from '../src/nosql/cleanSlateEngine.js';
@@ -593,9 +593,9 @@ test('Phase 5.3 [PASS-LOCAL] Separate forensic diagnostic ZIP is reproducible, p
     EXPECTED_DIAGNOSTIC_UNCOMPRESSED_BYTES
   );
 
-  // Phase 5.3 diagnostic ZIP remains frozen; current compiled POC_ROOT/dist/*.js must match Phase 5.9 candidate archive
-  const currentCandidateZipPath = path.join(ARTIFACTS_DIR, PHASE_5_9_CANDIDATE_ZIP_NAME);
-  assert.equal(fs.existsSync(currentCandidateZipPath), true, 'Missing Phase 5.9 candidate archive');
+  // Phase 5.3 diagnostic ZIP remains frozen; current compiled POC_ROOT/dist/*.js must match Phase 5.10 candidate archive
+  const currentCandidateZipPath = path.join(ARTIFACTS_DIR, PHASE_5_10_CANDIDATE_ZIP_NAME);
+  assert.equal(fs.existsSync(currentCandidateZipPath), true, 'Missing Phase 5.10 candidate archive');
   const currentCandidateDist = extractCanonicalContentManifest(currentCandidateZipPath).filter(m =>
     m.path.startsWith('dist/')
   );

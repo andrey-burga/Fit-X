@@ -103,6 +103,19 @@ function startBaaSSpy(usersByToken: Record<string, SpyUser>) {
               ? req.headers['authorization']
               : '';
         userCurrentCalls.push({ url, token: tok });
+        if (tok.includes('WRONG_PROJECT_510')) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              status: 'success',
+              data: {
+                ...Object.values(usersByToken)[0],
+                project_id: '999999999999999999',
+              },
+            })
+          );
+          return;
+        }
         const matched = Object.entries(usersByToken).find(([key]) => tok.includes(key))?.[1];
         if (matched) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -404,8 +417,77 @@ test('Phase 5.4.1 [LOCAL_VERIFIED / Scenarios 2-13] Loopback API contract verifi
     assert.equal(((await anonAdminCtx.json()) as { error?: string }).error, 'UNAUTHENTICATED');
     assert.equal(baas.userCurrentCalls.length, 0);
 
-    // Scenario 3: Raw client Authorization without Catalyst Edge forwarding does NOT bypass HostedNative edge boundary
-    const rawAuthWithoutEdge = await fetch(`${baseUrl}/api/v1/auth/session/exchange`, {
+    // Scenario 3a: Routine endpoints NEVER accept Authorization: Bearer (0 BaaS calls, 401 UNAUTHENTICATED)
+    baas.resetCalls();
+    const bearerOnWorkspace = await fetch(`${baseUrl}/api/v1/athlete/workspace`, {
+      headers: {
+        Authorization: `Bearer ${userTok}`,
+        ...edgeAdminHeaders({ 'x-zc-user-type': 'admin' }),
+      },
+    });
+    assert.equal(bearerOnWorkspace.status, 401);
+    assert.equal(((await bearerOnWorkspace.json()) as { error?: string }).error, 'UNAUTHENTICATED');
+    assert.equal(baas.userCurrentCalls.length, 0);
+
+    // Scenario 3b: Invalid Authorization scheme / malformed token on /exchange fails closed 401 AUTH_SESSION_INVALID without leaking secret
+    const badBearerExchange = await fetch(`${baseUrl}/api/v1/auth/session/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: 'https://app.vigorcore.lat',
+        'Sec-Fetch-Site': 'same-site',
+        'X-Vigor-Requested-With': 'VigorCore-CleanSlate',
+        'Content-Type': 'application/json',
+        Authorization: 'Basic SECRET_BASIC_MUST_NOT_LEAK_510',
+        ...edgeAdminHeaders({ 'x-zc-user-type': 'admin' }),
+      },
+      body: JSON.stringify({}),
+    });
+    assert.equal(badBearerExchange.status, 401);
+    const badBearerText = await badBearerExchange.text();
+    assert.equal((JSON.parse(badBearerText) as { error?: string }).error, 'AUTH_SESSION_INVALID');
+    assert.equal(badBearerText.includes('SECRET_BASIC_MUST_NOT_LEAK_510'), false);
+    assert.equal(baas.userCurrentCalls.length, 0);
+
+    // Scenario 3c: Invalid Bearer token validated against BaaS fails 401 AUTH_SESSION_INVALID without leaking token
+    const invalidBearerExchange = await fetch(`${baseUrl}/api/v1/auth/session/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: 'https://app.vigorcore.lat',
+        'Sec-Fetch-Site': 'same-site',
+        'X-Vigor-Requested-With': 'VigorCore-CleanSlate',
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer SECRET_INVALID_BEARER_510',
+        ...edgeAdminHeaders({ 'x-zc-user-type': 'admin' }),
+      },
+      body: JSON.stringify({}),
+    });
+    assert.equal(invalidBearerExchange.status, 401);
+    const invalidBearerText = await invalidBearerExchange.text();
+    assert.equal((JSON.parse(invalidBearerText) as { error?: string }).error, 'AUTH_SESSION_INVALID');
+    assert.equal(invalidBearerText.includes('SECRET_INVALID_BEARER_510'), false);
+    assert.equal(baas.userCurrentCalls.length, 1);
+
+    // Scenario 3d: BaaS project_id mismatch fails closed 403 PROJECT_CONTEXT_MISMATCH
+    baas.resetCalls();
+    const wrongProjExchange = await fetch(`${baseUrl}/api/v1/auth/session/exchange`, {
+      method: 'POST',
+      headers: {
+        Origin: 'https://app.vigorcore.lat',
+        'Sec-Fetch-Site': 'same-site',
+        'X-Vigor-Requested-With': 'VigorCore-CleanSlate',
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer WRONG_PROJECT_510',
+        ...edgeAdminHeaders({ 'x-zc-user-type': 'admin' }),
+      },
+      body: JSON.stringify({}),
+    });
+    assert.equal(wrongProjExchange.status, 403);
+    assert.equal(((await wrongProjExchange.json()) as { error?: string }).error, 'PROJECT_CONTEXT_MISMATCH');
+    assert.equal(baas.userCurrentCalls.length, 1);
+
+    // Scenario 3e: Valid Authorization: Bearer with x-zc-user-type=admin on /exchange verifies via BaaS -> 403 USER_PROFILE_NOT_REGISTERED
+    baas.resetCalls();
+    const validBearerExchange = await fetch(`${baseUrl}/api/v1/auth/session/exchange`, {
       method: 'POST',
       headers: {
         Origin: 'https://app.vigorcore.lat',
@@ -417,8 +499,11 @@ test('Phase 5.4.1 [LOCAL_VERIFIED / Scenarios 2-13] Loopback API contract verifi
       },
       body: JSON.stringify({}),
     });
-    assert.equal(rawAuthWithoutEdge.status, 401);
-    assert.equal(baas.userCurrentCalls.length, 0);
+    assert.equal(validBearerExchange.status, 403);
+    assert.equal(((await validBearerExchange.json()) as { error?: string }).error, 'USER_PROFILE_NOT_REGISTERED');
+    assert.equal(baas.userCurrentCalls.length, 1);
+    assert.equal(baas.userCurrentCalls[0].token, `Zoho-oauthtoken ${userTok}`);
+    baas.resetCalls();
 
     // Scenario 11: Cross-site request (Sec-Fetch-Site: cross-site / bad Origin) rejected 403 CSRF_CROSS_SITE_REJECTED
     const crossSiteBlocked = await fetch(`${baseUrl}/api/v1/auth/session/exchange`, {
@@ -738,19 +823,16 @@ test('Phase 5.4.1 [LOCAL_VERIFIED / Browser E2E Scenarios 1,2,4,5,6,7,8,9,10,11]
       hasCookieHeader: Boolean(flatHeaders.cookie && flatHeaders.cookie.includes(SIGNED_SESSION_COOKIE_NAME)),
     });
 
-    // Inject Catalyst Gateway context: if browser sent Authorization (from generateAuthToken('functions')),
-    // translate it into Catalyst Edge x-zc-user-type=user + x-zc-user-cred-token just like API Gateway does.
+    // Simulate cross-origin Catalyst Edge behavior where API Gateway omits user headers (`x-zc-user-type=admin`)
+    // and passes the browser's `Authorization: Bearer <token>` header directly to Express.
     const authHeader = flatHeaders.authorization;
-    const edgeInjected = edgeAdminHeaders(
-      authHeader
-        ? {
-            'x-zc-user-type': 'user',
-            'x-zc-user-cred-type': 'token',
-            'x-zc-user-cred-token': authHeader.replace(/^Zoho-oauthtoken\s+/i, ''),
-          }
-        : { 'x-zc-user-type': 'admin' }
-    );
-    delete flatHeaders.authorization;
+    if (req.path === '/auth/session/exchange' || req.path === '/auth/session/bootstrap-profile') {
+      assert.ok(
+        authHeader && authHeader.startsWith('Bearer '),
+        `Expected Authorization: Bearer token on ${req.path}, got '${authHeader}'`
+      );
+    }
+    const edgeInjected = edgeAdminHeaders({ 'x-zc-user-type': 'admin' });
     Object.assign(flatHeaders, edgeInjected);
 
     const parsedCookies: Record<string, string> = {};

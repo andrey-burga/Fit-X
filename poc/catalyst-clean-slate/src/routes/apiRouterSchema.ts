@@ -1505,9 +1505,10 @@ export class CleanSlateApiDispatcher {
       }
 
       corsHeaders = this.httpPolicy.assertCsrfAndOriginForRequest(method, req, matched.def.csrfPolicy);
+      const enrichedReq: IncomingHttpRequest = req.route ? req : { ...req, route: path };
 
       return await matched.def.handler({
-        req,
+        req: enrichedReq,
         params: matched.params,
         corsHeaders,
         httpPolicy: this.httpPolicy,

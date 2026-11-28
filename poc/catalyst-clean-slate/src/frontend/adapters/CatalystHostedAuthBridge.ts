@@ -71,7 +71,7 @@ export interface ICatalystWebAuthSdk {
   signOut(redirectUrl?: string): Promise<void>;
 }
 
-export type PreSessionAuthorizationFormat = 'raw' | 'zoho_oauthtoken' | 'none';
+export type PreSessionAuthorizationFormat = 'bearer' | 'raw' | 'zoho_oauthtoken' | 'none';
 
 export interface CatalystHostedAuthBridgeConfig {
   sdk: ICatalystWebAuthSdk;
@@ -202,7 +202,7 @@ export class CatalystHostedAuthBridge {
     this.expectedOrigin = resolvedOrigin;
     this.defaultCallbackPath = config.defaultCallbackPath ?? DEFAULT_HOSTED_LOGIN_CALLBACK_PATH;
     this.defaultLogoutPath = config.defaultLogoutPath ?? DEFAULT_POST_LOGOUT_PATH;
-    this.authorizationFormat = config.authorizationFormat ?? 'raw';
+    this.authorizationFormat = config.authorizationFormat ?? 'bearer';
   }
 
   async startHostedLogin(redirectPath?: string): Promise<string> {
@@ -313,7 +313,9 @@ export class CatalystHostedAuthBridge {
             Authorization:
               this.authorizationFormat === 'zoho_oauthtoken'
                 ? `Zoho-oauthtoken ${ephemeralFunctionsToken}`
-                : ephemeralFunctionsToken,
+                : this.authorizationFormat === 'bearer'
+                  ? `Bearer ${ephemeralFunctionsToken}`
+                  : ephemeralFunctionsToken,
           }
         : undefined;
 

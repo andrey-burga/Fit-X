@@ -47,8 +47,17 @@ export const PRE_SESSION_CREDENTIAL_CONTRACT = {
   ],
 } as const;
 
+export const DEFAULT_CATALYST_PROJECT_ID = '136967000000014024';
+export const DEFAULT_CATALYST_SDK_DOMAIN =
+  'https://project-rainfall-943998020.development.catalystserverless.com';
+
 type CatalystWebModule = {
-  zcAuth?: ICatalystWebAuthSdk;
+  zcAuth?: ICatalystWebAuthSdk & {
+    requester?: {
+      send?: (options: Record<string, unknown>) => Promise<unknown>;
+      __vigorOriginPatched?: boolean;
+    };
+  };
 };
 
 type CatalystAuthClientModule = {
@@ -77,6 +86,66 @@ function normalizeCatalystDomainUrl(rawDomain: string | undefined): string {
   return `https://${trimmed.replace(/^\/+|\/+$/g, '')}`;
 }
 
+function isLoopbackHost(hostname: string | undefined): boolean {
+  const host = (hostname || '').trim().toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+
+function isCatalystPlatformHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower.endsWith('.catalystserverless.com') ||
+    lower.endsWith('.catalystserverless.in') ||
+    lower.endsWith('.catalystserverless.eu') ||
+    lower.endsWith('.catalystserverless.com.au') ||
+    lower.endsWith('.catalystserverless.jp') ||
+    lower.endsWith('.catalystserverless.ca')
+  );
+}
+
+export function resolveCatalystProjectId(env = readViteEnv()): string {
+  return (env.VITE_CATALYST_PROJECT_ID || '').trim() || DEFAULT_CATALYST_PROJECT_ID;
+}
+
+export function resolveCatalystDomainUrl(env = readViteEnv()): string {
+  const configured = normalizeCatalystDomainUrl(env.VITE_CATALYST_DOMAIN);
+  if (!configured) {
+    return DEFAULT_CATALYST_SDK_DOMAIN;
+  }
+  try {
+    const parsed = new URL(configured);
+    const currentOrigin =
+      typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+    const currentHost =
+      typeof window !== 'undefined' && window.location?.hostname ? window.location.hostname : '';
+
+    // Prevent Slate frontend or custom non-Catalyst web domains from ever being treated as the Catalyst BaaS/SDK host.
+    if (
+      parsed.hostname.toLowerCase().endsWith('.onslate.com') ||
+      (!isCatalystPlatformHost(parsed.hostname) && !isLoopbackHost(parsed.hostname)) ||
+      (currentOrigin &&
+        parsed.origin === currentOrigin &&
+        !isLoopbackHost(currentHost) &&
+        !isCatalystPlatformHost(parsed.hostname))
+    ) {
+      return DEFAULT_CATALYST_SDK_DOMAIN;
+    }
+    return parsed.origin;
+  } catch {
+    return DEFAULT_CATALYST_SDK_DOMAIN;
+  }
+}
+
+function shouldTargetRemoteCatalystDomain(domainUrl: string): boolean {
+  if (typeof window === 'undefined' || !window.location?.origin) {
+    return false;
+  }
+  if (isLoopbackHost(window.location.hostname)) {
+    return false;
+  }
+  return Boolean(domainUrl && domainUrl !== window.location.origin);
+}
+
 function formatCredentialInitError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err || 'Error desconocido');
   if (
@@ -97,6 +166,36 @@ export function createBrowserCatalystWebAuthSdk(
   let cachedPromise: Promise<ICatalystWebAuthSdk> | null = null;
   let fallbackConfigApplied = false;
 
+  const patchSdkRequester = (sdk: NonNullable<CatalystWebModule['zcAuth']>) => {
+    const requester = sdk.requester;
+    if (!requester || typeof requester.send !== 'function' || requester.__vigorOriginPatched) {
+      return;
+    }
+    const originalSend = requester.send.bind(requester);
+    requester.send = async (rawOptions: Record<string, unknown>) => {
+      const domainUrl = resolveCatalystDomainUrl();
+      if (!shouldTargetRemoteCatalystDomain(domainUrl) || !rawOptions || typeof rawOptions !== 'object') {
+        return originalSend(rawOptions);
+      }
+
+      const nextOptions: Record<string, unknown> = { ...rawOptions };
+      if (nextOptions.service !== 'external' && !nextOptions.origin && !nextOptions.url) {
+        nextOptions.origin = domainUrl;
+      }
+      if (typeof nextOptions.url === 'string' && typeof window !== 'undefined') {
+        const curOrigin = window.location.origin;
+        if (
+          nextOptions.url.startsWith(`${curOrigin}/__catalyst/`) ||
+          nextOptions.url.startsWith(`${curOrigin}/accounts/`)
+        ) {
+          nextOptions.url = `${domainUrl}${nextOptions.url.slice(curOrigin.length)}`;
+        }
+      }
+      return originalSend(nextOptions);
+    };
+    requester.__vigorOriginPatched = true;
+  };
+
   const ensureSdk = async (): Promise<ICatalystWebAuthSdk> => {
     if (!cachedPromise) {
       cachedPromise = (async () => {
@@ -109,6 +208,7 @@ export function createBrowserCatalystWebAuthSdk(
           if (!mod?.zcAuth) {
             throw new Error('zcAuth export missing from @zcatalyst/auth/web');
           }
+          patchSdkRequester(mod.zcAuth);
           return mod.zcAuth;
         } catch (err) {
           cachedPromise = null;
@@ -124,33 +224,39 @@ export function createBrowserCatalystWebAuthSdk(
     return cachedPromise;
   };
 
-  const applyEnvFallbackConfig = async (): Promise<boolean> => {
-    const env = readViteEnv();
-    const projectId = (env.VITE_CATALYST_PROJECT_ID || '').trim();
-    const domainUrl = normalizeCatalystDomainUrl(env.VITE_CATALYST_DOMAIN);
-    if (!projectId || !domainUrl) {
-      return false;
-    }
+  const applyStoreConfig = async (params: {
+    projectId: string;
+    zaid: string;
+    domainUrl: string;
+    apiDomain?: string;
+    iamDomain?: string;
+    environment?: string;
+    isAppsail?: string;
+  }): Promise<boolean> => {
     try {
       const clientMod = (await import('@zcatalyst/auth-client')) as unknown as CatalystAuthClientModule;
       clientMod.setDefaultProjectConfig?.();
-      const zaid = (env.VITE_CATALYST_ZAID || '10137226527').trim();
+      const environment = (params.environment || 'development').trim();
       const iamDomain =
-        normalizeCatalystDomainUrl(env.VITE_CATALYST_IAM_DOMAIN) || 'https://accounts.zohoportal.com';
-      const environment = (env.VITE_CATALYST_ENVIRONMENT || 'development').trim();
-      const strippedDomainHost = domainUrl.replace(/^https?:\/\//i, '');
+        normalizeCatalystDomainUrl(params.iamDomain) || 'https://accounts.zohoportal.com';
+      const apiDomain = normalizeCatalystDomainUrl(params.apiDomain) || params.domainUrl;
 
-      clientMod.ConfigStore?.set('PROJECT_ID', projectId);
-      clientMod.ConfigStore?.set('ZAID', zaid);
-      clientMod.ConfigStore?.set('PROJECT_DOMAIN', domainUrl);
-      clientMod.ConfigStore?.set('CATALYST_DOMAIN', domainUrl);
+      clientMod.ConfigStore?.set('PROJECT_ID', params.projectId);
+      clientMod.ConfigStore?.set('ZAID', params.zaid);
+      clientMod.ConfigStore?.set('PROJECT_DOMAIN', params.domainUrl);
+      clientMod.ConfigStore?.set('CATALYST_DOMAIN', params.domainUrl);
+      clientMod.ConfigStore?.set('API_DOMAIN', apiDomain);
       clientMod.ConfigStore?.set('IAM_DOMAIN', iamDomain);
       clientMod.ConfigStore?.set('ENVIRONMENT', environment);
+      if (params.isAppsail !== undefined) {
+        clientMod.ConfigStore?.set('IS_APPSAIL', String(params.isAppsail));
+      }
       clientMod.ConfigStore?.set('INITIALIZED', 'true');
       clientMod.syncProjectSession?.({
-        project_id: projectId,
-        zaid,
-        project_domain: domainUrl,
+        project_id: params.projectId,
+        zaid: params.zaid,
+        project_domain: params.domainUrl,
+        api_domain: apiDomain,
         environment,
       });
       fallbackConfigApplied = true;
@@ -160,9 +266,82 @@ export function createBrowserCatalystWebAuthSdk(
     }
   };
 
+  const applyEnvFallbackConfig = async (): Promise<boolean> => {
+    const env = readViteEnv();
+    const projectId = resolveCatalystProjectId(env);
+    const domainUrl = resolveCatalystDomainUrl(env);
+    if (!projectId || !domainUrl) {
+      return false;
+    }
+    const zaid = (env.VITE_CATALYST_ZAID || '10137226527').trim();
+    const iamDomain =
+      normalizeCatalystDomainUrl(env.VITE_CATALYST_IAM_DOMAIN) || 'https://accounts.zohoportal.com';
+    const environment = (env.VITE_CATALYST_ENVIRONMENT || 'development').trim();
+    return applyStoreConfig({
+      projectId,
+      zaid,
+      domainUrl,
+      apiDomain: domainUrl,
+      iamDomain,
+      environment,
+    });
+  };
+
+  const tryRemoteSdkInit = async (domainUrl: string): Promise<boolean> => {
+    if (typeof fetch !== 'function') {
+      return false;
+    }
+    try {
+      const resp = await fetch(`${domainUrl}/__catalyst/sdk/init`, {
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      });
+      if (!resp.ok) {
+        return false;
+      }
+      const raw = (await resp.json()) as Record<string, unknown>;
+      const creds =
+        raw && typeof raw.credentialQR === 'object' && raw.credentialQR !== null
+          ? (raw.credentialQR as Record<string, unknown>)
+          : raw;
+      if (!creds || typeof creds.project_id !== 'string' || typeof creds.zaid !== 'string') {
+        return false;
+      }
+      return applyStoreConfig({
+        projectId: creds.project_id,
+        zaid: creds.zaid,
+        domainUrl,
+        apiDomain: typeof creds.api_domain === 'string' ? creds.api_domain : domainUrl,
+        iamDomain:
+          typeof creds.auth_domain === 'string'
+            ? creds.auth_domain
+            : 'https://accounts.zohoportal.com',
+        environment:
+          typeof creds.environment === 'string' ? creds.environment : 'development',
+        isAppsail:
+          creds.is_appsail !== undefined ? String(creds.is_appsail) : undefined,
+      });
+    } catch {
+      return false;
+    }
+  };
+
   const sdkInstance: ICatalystWebAuthSdk = {
     async init(): Promise<void> {
       const sdk = await ensureSdk();
+      const domainUrl = resolveCatalystDomainUrl();
+
+      if (shouldTargetRemoteCatalystDomain(domainUrl)) {
+        const remoteApplied = await tryRemoteSdkInit(domainUrl);
+        if (remoteApplied) {
+          return;
+        }
+        const envApplied = await applyEnvFallbackConfig();
+        if (envApplied) {
+          return;
+        }
+      }
+
       try {
         await sdk.init();
       } catch (err) {
@@ -180,9 +359,11 @@ export function createBrowserCatalystWebAuthSdk(
     },
     async hostedSignIn(redirectUrl?: string): Promise<void> {
       const sdk = await ensureSdk();
-      if (fallbackConfigApplied && typeof window !== 'undefined') {
-        const env = readViteEnv();
-        const domainUrl = normalizeCatalystDomainUrl(env.VITE_CATALYST_DOMAIN);
+      const domainUrl = resolveCatalystDomainUrl();
+      if (
+        typeof window !== 'undefined' &&
+        (shouldTargetRemoteCatalystDomain(domainUrl) || fallbackConfigApplied)
+      ) {
         const safeRedirect = redirectUrl || '/auth/callback';
         const loginUrl =
           domainUrl && !domainUrl.includes('accounts.zoho.')
@@ -199,7 +380,11 @@ export function createBrowserCatalystWebAuthSdk(
         const applied = await applyEnvFallbackConfig();
         if (applied && typeof window !== 'undefined') {
           const safeRedirect = redirectUrl || '/auth/callback';
-          window.location.assign(`/__catalyst/auth/login?redirect_url=${encodeURIComponent(safeRedirect)}`);
+          window.location.assign(
+            `${domainUrl}/__catalyst/auth/login?redirect_url=${encodeURIComponent(
+              new URL(safeRedirect, window.location.origin).toString()
+            )}`
+          );
           return;
         }
         throw new CleanSlateRepositoryError(
@@ -255,15 +440,35 @@ export function createBrowserCatalystWebAuthSdk(
       }
 
       const redirectUrl = options?.redirectUrl || '/auth/callback';
+      const domainUrl = resolveCatalystDomainUrl();
+      const targetRedirect =
+        typeof window !== 'undefined' && shouldTargetRemoteCatalystDomain(domainUrl)
+          ? new URL(redirectUrl, window.location.origin).toString()
+          : redirectUrl;
+
       try {
         await sdk.signIn(containerId, {
-          redirectUrl,
-          serviceUrl: redirectUrl,
+          redirectUrl: targetRedirect,
+          serviceUrl: targetRedirect,
           signinButtonLabel: 'Continuar con Zoho Catalyst',
         });
 
         const iframeEl = container.querySelector('iframe') as HTMLIFrameElement | null;
         if (iframeEl) {
+          if (typeof window !== 'undefined' && shouldTargetRemoteCatalystDomain(domainUrl)) {
+            const curOrigin = window.location.origin;
+            if (iframeEl.src.startsWith(`${curOrigin}/accounts/`)) {
+              const rewritten = new URL(`${domainUrl}${iframeEl.src.slice(curOrigin.length)}`);
+              const svc = rewritten.searchParams.get('serviceurl');
+              if (svc && svc.startsWith(`${curOrigin}/__catalyst/`)) {
+                rewritten.searchParams.set(
+                  'serviceurl',
+                  `${domainUrl}${svc.slice(curOrigin.length)}`
+                );
+              }
+              iframeEl.src = rewritten.toString();
+            }
+          }
           iframeEl.style.width = '100%';
           iframeEl.style.minHeight = '400px';
           iframeEl.style.border = 'none';

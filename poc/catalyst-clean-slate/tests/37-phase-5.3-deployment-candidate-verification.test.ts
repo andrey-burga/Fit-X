@@ -27,7 +27,7 @@ import {
   extractCanonicalContentManifest,
   FIXED_DOS_MDATE,
   FIXED_DOS_MTIME,
-  PHASE_5_9_CANDIDATE_ZIP_NAME,
+  PHASE_5_10_CANDIDATE_ZIP_NAME,
   parseZipEntries,
   RUNTIME_PACKAGES,
 } from '../scripts/build-vigor-api-portable-package.js';
@@ -40,7 +40,7 @@ const ARTIFACTS_DIR = path.join(POC_ROOT, 'artifacts');
 const CANDIDATE_ZIP_PATH = path.join(ARTIFACTS_DIR, 'vigor_api-auth-reconciled-portable.zip');
 const CANDIDATE_MANIFEST_PATH = path.join(ARTIFACTS_DIR, 'vigor_api-auth-reconciled-portable.manifest.json');
 const PRIOR_VARS_ZIP_PATH = path.join(ARTIFACTS_DIR, 'vigor_api-vars-reconciled-portable.zip');
-const CURRENT_CANDIDATE_ZIP_PATH = path.join(ARTIFACTS_DIR, PHASE_5_9_CANDIDATE_ZIP_NAME);
+const CURRENT_CANDIDATE_ZIP_PATH = path.join(ARTIFACTS_DIR, PHASE_5_10_CANDIDATE_ZIP_NAME);
 
 const EXPECTED_CANDIDATE_SIZE_BYTES = 1_279_670;
 const EXPECTED_CANDIDATE_UNCOMPRESSED_BYTES = 3_761_484;

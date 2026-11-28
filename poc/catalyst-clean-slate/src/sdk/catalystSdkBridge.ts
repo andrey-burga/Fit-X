@@ -67,6 +67,7 @@ import { NoSQL } from '@zcatalyst/nosql';
 import { CONSTANTS } from '@zcatalyst/utils';
 import {
   AuthGuardError,
+  type CatalystAuthLookupOptions,
   type CatalystIdentitySnapshot,
   type ICatalystAuthRuntime,
   type IncomingHttpRequest,
@@ -1516,9 +1517,16 @@ export class HostedNativeCatalystAuthRuntime implements ICatalystAuthRuntime {
         CONSTANTS.CREDENTIAL_HEADER.admin_token,
         CONSTANTS.CREDENTIAL_HEADER.user_token,
         CONSTANTS.CREDENTIAL_HEADER.cookie,
+        'authorization',
       ]) {
         const val = readHeaderCaseInsensitive(requestHeaders, k);
-        if (val) extras.push(val);
+        if (val) {
+          extras.push(val);
+          if (k === 'authorization') {
+            const bare = val.replace(/^(?:Bearer|Zoho-oauthtoken)\s+/i, '').trim();
+            if (bare) extras.push(bare);
+          }
+        }
       }
     }
     const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : JSON.stringify(err);
@@ -1565,24 +1573,56 @@ export class HostedNativeCatalystAuthRuntime implements ICatalystAuthRuntime {
     }
   }
 
+  private extractBearerTokenForExchange(
+    headers: Record<string, string | undefined>
+  ): string | undefined {
+    const rawAuth = readRawHeaderCaseInsensitive(headers, 'authorization');
+    if (rawAuth === undefined) {
+      return undefined;
+    }
+    if (/[\r\n\0]/.test(rawAuth)) {
+      throw new AuthGuardError(401, 'AUTH_SESSION_INVALID', 'Malformed Authorization header.');
+    }
+    const trimmed = rawAuth.trim();
+    if (!trimmed) {
+      throw new AuthGuardError(401, 'AUTH_SESSION_INVALID', 'Empty Authorization header.');
+    }
+    const bearerMatch = /^Bearer\s+(\S+)$/i.exec(trimmed);
+    if (!bearerMatch || !bearerMatch[1]) {
+      throw new AuthGuardError(
+        401,
+        'AUTH_SESSION_INVALID',
+        'Invalid Authorization scheme; expected Bearer token.'
+      );
+    }
+    const token = bearerMatch[1].trim();
+    const tokenClass = classifyUserCredentialTokenHeader(token);
+    if (tokenClass !== 'nonempty_opaque') {
+      throw new AuthGuardError(401, 'AUTH_SESSION_INVALID', 'Invalid Bearer token value.');
+    }
+    return token;
+  }
+
   /**
-   * Resolves caller identity strictly under `scope: 'user'` using Catalyst Advanced I/O
-   * native `ZCAuth.init({ headers }, { type: 'advancedio', scope: 'user' })`.
+   * Resolves caller identity strictly under `scope: 'user'`.
    *
    * Ordering & security contract:
    * 1. Pin and validate `x-zc-projectid`, `x-zc-project-key`, `x-zc-environment` (`403 PROJECT_CONTEXT_MISMATCH`).
-   * 2. If `x-zc-user-type` is `'admin'` (case-insensitive), return `null` immediately without passing
-   *    platform tokens/cookies to `ZCAuth` (`scope: 'user'`) or calling `UserManagement.getCurrentUser()`.
-   *    Per `@zcatalyst/auth-admin/dist-es/credential.js:253-264`, Catalyst Advanced I/O marks
-   *    unauthenticated invocations with `userType === 'admin'`, and `scope: 'user'` defines that
-   *    execution state as unauthenticated regardless of `x-zc-user-cred-token`. Returning `null` is
-   *    strictly fail-closed (`401 UNAUTHENTICATED` on Path 1/2 with `0` NoSQL hits, and NEVER elevates role).
-   * 3. Otherwise extract recognized Catalyst end-user credentials (`x-zc-user-cred-token` or sanitized
-   *    Catalyst project-user cookies in `x-zc-cookie`; never raw `Cookie` / `__Host-vigor_session`).
-   * 4. If no genuine Catalyst user credential is present, return `null`; if present, verify strictly
-   *    under `scope: 'user'`.
+   * 2. Determine whether this request is a pre-session exchange (`/api/v1/auth/session/exchange` or
+   *    `/api/v1/auth/session/bootstrap-profile`, or `options?.allowBearerExchange`).
+   * 3. When `x-zc-user-type !== 'admin'` and Catalyst Edge forwarded `x-zc-user-cred-token` or
+   *    sanitized `x-zc-cookie`, verify via `ZCAuth.init({ headers }, { type: 'advancedio', scope: 'user' })`.
+   * 4. Otherwise, ONLY when `allowBearerExchange` is `true` (cross-origin pre-session exchange where
+   *    Catalyst Edge omits end-user context / sets `x-zc-user-type: admin`), extract and validate
+   *    `Authorization: Bearer <token>` fail-closed against Catalyst BaaS (`project-user/current`)
+   *    pinned to `this.config.projectId` via `UserScopedAccessTokenCredential`.
+   * 5. On all routine endpoints (`allowBearerExchange` false), return `null` when `x-zc-user-type === 'admin'`
+   *    or Edge end-user credentials are absent (`401 UNAUTHENTICATED`, `0` BaaS calls).
    */
-  async getCurrentUserFromRequest(req: IncomingHttpRequest): Promise<CatalystIdentitySnapshot | null> {
+  async getCurrentUserFromRequest(
+    req: IncomingHttpRequest,
+    options?: CatalystAuthLookupOptions
+  ): Promise<CatalystIdentitySnapshot | null> {
     const incomingHeaders = req.headers ?? {};
 
     const reqProjectId = readHeaderCaseInsensitive(incomingHeaders, CONSTANTS.PROJECT_HEADER.id);
@@ -1612,71 +1652,116 @@ export class HostedNativeCatalystAuthRuntime implements ICatalystAuthRuntime {
       );
     }
 
+    const allowBearerExchange = Boolean(
+      options?.allowBearerExchange ||
+        req.route === '/api/v1/auth/session/exchange' ||
+        req.route === '/api/v1/auth/session/bootstrap-profile'
+    );
+
     const reqUserType = readHeaderCaseInsensitive(incomingHeaders, CONSTANTS.CREDENTIAL_HEADER.user);
-    if (reqUserType && reqUserType.toLowerCase() === CONSTANTS.CREDENTIAL_USER.admin) {
-      return null;
-    }
-
-    const extracted = extractCatalystUserCredentialsFromHeaders(incomingHeaders);
-    const { userCredToken, userCredType, sanitizedZcCookie, hasUserCredential } = extracted;
-
-    if (!hasUserCredential) {
-      return null;
-    }
-
-    const adminCredType = readHeaderCaseInsensitive(
-      incomingHeaders,
-      CONSTANTS.CREDENTIAL_HEADER.admin_cred_type
-    );
-    const adminCredToken = readHeaderCaseInsensitive(
-      incomingHeaders,
-      CONSTANTS.CREDENTIAL_HEADER.admin_token
+    const isEdgeAdminContext = Boolean(
+      reqUserType && reqUserType.toLowerCase() === CONSTANTS.CREDENTIAL_USER.admin
     );
 
-    if (!adminCredType || !adminCredToken) {
-      throw new AuthGuardError(
-        401,
-        'AUTH_SESSION_INVALID',
-        'Missing Catalyst hosted admin context headers required for user-scope initialization.'
+    const extracted = isEdgeAdminContext
+      ? null
+      : extractCatalystUserCredentialsFromHeaders(incomingHeaders);
+
+    let userApp: CatalystApp | null = null;
+
+    if (extracted?.hasUserCredential) {
+      const adminCredType = readHeaderCaseInsensitive(
+        incomingHeaders,
+        CONSTANTS.CREDENTIAL_HEADER.admin_cred_type
       );
-    }
+      const adminCredToken = readHeaderCaseInsensitive(
+        incomingHeaders,
+        CONSTANTS.CREDENTIAL_HEADER.admin_token
+      );
 
-    const effectiveProjectKey = this.config.projectKey ?? reqProjectKey ?? '';
-    const sanitizedUserHeaders: Record<string, string> = {
-      [CONSTANTS.PROJECT_HEADER.id]: this.config.projectId,
-      [CONSTANTS.PROJECT_HEADER.key]: effectiveProjectKey,
-      [CONSTANTS.PROJECT_HEADER.environment]: this.config.catalystEnvironment,
-      [CONSTANTS.PROJECT_HEADER.domain]: this.config.projectDomain,
-      [CONSTANTS.DOMAIN_HEADER.api]: this.config.apiDomain,
-      [CONSTANTS.DOMAIN_HEADER.authPortal]: this.config.accountsUrl,
-      [CONSTANTS.SERVED_BY_CLI_HEADER]: 'false',
-      [CONSTANTS.CREDENTIAL_HEADER.user]: CONSTANTS.CREDENTIAL_USER.user,
-      [CONSTANTS.CREDENTIAL_HEADER.admin_cred_type]: adminCredType,
-      [CONSTANTS.CREDENTIAL_HEADER.admin_token]: adminCredToken,
-    };
-    if (userCredToken) {
-      sanitizedUserHeaders[CONSTANTS.CREDENTIAL_HEADER.user_cred_type] = userCredType;
-      sanitizedUserHeaders[CONSTANTS.CREDENTIAL_HEADER.user_token] = userCredToken;
-    }
-    if (sanitizedZcCookie) {
-      sanitizedUserHeaders[CONSTANTS.CREDENTIAL_HEADER.cookie] = sanitizedZcCookie;
-    }
+      if (!adminCredType || !adminCredToken) {
+        throw new AuthGuardError(
+          401,
+          'AUTH_SESSION_INVALID',
+          'Missing Catalyst hosted admin context headers required for user-scope initialization.'
+        );
+      }
 
-    const zcAuthLocal = new ZCAuth();
-    const userApp = zcAuthLocal.init(
-      { headers: sanitizedUserHeaders } as unknown as Record<string, string | number | boolean>,
-      { type: 'advancedio', scope: 'user' }
-    );
-    userApp.config.apiDomain = this.config.apiDomain;
-    userApp.config.authPortalDomain = this.config.accountsUrl;
-    userApp.config.projectKey = effectiveProjectKey;
-    userApp.config.servedByCLI = false;
+      const effectiveProjectKey = this.config.projectKey ?? reqProjectKey ?? '';
+      const sanitizedUserHeaders: Record<string, string> = {
+        [CONSTANTS.PROJECT_HEADER.id]: this.config.projectId,
+        [CONSTANTS.PROJECT_HEADER.key]: effectiveProjectKey,
+        [CONSTANTS.PROJECT_HEADER.environment]: this.config.catalystEnvironment,
+        [CONSTANTS.PROJECT_HEADER.domain]: this.config.projectDomain,
+        [CONSTANTS.DOMAIN_HEADER.api]: this.config.apiDomain,
+        [CONSTANTS.DOMAIN_HEADER.authPortal]: this.config.accountsUrl,
+        [CONSTANTS.SERVED_BY_CLI_HEADER]: 'false',
+        [CONSTANTS.CREDENTIAL_HEADER.user]: CONSTANTS.CREDENTIAL_USER.user,
+        [CONSTANTS.CREDENTIAL_HEADER.admin_cred_type]: adminCredType,
+        [CONSTANTS.CREDENTIAL_HEADER.admin_token]: adminCredToken,
+      };
+      if (extracted.userCredToken) {
+        sanitizedUserHeaders[CONSTANTS.CREDENTIAL_HEADER.user_cred_type] = extracted.userCredType;
+        sanitizedUserHeaders[CONSTANTS.CREDENTIAL_HEADER.user_token] = extracted.userCredToken;
+      }
+      if (extracted.sanitizedZcCookie) {
+        sanitizedUserHeaders[CONSTANTS.CREDENTIAL_HEADER.cookie] = extracted.sanitizedZcCookie;
+      }
+
+      const zcAuthLocal = new ZCAuth();
+      userApp = zcAuthLocal.init(
+        { headers: sanitizedUserHeaders } as unknown as Record<string, string | number | boolean>,
+        { type: 'advancedio', scope: 'user' }
+      );
+      userApp.config.apiDomain = this.config.apiDomain;
+      userApp.config.authPortalDomain = this.config.accountsUrl;
+      userApp.config.projectKey = effectiveProjectKey;
+      userApp.config.servedByCLI = false;
+    } else if (allowBearerExchange) {
+      const bearerToken = this.extractBearerTokenForExchange(incomingHeaders);
+      if (!bearerToken) {
+        return null;
+      }
+      const effectiveProjectKey = this.config.projectKey ?? reqProjectKey ?? '';
+      if (!effectiveProjectKey) {
+        throw new AuthGuardError(
+          401,
+          'AUTH_SESSION_INVALID',
+          'Missing Catalyst project key context required for Bearer token verification.'
+        );
+      }
+      userApp = new CatalystApp({
+        projectId: this.config.projectId,
+        projectKey: effectiveProjectKey,
+        projectDomain: this.config.projectDomain,
+        environment: this.config.catalystEnvironment,
+        origin: this.config.apiDomain,
+        apiDomain: this.config.apiDomain,
+        authPortalDomain: this.config.accountsUrl,
+        servedByCLI: false,
+        credential: new UserScopedAccessTokenCredential({ access_token: bearerToken }),
+      });
+    } else {
+      return null;
+    }
 
     try {
       const um = new UserManagement(userApp);
       const user = await um.getCurrentUser();
       if (!user || !user.user_id) {
         return null;
+      }
+      const userRecord = user as unknown as Record<string, unknown>;
+      const returnedProjectId =
+        userRecord.project_id !== undefined && userRecord.project_id !== null
+          ? String(userRecord.project_id).trim()
+          : '';
+      if (returnedProjectId && returnedProjectId !== this.config.projectId) {
+        throw new AuthGuardError(
+          403,
+          'PROJECT_CONTEXT_MISMATCH',
+          'Verified Catalyst user belongs to a different Catalyst project.'
+        );
       }
       return {
         zuid: String(user.zuid || ''),
@@ -1690,6 +1775,9 @@ export class HostedNativeCatalystAuthRuntime implements ICatalystAuthRuntime {
         ...(user.role_details ? { role_details: user.role_details } : {}),
       };
     } catch (err) {
+      if (err instanceof AuthGuardError) {
+        throw err;
+      }
       throw new AuthGuardError(
         401,
         'AUTH_SESSION_INVALID',
