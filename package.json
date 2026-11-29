@@ -23,26 +23,14 @@
     "test:landing": "tsx scripts/test_landing_and_routing.ts",
     "test:private-shell": "tsx scripts/test_private_shell_and_roles.ts",
     "test:mesocycle": "tsx scripts/test_mesocycle_generator.ts",
-    "test:periodization": "tsx scripts/test_nutritional_periodization.ts",
-    "test:rbac": "tsx scripts/test_admin_rbac_and_privileges.ts",
-    "test:invitations": "tsx scripts/test_admin_invitations.ts",
-    "test:suspension": "tsx scripts/test_account_suspension_and_audit.ts",
-    "test:bootstrap": "tsx scripts/test_superadmin_bootstrap.ts",
-    "test:verify": "tsx scripts/verify_implementation.ts",
-    "test:rules": "tsx scripts/test_firestore_rules.ts",
-    "test:rules:static": "tsx scripts/test_firestore_rules.ts --static",
-    "test:backend-db": "tsx scripts/test_backend_firestore_database.ts",
-    "test:emulator": "firebase --config firebase.rules-test.json emulators:exec --project demo-vigorcore-rules --only firestore \"npm run test:rules\""
+    "test:periodization": "tsx scripts/test_nutritional_periodization.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
-    "@zcatalyst/auth": "^1.0.0",
     "dotenv": "^17.2.3",
     "express": "^4.22.3",
-    "firebase-admin": "^14.5.0",
-    "firebase-functions": "^7.4.0",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "react": "^19.0.1",
@@ -50,7 +38,6 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
-    "@firebase/rules-unit-testing": "^6.0.0",
     "@types/express": "^4.17.25",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",

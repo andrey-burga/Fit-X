@@ -7,9 +7,9 @@
  * Zoho Catalyst HTTP adapters in `poc/catalyst-clean-slate/src/frontend/`.
  */
 
-export * from '../../poc/catalyst-clean-slate/src/frontend/adapters/index.ts';
-export * from '../../poc/catalyst-clean-slate/src/frontend/contracts/repositories.ts';
-export * from '../../poc/catalyst-clean-slate/src/frontend/routing/authRouting.ts';
+export * from '../api/adapters/index.ts';
+export * from '../api/contracts/repositories.ts';
+export * from '../api/routing/authRouting.ts';
 
 import {
   CatalystHostedAuthBridge,
@@ -19,24 +19,20 @@ import {
   CatalystHttpTransport,
   ServerCsrfTokenProvider,
   createBrowserCatalystWebAuthSdk,
-} from '../../poc/catalyst-clean-slate/src/frontend/adapters/index.ts';
+} from '../api/adapters/index.ts';
 
-export const DEFAULT_REMOTE_VIGOR_API_URL =
-  'https://project-rainfall-943998020.development.catalystserverless.com/server/vigor_api/api/v1';
+export const DEFAULT_REMOTE_VIGOR_API_URL = '/api/v1';
 
 /**
- * Resolves the Catalyst API base origin (without trailing `/api/v1`) required by
+ * Resolves the API base origin (without trailing `/api/v1`) required by
  * `CatalystHttpTransport` (all transport paths begin with `/api/v1/*`).
  * - Uses `VITE_VIGOR_API_BASE_URL` when explicitly defined.
- * - Keeps `/api/v1` when running on `localhost` so Vite's same-origin proxy handles dev traffic.
- * - Defaults to the live Catalyst Development API Gateway URL on deployed/remote origins (e.g. `app.vigorcore.lat`).
+ * - Defaults to same-origin `/api/v1` so both Vite dev proxy and Vercel rewrites
+ *   keep session cookies first-party / same-origin.
  */
 export function resolveCatalystApiBaseUrl(): string {
-  const isLocalhost =
-    typeof window !== 'undefined' && window.location?.hostname === 'localhost';
   const configuredEnv = (import.meta.env.VITE_VIGOR_API_BASE_URL || '').trim();
-  const configured =
-    configuredEnv || (isLocalhost ? '/api/v1' : DEFAULT_REMOTE_VIGOR_API_URL);
+  const configured = configuredEnv || DEFAULT_REMOTE_VIGOR_API_URL;
   const stripped = configured.replace(/\/api\/v1\/?$/i, '').replace(/\/+$/, '');
 
   if (stripped && /^https?:\/\//i.test(stripped)) {

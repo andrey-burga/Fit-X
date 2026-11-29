@@ -109,7 +109,7 @@ import {
   toCleanRecipe,
   toCleanWorkoutRoutine,
 } from '../services/catalystMappers';
-import type { UserAccountModel } from '../../poc/catalyst-clean-slate/src/frontend/contracts/cleanSlateModels';
+import type { UserAccountModel } from '../api/contracts/cleanSlateModels';
 
 interface AppContextType {
   currentPath: NavigationPath;

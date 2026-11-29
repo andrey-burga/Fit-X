@@ -10,7 +10,7 @@
 import type {
   AuditLogModel,
   UserAccountModel,
-} from '../../poc/catalyst-clean-slate/src/frontend/contracts/cleanSlateModels.ts';
+} from '../api/contracts/cleanSlateModels.ts';
 import { adminRepo, authRepo } from './catalystClient';
 import {
   AdminUserSummary,

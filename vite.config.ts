@@ -4,13 +4,15 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const backendOrigin =
+    process.env.VITE_RENDER_BACKEND_URL?.replace(/\/+$/, '') || 'http://127.0.0.1:3001';
+
   return {
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
       },
-      dedupe: ['@zcatalyst/auth'],
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
@@ -19,39 +21,11 @@ export default defineConfig(() => {
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
       proxy: {
-        '/__catalyst': {
-          target: 'https://project-rainfall-943998020.development.catalystserverless.com',
-          changeOrigin: true,
-          secure: true,
-          xfwd: true,
-          cookieDomainRewrite: '',
-          cookiePathRewrite: '/',
-        },
-        '/accounts': {
-          target: 'https://project-rainfall-943998020.development.catalystserverless.com',
-          changeOrigin: true,
-          secure: true,
-          xfwd: true,
-          cookieDomainRewrite: '',
-          cookiePathRewrite: '/',
-        },
         '/api/v1': {
-          target: 'https://project-rainfall-943998020.development.catalystserverless.com/server/vigor_api',
+          target: backendOrigin,
           changeOrigin: true,
           secure: true,
           xfwd: true,
-          cookieDomainRewrite: '',
-          cookiePathRewrite: '/',
-          configure: (proxy) => {
-            proxy.on('proxyRes', (proxyRes) => {
-              const setCookie = proxyRes.headers['set-cookie'];
-              if (Array.isArray(setCookie)) {
-                proxyRes.headers['set-cookie'] = setCookie.map((cookie) =>
-                  cookie.replace(/;\s*Domain=[^;]+/gi, '').replace(/;\s*Path=[^;]+/gi, '; Path=/')
-                );
-              }
-            });
-          },
         },
       },
     },

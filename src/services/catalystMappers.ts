@@ -22,7 +22,7 @@ import type {
   ViewId,
   WorkoutRoutineRecord,
   WorkoutSetRecord,
-} from '../../poc/catalyst-clean-slate/src/frontend/contracts/cleanSlateModels';
+} from '../api/contracts/cleanSlateModels';
 import type {
   BiometricConfig,
   CardioSession,
