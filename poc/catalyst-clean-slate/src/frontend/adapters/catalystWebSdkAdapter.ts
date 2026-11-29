@@ -136,11 +136,23 @@ export function resolveCatalystDomainUrl(env = readViteEnv()): string {
   }
 }
 
-function shouldTargetRemoteCatalystDomain(domainUrl: string): boolean {
+export function isSlateOrCatalystWebHost(hostname: string | undefined): boolean {
+  const lower = (hostname || '').trim().toLowerCase();
+  if (!lower) return false;
+  return (
+    isLoopbackHost(lower) ||
+    isCatalystPlatformHost(lower) ||
+    lower === 'vigorcore.lat' ||
+    lower.endsWith('.vigorcore.lat') ||
+    lower.endsWith('.onslate.com')
+  );
+}
+
+export function shouldTargetRemoteCatalystDomain(domainUrl: string): boolean {
   if (typeof window === 'undefined' || !window.location?.origin) {
     return false;
   }
-  if (isLoopbackHost(window.location.hostname)) {
+  if (isSlateOrCatalystWebHost(window.location.hostname)) {
     return false;
   }
   return Boolean(domainUrl && domainUrl !== window.location.origin);
@@ -351,7 +363,13 @@ export function createBrowserCatalystWebAuthSdk(
   const applyEnvFallbackConfig = async (): Promise<boolean> => {
     const env = readViteEnv();
     const projectId = resolveCatalystProjectId(env);
-    const domainUrl = resolveCatalystDomainUrl(env);
+    const sameOriginCatalyst =
+      typeof window !== 'undefined' &&
+      Boolean(window.location?.origin) &&
+      isSlateOrCatalystWebHost(window.location.hostname);
+    const domainUrl = sameOriginCatalyst
+      ? window.location.origin.replace(/\/+$/, '')
+      : resolveCatalystDomainUrl(env);
     if (!projectId || !domainUrl) {
       return false;
     }

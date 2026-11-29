@@ -47,7 +47,9 @@ import {
   CatalystHttpTransport,
   PRE_SESSION_CREDENTIAL_CONTRACT,
   ServerCsrfTokenProvider,
+  isSlateOrCatalystWebHost,
   resolveSafeSameOriginRedirect,
+  shouldTargetRemoteCatalystDomain,
 } from '../src/frontend/adapters/index.js';
 import { CleanSlateRepositoryError } from '../src/frontend/contracts/repositories.js';
 import {
@@ -272,6 +274,27 @@ test('Phase 5.4.1 [LOCAL_VERIFIED / Scenarios 1,3,11,12,14] Routing invariants, 
       delete (globalThis as { window?: unknown }).window;
     } else {
       (globalThis as { window?: unknown }).window = prevWin;
+    }
+  }
+
+  // Slate same-origin check: app.vigorcore.lat MUST NOT redirect /baas/v1 or /__catalyst to catalystserverless.com
+  assert.equal(isSlateOrCatalystWebHost('app.vigorcore.lat'), true);
+  assert.equal(isSlateOrCatalystWebHost('vigorcore.onslate.com'), true);
+  assert.equal(isSlateOrCatalystWebHost('preview.run.app'), false);
+  const prevWinSlate = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    location: { origin: 'https://app.vigorcore.lat', hostname: 'app.vigorcore.lat' },
+  };
+  try {
+    assert.equal(
+      shouldTargetRemoteCatalystDomain('https://project-rainfall-943998020.development.catalystserverless.com'),
+      false
+    );
+  } finally {
+    if (prevWinSlate === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWinSlate;
     }
   }
 
