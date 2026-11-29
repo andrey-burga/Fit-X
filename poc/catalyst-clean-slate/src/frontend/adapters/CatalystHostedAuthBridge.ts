@@ -199,6 +199,26 @@ export class CatalystHostedAuthBridge {
     this.authorizationFormat = config.authorizationFormat ?? 'bearer';
   }
 
+  buildHostedLoginUrl(redirectPath?: string): string {
+    const safeCallbackPath = resolveSafeSameOriginRedirect(
+      redirectPath,
+      this.expectedOrigin,
+      this.defaultCallbackPath
+    );
+    const parsedCallback = new URL(safeCallbackPath, this.expectedOrigin);
+    if (parsedCallback.pathname === this.defaultLogoutPath) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_HOSTED_CALLBACK_PATH',
+        `La ruta '${this.defaultLogoutPath}' corresponde al iniciador/post-logout y no debe usarse como callback post-login (use '${this.defaultCallbackPath}').`,
+        400,
+        { origin: 'client_synthetic' }
+      );
+    }
+    const cleanRelativeCallback = `${parsedCallback.pathname}${parsedCallback.search}`;
+    const cleanOrigin = new URL(this.expectedOrigin).origin;
+    return `${cleanOrigin}/__catalyst/auth/login?redirect_url=${encodeURIComponent(cleanRelativeCallback)}`;
+  }
+
   async startHostedLogin(redirectPath?: string): Promise<string> {
     const win = (globalThis as { window?: { self?: unknown; top?: unknown } }).window;
     if (win && win.top !== undefined && win.self !== win.top) {
@@ -224,10 +244,11 @@ export class CatalystHostedAuthBridge {
         { origin: 'client_synthetic' }
       );
     }
+    const cleanRelativeCallback = `${parsedCallback.pathname}${parsedCallback.search}`;
 
     await this.sdk.init();
-    await this.sdk.hostedSignIn(safeCallbackPath);
-    return safeCallbackPath;
+    await this.sdk.hostedSignIn(cleanRelativeCallback);
+    return cleanRelativeCallback;
   }
 
   async establishVigorSession(options: EstablishVigorSessionOptions): Promise<HttpAuthSessionResult> {

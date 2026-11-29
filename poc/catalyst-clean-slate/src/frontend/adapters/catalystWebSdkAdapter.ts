@@ -156,12 +156,44 @@ function formatCredentialInitError(err: unknown): string {
   return raw;
 }
 
+export function buildCleanRelativeCallbackPath(requestedPath?: string): string {
+  const candidate = (requestedPath || '/auth/callback').trim();
+  const baseOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin.replace(/\/+$/, '')
+      : 'https://localhost';
+  try {
+    const parsed = new URL(candidate, baseOrigin);
+    if (
+      typeof window !== 'undefined' &&
+      window.location?.origin &&
+      parsed.origin !== window.location.origin
+    ) {
+      return '/auth/callback';
+    }
+    const cleanPath = parsed.pathname || '/auth/callback';
+    return `${cleanPath}${parsed.search || ''}`;
+  } catch {
+    return '/auth/callback';
+  }
+}
+
+export function buildSameOriginHostedLoginUrl(redirectPath?: string): string {
+  const relativeCallback = buildCleanRelativeCallbackPath(redirectPath);
+  const encodedRedirect = encodeURIComponent(relativeCallback);
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    const origin = window.location.origin.replace(/\/+$/, '');
+    return `${origin}/__catalyst/auth/login?redirect_url=${encodedRedirect}`;
+  }
+  return `/__catalyst/auth/login?redirect_url=${encodedRedirect}`;
+}
+
 export function buildCleanCatalystCallbackUrl(): string {
   if (typeof window === 'undefined' || !window.location?.origin) {
     return '/auth/callback';
   }
   const origin = window.location.origin.replace(/\/+$/, '');
-  return `${origin}/auth/callback`;
+  return `${origin}${buildCleanRelativeCallbackPath('/auth/callback')}`;
 }
 
 function consumeCallbackAccessTokenFromUrl(): string | null {
@@ -415,20 +447,14 @@ export function createBrowserCatalystWebAuthSdk(
       }
     },
     async hostedSignIn(redirectUrl?: string): Promise<void> {
-      const domainUrl = resolveCatalystDomainUrl();
+      const relativeCallbackPath = buildCleanRelativeCallbackPath(redirectUrl);
       if (typeof window !== 'undefined') {
-        const cleanRedirectUri = buildCleanCatalystCallbackUrl();
-        const loginUrl =
-          shouldTargetRemoteCatalystDomain(domainUrl) &&
-          domainUrl &&
-          !domainUrl.includes('accounts.zoho.')
-            ? `${domainUrl}/__catalyst/auth/login?redirect_url=${encodeURIComponent(cleanRedirectUri)}`
-            : `/__catalyst/auth/login?redirect_url=${encodeURIComponent(cleanRedirectUri)}`;
+        const loginUrl = buildSameOriginHostedLoginUrl(relativeCallbackPath);
         window.location.assign(loginUrl);
         return;
       }
       const sdk = await ensureSdk();
-      await sdk.hostedSignIn(redirectUrl || '/auth/callback');
+      await sdk.hostedSignIn(relativeCallbackPath);
     },
     async generateAuthToken(feature: 'functions'): Promise<CatalystGeneratedAuthToken> {
       captureCallbackTokenOnce();
