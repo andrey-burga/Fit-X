@@ -19,6 +19,7 @@ import {
   CatalystTimeoutError,
   validateSchemaRegistryContracts,
   type ConditionExpr,
+  type DiscoveredNoSQLMetadata,
   type ICleanSlateNoSQLAdapter,
   type QueryIndexSpec,
   type QueryPageResult,
@@ -39,10 +40,44 @@ export function createCatalystLiveNoSQLAdapter(
     const resolved = typeof nosqlOrApp === 'function' ? nosqlOrApp() : nosqlOrApp;
     return resolved instanceof NoSQL ? resolved : new NoSQL(resolved);
   };
-  return new CatalystLiveNoSQLAdapter((table: TableName): NoSQLTable => {
-    const physicalId = tableIdResolver ? tableIdResolver(table) : table;
-    return resolveClient().table(physicalId);
-  });
+  const discoverTableMetadata = async (): Promise<DiscoveredNoSQLMetadata> => {
+    const tableIds: Partial<Record<TableName, string>> = {};
+    const indexIds: Record<string, string> = {};
+    const tables = await resolveClient().getAllTable();
+    for (const tbl of tables ?? []) {
+      let meta: Record<string, unknown> | undefined;
+      try {
+        meta = typeof tbl.toJSON === 'function' ? (tbl.toJSON() as unknown as Record<string, unknown>) : undefined;
+      } catch {
+        meta = undefined;
+      }
+      if (!meta) continue;
+      const tName = typeof meta.name === 'string' ? meta.name.trim() : '';
+      const tId = meta.id !== undefined && meta.id !== null ? String(meta.id).trim() : '';
+      if (tName && tId && tName in TABLE_SCHEMA_REGISTRY) {
+        tableIds[tName as TableName] = tId;
+        const gsis = Array.isArray(meta.global_index) ? meta.global_index : [];
+        const lsis = Array.isArray(meta.local_index) ? meta.local_index : [];
+        for (const idx of [...gsis, ...lsis]) {
+          if (!idx || typeof idx !== 'object') continue;
+          const idxRec = idx as Record<string, unknown>;
+          const iName = typeof idxRec.name === 'string' ? idxRec.name.trim() : '';
+          const iId = idxRec.id !== undefined && idxRec.id !== null ? String(idxRec.id).trim() : '';
+          if (iName && iId) {
+            indexIds[`${tName}.${iName}`] = iId;
+          }
+        }
+      }
+    }
+    return { tableIds, indexIds };
+  };
+  return new CatalystLiveNoSQLAdapter(
+    (table: TableName, physicalIdOverride?: string): NoSQLTable => {
+      const physicalId = physicalIdOverride ?? (tableIdResolver ? tableIdResolver(table) : table);
+      return resolveClient().table(physicalId);
+    },
+    discoverTableMetadata
+  );
 }
 
 export class BaseCatalystTableProvider<TItem extends Record<string, any>> {

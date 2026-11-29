@@ -24,6 +24,7 @@ import {
   type ControlSagaItem,
   type InviteStatus,
   type SessionRecordItem,
+  type TableName,
   type UserAccountItem,
   type UserDataItem,
   type UserRole,
@@ -480,13 +481,17 @@ export interface CatalystTableProvidersRegistry {
 }
 
 export function createTableProviders(
-  source: ICleanSlateNoSQLAdapter | NoSQL | CatalystApp | (() => NoSQL | CatalystApp)
+  source: ICleanSlateNoSQLAdapter | NoSQL | CatalystApp | (() => NoSQL | CatalystApp),
+  options?: { tableIdResolver?: (table: TableName) => string }
 ): CatalystTableProvidersRegistry {
   const adapter: ICleanSlateNoSQLAdapter =
     typeof source !== 'function' &&
     typeof (source as ICleanSlateNoSQLAdapter).fetchItem === 'function'
       ? (source as ICleanSlateNoSQLAdapter)
-      : createCatalystLiveNoSQLAdapter(source as NoSQL | CatalystApp | (() => NoSQL | CatalystApp));
+      : createCatalystLiveNoSQLAdapter(
+          source as NoSQL | CatalystApp | (() => NoSQL | CatalystApp),
+          options?.tableIdResolver
+        );
 
   return {
     adapter,

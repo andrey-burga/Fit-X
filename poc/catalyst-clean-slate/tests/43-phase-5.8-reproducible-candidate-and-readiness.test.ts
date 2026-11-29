@@ -32,9 +32,9 @@ import {
   PHASE_5_8_CANDIDATE_MANIFEST_NAME,
   PHASE_5_8_CANDIDATE_RELEASE_NAME,
   PHASE_5_8_CANDIDATE_ZIP_NAME,
-  PHASE_5_11_CANDIDATE_MANIFEST_NAME,
-  PHASE_5_11_CANDIDATE_RELEASE_NAME,
-  PHASE_5_11_CANDIDATE_ZIP_NAME,
+  PHASE_5_12_CANDIDATE_MANIFEST_NAME,
+  PHASE_5_12_CANDIDATE_RELEASE_NAME,
+  PHASE_5_12_CANDIDATE_ZIP_NAME,
   PRESERVED_HISTORICAL_ZIPS,
   REQUIRED_DIST_DIRS,
   RUNTIME_PACKAGES,
@@ -56,15 +56,15 @@ const __dirname = path.dirname(__filename);
 const POC_ROOT = path.resolve(__dirname, '..');
 const ARTIFACTS_DIR = path.join(POC_ROOT, 'artifacts');
 
-const CANDIDATE_ZIP_PATH = path.join(ARTIFACTS_DIR, PHASE_5_11_CANDIDATE_ZIP_NAME);
-const CANDIDATE_MANIFEST_PATH = path.join(ARTIFACTS_DIR, PHASE_5_11_CANDIDATE_MANIFEST_NAME);
-const CANDIDATE_RELEASE_PATH = path.join(ARTIFACTS_DIR, PHASE_5_11_CANDIDATE_RELEASE_NAME);
+const CANDIDATE_ZIP_PATH = path.join(ARTIFACTS_DIR, PHASE_5_12_CANDIDATE_ZIP_NAME);
+const CANDIDATE_MANIFEST_PATH = path.join(ARTIFACTS_DIR, PHASE_5_12_CANDIDATE_MANIFEST_NAME);
+const CANDIDATE_RELEASE_PATH = path.join(ARTIFACTS_DIR, PHASE_5_12_CANDIDATE_RELEASE_NAME);
 
 const EXPECTED_PHASE_5_8_SHA256 = '75db5ec6a516f6d5b349b80bf97ec443a798cf3b68cdc17a661d3e648e1d8354';
 const EXPECTED_CANDIDATE_ENTRY_COUNT = 905;
-const EXPECTED_CANDIDATE_SIZE_BYTES = 1_290_409;
-const EXPECTED_CANDIDATE_UNCOMPRESSED_BYTES = 3_836_734;
-const EXPECTED_CANDIDATE_SHA256 = '09948d27975c7e53d1a4a615d38f267179c10816a0d29be08abe23d575d2c5d9';
+const EXPECTED_CANDIDATE_SIZE_BYTES = 1_294_699;
+const EXPECTED_CANDIDATE_UNCOMPRESSED_BYTES = 3_856_746;
+const EXPECTED_CANDIDATE_SHA256 = '04d6dba59b284741aac4aed4e0e0b7ba7f5af20b6f0ad6d669b8331166f868b5';
 
 const HISTORICAL_ARCHIVE_BASELINE: ReadonlyArray<{
   filename: string;
@@ -126,6 +126,11 @@ const HISTORICAL_ARCHIVE_BASELINE: ReadonlyArray<{
     sizeBytes: 1_289_853,
     sha256: '154384e6f878ae9361aac0988db6e6862bf2b748692bbdfe3d331db2316be682',
   },
+  {
+    filename: 'vigor_api-phase-5.11-invocation-hardened-development-candidate.zip',
+    sizeBytes: 1_290_409,
+    sha256: '09948d27975c7e53d1a4a615d38f267179c10816a0d29be08abe23d575d2c5d9',
+  },
 ];
 
 function sha256File(filePath: string): string {
@@ -145,8 +150,8 @@ function walkRelativeFiles(dir: string, root: string = dir): string[] {
   return out;
 }
 
-test('Phase 5.8/5.9/5.10/5.11 [LOCAL_VERIFIED / PASS-STATIC] All 11 historical archives remain byte-for-byte untouched and overwrite guard fails closed', () => {
-  assert.equal(PRESERVED_HISTORICAL_ZIPS.size, 11);
+test('Phase 5.8-5.12 [LOCAL_VERIFIED / PASS-STATIC] All 12 historical archives remain byte-for-byte untouched and overwrite guard fails closed', () => {
+  assert.equal(PRESERVED_HISTORICAL_ZIPS.size, 12);
   for (const item of HISTORICAL_ARCHIVE_BASELINE) {
     const p = path.join(ARTIFACTS_DIR, item.filename);
     assert.equal(fs.existsSync(p), true, `Missing preserved historical archive ${item.filename}`);
@@ -260,8 +265,8 @@ test('Phase 5.8 [LOCAL_VERIFIED / PASS-STATIC] Manifest, release metadata, struc
     compiledEntrySha256s: Array<{ path: string; uncompressedSize: number; sha256: string }>;
   };
 
-  assert.equal(releaseMeta.candidateName, PHASE_5_11_CANDIDATE_ZIP_NAME);
-  assert.equal(releaseMeta.phase, '5.11');
+  assert.equal(releaseMeta.candidateName, PHASE_5_12_CANDIDATE_ZIP_NAME);
+  assert.equal(releaseMeta.phase, '5.12');
   assert.equal(releaseMeta.targetEnvironment, 'Development');
   assert.equal(releaseMeta.readinessStatus, 'READY_FOR_DEVELOPMENT_OPERATOR_REVIEW');
   assert.equal(releaseMeta.entryPoint, 'dist/server/catalystEntry.js');

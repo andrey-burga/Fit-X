@@ -1767,8 +1767,16 @@ export class HostedNativeCatalystAuthRuntime implements ICatalystAuthRuntime {
 
       const um = new UserManagement(userApp);
       const user = await um.getCurrentUser();
-      if (!user || !user.user_id) {
+      const rawUserId = user?.user_id !== undefined && user?.user_id !== null ? String(user.user_id).trim() : '';
+      if (!user || !rawUserId) {
         return null;
+      }
+      if (rawUserId.includes('#')) {
+        throw new AuthGuardError(
+          401,
+          'AUTH_SESSION_INVALID',
+          'Catalyst user identifier contains prohibited delimiter.'
+        );
       }
       const userRecord = user as unknown as Record<string, unknown>;
       const returnedProjectId =
@@ -1784,7 +1792,7 @@ export class HostedNativeCatalystAuthRuntime implements ICatalystAuthRuntime {
       }
       return {
         zuid: String(user.zuid || ''),
-        user_id: String(user.user_id),
+        user_id: rawUserId,
         status: String(user.status || ''),
         is_confirmed: Boolean(user.is_confirmed),
         email_id: String(user.email_id || ''),
@@ -1797,10 +1805,24 @@ export class HostedNativeCatalystAuthRuntime implements ICatalystAuthRuntime {
       if (err instanceof AuthGuardError) {
         throw err;
       }
+      const redactedMsg = this.redactErrorMessage(err, incomingHeaders);
+      const errObj = err && typeof err === 'object' ? (err as { statusCode?: unknown; code?: unknown }) : {};
+      console.error(
+        JSON.stringify({
+          event: 'CATALYST_USER_SCOPE_VERIFICATION_FAILED',
+          method: (req.method || 'UNKNOWN').toUpperCase(),
+          route: req.route || '[UNSPECIFIED_ROUTE]',
+          allowBearerExchange,
+          isEdgeAdminContext,
+          sdkStatusCode: typeof errObj.statusCode === 'number' ? errObj.statusCode : undefined,
+          sdkCode: typeof errObj.code === 'string' ? errObj.code : undefined,
+          message: redactedMsg,
+        })
+      );
       throw new AuthGuardError(
         401,
         'AUTH_SESSION_INVALID',
-        `Catalyst hosted user-scope verification failed: ${this.redactErrorMessage(err, incomingHeaders)}`
+        `Catalyst hosted user-scope verification failed: ${redactedMsg}`
       );
     }
   }

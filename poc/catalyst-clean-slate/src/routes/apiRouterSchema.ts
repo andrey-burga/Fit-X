@@ -26,6 +26,7 @@ import {
   validateSafeIdentifier,
 } from '../validators/domainValidators.js';
 import { AdminGovernanceError, type AdminGovernanceService } from '../services/adminGovernanceService.js';
+import { redactSecretsFromString } from '../sdk/catalystSdkBridge.js';
 import type { AthleteDataService } from '../services/athleteDataService.js';
 import type { AdminInvitationItem, AuthoritativeActor, UserRole } from '../types/cleanSlate.js';
 import {
@@ -1549,13 +1550,31 @@ export class CleanSlateApiDispatcher {
           body: { success: false, error: err.code, message: err.message },
         };
       }
+      let safeMsg = 'Unknown internal dispatcher failure.';
+      try {
+        safeMsg = redactSecretsFromString(err instanceof Error ? err.message : safeMsg);
+      } catch {
+        safeMsg = 'Unknown internal dispatcher failure.';
+      }
+      try {
+        console.error(
+          JSON.stringify({
+            event: 'VIGORCORE_DISPATCH_UNHANDLED_ERROR',
+            method,
+            path,
+            message: safeMsg,
+          })
+        );
+      } catch {
+        // ignore console errors during 500 reporting
+      }
       return {
         status: 500,
         headers: corsHeaders,
         body: {
           success: false,
           error: 'INTERNAL_ERROR',
-          message: err instanceof Error ? err.message : 'Unknown',
+          message: safeMsg,
         },
       };
     }

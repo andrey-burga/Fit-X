@@ -28,6 +28,7 @@ import {
   type IncomingHttpRequest,
 } from '../auth/cleanSlateAuthGuard.js';
 import type { ICleanSlateNoSQLAdapter } from '../nosql/cleanSlateEngine.js';
+import type { TableName } from '../types/cleanSlate.js';
 import { createTableProviders, type CatalystTableProvidersRegistry } from '../nosql/providers/index.js';
 import {
   CleanSlateApiDispatcher,
@@ -132,6 +133,106 @@ function normalizeIncomingHeaders(
   return out;
 }
 
+const VALID_VIGOR_TABLES = new Set<TableName>([
+  'Users',
+  'UserData',
+  'AdminInvitations',
+  'AuditLogs',
+  'SystemControl',
+]);
+
+function readExistingResponseHeader(
+  res: Response,
+  headerName: string
+): string | string[] | number | undefined {
+  const lowerTarget = headerName.toLowerCase();
+  const names = typeof res.getHeaderNames === 'function' ? res.getHeaderNames() : [];
+  const matchedName = names.find(n => n.toLowerCase() === lowerTarget) ?? headerName;
+  const val = res.getHeader(matchedName);
+  if (val === undefined) return undefined;
+  if (typeof val === 'string') return val.trim().length > 0 ? val : undefined;
+  if (Array.isArray(val)) return val.length > 0 ? val : undefined;
+  return val;
+}
+
+function mergeVaryHeaderValues(
+  existing: string | string[] | number | undefined,
+  incoming: string
+): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const pushTokens = (raw: string) => {
+    for (const part of raw.split(',')) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const lower = trimmed.toLowerCase();
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        out.push(trimmed);
+      }
+    }
+  };
+  if (typeof existing === 'string') {
+    pushTokens(existing);
+  } else if (Array.isArray(existing)) {
+    for (const item of existing) pushTokens(String(item));
+  }
+  pushTokens(incoming);
+  return out.join(', ');
+}
+
+function applyResponseHeadersSafely(
+  res: Response,
+  headers: Record<string, string>,
+  options: { crossSiteCookies: boolean; corsMode?: CorsHandlingMode }
+): void {
+  for (const [hdrName, hdrVal] of Object.entries(headers)) {
+    const lower = hdrName.toLowerCase();
+    if (lower === 'set-cookie') {
+      assertStrictCookieAttributes(hdrVal, { crossSiteCookies: options.crossSiteCookies });
+      res.setHeader(hdrName, hdrVal);
+      continue;
+    }
+    if (lower.startsWith('access-control-')) {
+      if (options.corsMode === 'platform_managed') {
+        continue;
+      }
+      if (readExistingResponseHeader(res, hdrName) !== undefined) {
+        continue;
+      }
+      res.setHeader(hdrName, hdrVal);
+      continue;
+    }
+    if (lower === 'vary') {
+      const mergedVary = mergeVaryHeaderValues(readExistingResponseHeader(res, 'vary'), hdrVal);
+      if (mergedVary) {
+        res.setHeader('Vary', mergedVary);
+      }
+      continue;
+    }
+    res.setHeader(hdrName, hdrVal);
+  }
+}
+
+export function parseTableIdMapFromEnv(
+  rawJson: string | undefined
+): Partial<Record<TableName, string>> | undefined {
+  if (!rawJson || !rawJson.trim()) return undefined;
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+    const out: Partial<Record<TableName, string>> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (VALID_VIGOR_TABLES.has(k as TableName) && typeof v === 'string' && v.trim().length > 0) {
+        out[k as TableName] = v.trim();
+      }
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface RedactedRequestLogEntry {
   method: string;
   normalizedPath: string;
@@ -204,10 +305,18 @@ export function createVigorCoreExpressApp(
       });
       return;
     }
+    const safeMsg = redact(errObj.message || 'Internal request parsing failure.');
+    console.error(
+      JSON.stringify({
+        event: 'VIGORCORE_EXPRESS_INTERNAL_ERROR',
+        stage: 'json_body_middleware',
+        message: safeMsg,
+      })
+    );
     res.status(500).json({
       success: false,
       error: 'INTERNAL_ERROR',
-      message: redact(errObj.message || 'Internal request parsing failure.'),
+      message: safeMsg,
     });
   });
 
@@ -249,9 +358,10 @@ export function createVigorCoreExpressApp(
             route: normalizedPath,
             headers: normalizeIncomingHeaders(req.headers),
           });
-          for (const [hdrName, hdrVal] of Object.entries(healthCors)) {
-            res.setHeader(hdrName, hdrVal);
-          }
+          applyResponseHeadersSafely(res, healthCors, {
+            crossSiteCookies: deps.httpPolicy.isCrossSiteCookiesEnabled(),
+            corsMode: deps.httpPolicy.getCorsMode(),
+          });
         } catch (err) {
           if (err instanceof HttpSecurityError) {
             if (!res.headersSent && !res.writableEnded) {
@@ -309,13 +419,10 @@ export function createVigorCoreExpressApp(
       );
 
       if (result.headers && !res.headersSent) {
-        const crossSiteCookies = deps.httpPolicy?.isCrossSiteCookiesEnabled() ?? false;
-        for (const [hdrName, hdrVal] of Object.entries(result.headers)) {
-          if (hdrName.toLowerCase() === 'set-cookie') {
-            assertStrictCookieAttributes(hdrVal, { crossSiteCookies });
-          }
-          res.setHeader(hdrName, hdrVal);
-        }
+        applyResponseHeadersSafely(res, result.headers, {
+          crossSiteCookies: deps.httpPolicy?.isCrossSiteCookiesEnabled() ?? false,
+          corsMode: deps.httpPolicy?.getCorsMode(),
+        });
       }
 
       const safeBody: Record<string, unknown> =
@@ -364,9 +471,10 @@ export function createVigorCoreExpressApp(
           corsHeaders = {};
         }
       }
-      for (const [hdrName, hdrVal] of Object.entries(corsHeaders)) {
-        res.setHeader(hdrName, hdrVal);
-      }
+      applyResponseHeadersSafely(res, corsHeaders, {
+        crossSiteCookies: deps.httpPolicy?.isCrossSiteCookiesEnabled() ?? false,
+        corsMode: deps.httpPolicy?.getCorsMode(),
+      });
 
       if (err instanceof AuthGuardError || err instanceof HttpSecurityError) {
         let safeMsg = err.code;
@@ -401,6 +509,19 @@ export function createVigorCoreExpressApp(
         safeMsg = 'Internal server error.';
       }
       try {
+        console.error(
+          JSON.stringify({
+            event: 'VIGORCORE_EXPRESS_INTERNAL_ERROR',
+            stage: 'dispatch',
+            method: upperMethod,
+            normalizedPath,
+            message: safeMsg,
+          })
+        );
+      } catch {
+        // ignore console failures in error path
+      }
+      try {
         deps.logger?.({
           method: upperMethod,
           normalizedPath,
@@ -429,6 +550,19 @@ export function createVigorCoreExpressApp(
         safeMsg = redact(fatalErr instanceof Error ? fatalErr.message : safeMsg);
       } catch {
         safeMsg = 'Internal server error.';
+      }
+      try {
+        console.error(
+          JSON.stringify({
+            event: 'VIGORCORE_EXPRESS_INTERNAL_ERROR',
+            stage: 'unhandled_async',
+            method: req.method || 'UNKNOWN',
+            normalizedPath: req.path || '/',
+            message: safeMsg,
+          })
+        );
+      } catch {
+        // ignore console failures in fatal error path
       }
       try {
         deps.logger?.({
@@ -550,6 +684,11 @@ export function createVigorCoreProductionRuntimeFromEnv(
   let providers: CatalystTableProvidersRegistry;
   let authRuntime: ICatalystAuthRuntime;
 
+  const tableIdMap = parseTableIdMapFromEnv(envMap.VIGOR_NOSQL_TABLE_IDS_JSON);
+  const providerOptions = tableIdMap
+    ? { tableIdResolver: (tbl: TableName) => tableIdMap[tbl] ?? tbl }
+    : undefined;
+
   if (catalystAuthMode === 'hosted_native') {
     hostedRuntime =
       overrides.hostedAuthRuntimeOverride ??
@@ -558,16 +697,16 @@ export function createVigorCoreProductionRuntimeFromEnv(
         diagnosticLogger: overrides.diagnosticLogger,
       });
     providers = overrides.adapterOverride
-      ? createTableProviders(overrides.adapterOverride)
-      : createTableProviders(() => hostedRuntime!.getActiveRequestNoSQLClient());
+      ? createTableProviders(overrides.adapterOverride, providerOptions)
+      : createTableProviders(() => hostedRuntime!.getActiveRequestNoSQLClient(), providerOptions);
     authRuntime = overrides.authRuntimeOverride ?? hostedRuntime;
   } else {
     adminProvider = CatalystAdminAppProvider.fromEnvironment(envMap, {
       allowInsecureLoopbackForTest: allowLoopback,
     });
     providers = overrides.adapterOverride
-      ? createTableProviders(overrides.adapterOverride)
-      : createTableProviders(adminProvider.createNoSQLClient());
+      ? createTableProviders(overrides.adapterOverride, providerOptions)
+      : createTableProviders(adminProvider.createNoSQLClient(), providerOptions);
     authRuntime =
       overrides.authRuntimeOverride ??
       new CatalystSeparatedAuthRuntime({

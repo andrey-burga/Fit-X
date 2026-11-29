@@ -799,6 +799,91 @@ function isTimeoutError(err: unknown): boolean {
   return err instanceof CatalystTimeoutError || Boolean((err as { isTimeout?: boolean })?.isTimeout);
 }
 
+const VALID_USER_ROLES = new Set<UserRole>(['athlete', 'admin', 'superadmin']);
+
+function redactAuthGuardErrorText(raw: string): string {
+  let text = String(raw || 'Unknown Data Store error');
+  text = text.replace(/\b(Bearer|Zoho-oauthtoken)\s+[A-Za-z0-9._~+/=-]{6,}\b/gi, '$1 [REDACTED]');
+  text = text.replace(/\b1000\.[A-Za-z0-9._-]{8,}\b/g, '[REDACTED_ZOHO_CREDENTIAL]');
+  text = text.replace(/(__Host-vigor_session|vigor_session)=([^;\s]+)/gi, '$1=[REDACTED]');
+  text = text.replace(/([?&](?:client_secret|refresh_token|access_token)=)[^&\s]+/gi, '$1[REDACTED]');
+  return text;
+}
+
+function formatSafeAuthGuardError(err: unknown): {
+  statusCode?: number;
+  code?: string;
+  message: string;
+} {
+  if (err && typeof err === 'object') {
+    const obj = err as { statusCode?: unknown; code?: unknown; message?: unknown };
+    const statusCode = typeof obj.statusCode === 'number' ? obj.statusCode : undefined;
+    const code = typeof obj.code === 'string' ? obj.code : undefined;
+    const rawMsg =
+      err instanceof Error
+        ? err.message
+        : typeof obj.message === 'string'
+          ? obj.message
+          : 'Unexpected Data Store error';
+    return {
+      ...(statusCode !== undefined ? { statusCode } : {}),
+      ...(code ? { code } : {}),
+      message: redactAuthGuardErrorText(rawMsg),
+    };
+  }
+  return { message: redactAuthGuardErrorText(String(err || 'Unexpected Data Store error')) };
+}
+
+function coercePositiveInt(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isInteger(raw) && raw >= 1 ? raw : null;
+  }
+  if (typeof raw === 'bigint') {
+    if (raw < 1n || raw > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+    return Number(raw);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
+  }
+  return null;
+}
+
+function normalizePersistedUserRecord(raw: UserAccountItem): UserAccountItem {
+  const role = raw.role;
+  if (!VALID_USER_ROLES.has(role)) {
+    throw new AuthGuardError(
+      403,
+      'USER_PROFILE_INVALID',
+      'El registro del usuario en Users posee un rol no válido.'
+    );
+  }
+  const sessionEpoch = coercePositiveInt((raw as unknown as Record<string, unknown>).sessionEpoch);
+  if (sessionEpoch === null) {
+    throw new AuthGuardError(
+      403,
+      'USER_PROFILE_INVALID',
+      'El registro del usuario en Users carece de un sessionEpoch entero positivo válido.'
+    );
+  }
+  const roleVersion = coercePositiveInt((raw as unknown as Record<string, unknown>).roleVersion) ?? 1;
+  return {
+    ...raw,
+    sessionEpoch,
+    roleVersion,
+    email: typeof raw.email === 'string' ? raw.email : '',
+    normalizedEmail:
+      typeof raw.normalizedEmail === 'string' && raw.normalizedEmail.trim()
+        ? raw.normalizedEmail
+        : typeof raw.email === 'string'
+          ? raw.email.toLowerCase().trim()
+          : '',
+    displayName: typeof raw.displayName === 'string' ? raw.displayName : '',
+  };
+}
+
 export class CleanSlateAuthGuard {
   public readonly sessionTokens: ServerSessionTokenManager;
   public static readonly CATALYST_REVALIDATION_INTERVAL_SEC = 15 * 60; // 15 minutes
@@ -893,6 +978,34 @@ export class CleanSlateAuthGuard {
       );
     }
     return this.assertValidCatalystSnapshot(user, 'UNAUTHENTICATED');
+  }
+
+  private async executeDataStoreOp<T>(
+    operation: string,
+    fn: () => Promise<T>
+  ): Promise<T> {
+    try {
+      return await fn();
+    } catch (err) {
+      if (err instanceof AuthGuardError) {
+        throw err;
+      }
+      const safe = formatSafeAuthGuardError(err);
+      console.error(
+        JSON.stringify({
+          event: 'VIGORCORE_AUTH_DATA_STORE_FAILURE',
+          operation,
+          ...(safe.statusCode !== undefined ? { sdkStatusCode: safe.statusCode } : {}),
+          ...(safe.code ? { sdkCode: safe.code } : {}),
+          message: safe.message,
+        })
+      );
+      throw new AuthGuardError(
+        503,
+        'DATA_STORE_UNAVAILABLE',
+        `Error de disponibilidad en almacén de identidad/sesiones (${operation}): ${safe.message}`
+      );
+    }
   }
 
   private async bumpUserSessionEpochOnSecurityViolation(
@@ -1064,21 +1177,27 @@ export class CleanSlateAuthGuard {
       const sessionUser = await this.resolveVerifiedCatalystIdentity(req, {
         allowBearerExchange: true,
       });
-      const userItem = await this.db.fetchItem<UserAccountItem>(
-        'Users',
-        { pk: KeyBuilders.userPk(sessionUser.user_id) },
-        { consistent_read: true }
+      if (!sessionUser.user_id || sessionUser.user_id.includes('#')) {
+        throw new AuthGuardError(401, 'AUTH_SESSION_INVALID', 'Identificador de usuario Catalyst inválido.');
+      }
+      const rawUserItem = await this.executeDataStoreOp('auth.exchange.fetchUser', () =>
+        this.db.fetchItem<UserAccountItem>(
+          'Users',
+          { pk: KeyBuilders.userPk(sessionUser.user_id) },
+          { consistent_read: true }
+        )
       );
-      if (!userItem) {
+      if (!rawUserItem) {
         throw new AuthGuardError(
           403,
           'USER_PROFILE_NOT_REGISTERED',
           'Usuario autenticado en Catalyst pero sin perfil registrado en Users. Debe completar alta explícita de perfil.'
         );
       }
-      if (userItem.accountStatus !== 'active') {
+      if (rawUserItem.accountStatus !== 'active') {
         throw new AuthGuardError(403, 'ACCOUNT_SUSPENDED', 'Cuenta suspendida en Users. Acceso denegado.');
       }
+      const userItem = normalizePersistedUserRecord(rawUserItem);
       return {
         catalystUserId: sessionUser.user_id,
         email: userItem.email,
@@ -1095,21 +1214,24 @@ export class CleanSlateAuthGuard {
     // Path 2: No signed cookie present -> allow Catalyst inspection if available (preserving deny-by-default & SIGNED_SESSION_REQUIRED)
     if (signedCookie === undefined) {
       const sessionUser = await this.resolveVerifiedCatalystIdentity(req);
-      const userItem = await this.db.fetchItem<UserAccountItem>(
-        'Users',
-        { pk: KeyBuilders.userPk(sessionUser.user_id) },
-        { consistent_read: true }
+      const rawUserItem = await this.executeDataStoreOp('auth.inspect.fetchUser', () =>
+        this.db.fetchItem<UserAccountItem>(
+          'Users',
+          { pk: KeyBuilders.userPk(sessionUser.user_id) },
+          { consistent_read: true }
+        )
       );
-      if (!userItem) {
+      if (!rawUserItem) {
         throw new AuthGuardError(
           403,
           'USER_PROFILE_NOT_REGISTERED',
           'Usuario autenticado en Catalyst pero sin perfil registrado en Users. Debe completar alta explícita de perfil.'
         );
       }
-      if (userItem.accountStatus !== 'active') {
+      if (rawUserItem.accountStatus !== 'active') {
         throw new AuthGuardError(403, 'ACCOUNT_SUSPENDED', 'Cuenta suspendida en Users. Acceso denegado.');
       }
+      const userItem = normalizePersistedUserRecord(rawUserItem);
       if (options.requireSignedSession) {
         throw new AuthGuardError(
           401,
@@ -1173,31 +1295,36 @@ export class CleanSlateAuthGuard {
     }
 
     const userPk = KeyBuilders.userPk(claims.sub);
-    const userItem = await this.db.fetchItem<UserAccountItem>(
-      'Users',
-      { pk: userPk },
-      { consistent_read: true }
+    const rawUserItem = await this.executeDataStoreOp('auth.session.fetchUser', () =>
+      this.db.fetchItem<UserAccountItem>(
+        'Users',
+        { pk: userPk },
+        { consistent_read: true }
+      )
     );
-    if (!userItem) {
+    if (!rawUserItem) {
       throw new AuthGuardError(
         403,
         'USER_PROFILE_NOT_REGISTERED',
         'Usuario sin perfil registrado en Users. Acceso denegado.'
       );
     }
-    if (userItem.accountStatus !== 'active') {
+    if (rawUserItem.accountStatus !== 'active') {
       throw new AuthGuardError(
         403,
         'ACCOUNT_SUSPENDED',
         'Cuenta suspendida en Users. Acceso denegado.'
       );
     }
+    const userItem = normalizePersistedUserRecord(rawUserItem);
 
     // Individual session validation in SystemControl (`SESSION#<sid>`, `consistent_read: true`)
-    const sessionRec = await this.db.fetchItem<SessionRecordItem>(
-      'SystemControl',
-      { pk: KeyBuilders.sessionPk(claims.sid) },
-      { consistent_read: true }
+    const sessionRec = await this.executeDataStoreOp('auth.session.fetchSessionRecord', () =>
+      this.db.fetchItem<SessionRecordItem>(
+        'SystemControl',
+        { pk: KeyBuilders.sessionPk(claims.sid) },
+        { consistent_read: true }
+      )
     );
     const nowSec = this.sessionTokens.getNowSec();
     const clearCookie = this.sessionTokens.buildLogoutClearCookieHeader();
@@ -1335,9 +1462,18 @@ export class CleanSlateAuthGuard {
     }
     const requestedTtlSec = Math.min(12 * 3600, remainingAbsSec);
 
+    const normalizedEpoch = coercePositiveInt(actor.sessionEpoch);
+    if (normalizedEpoch === null || !actor.catalystUserId || actor.catalystUserId.includes('#')) {
+      throw new AuthGuardError(
+        403,
+        'USER_PROFILE_INVALID',
+        'Los atributos de identidad o epoch del actor son inválidos para emitir sesión.'
+      );
+    }
+
     const { token, claims } = this.sessionTokens.issueTokenWithClaims(
       actor.catalystUserId,
-      actor.sessionEpoch,
+      normalizedEpoch,
       requestedTtlSec
     );
     const issuedAt = new Date(claims.iat * 1000).toISOString();
@@ -1348,7 +1484,7 @@ export class CleanSlateAuthGuard {
       pk: sessionPk,
       sid: claims.sid,
       ownerUserId: actor.catalystUserId,
-      sessionEpoch: actor.sessionEpoch,
+      sessionEpoch: normalizedEpoch,
       issuedAt,
       issuedAtEpochSec: claims.iat,
       initialAuthAtEpochSec,
@@ -1374,11 +1510,34 @@ export class CleanSlateAuthGuard {
         );
       }
     } catch (err) {
-      if (!isTimeoutError(err)) throw err;
-      const consistentCheck = await this.db.fetchItem<SessionRecordItem>(
-        'SystemControl',
-        { pk: sessionPk },
-        { consistent_read: true }
+      if (err instanceof AuthGuardError) {
+        throw err;
+      }
+      if (!isTimeoutError(err)) {
+        const safe = formatSafeAuthGuardError(err);
+        console.error(
+          JSON.stringify({
+            event: 'VIGORCORE_AUTH_DATA_STORE_FAILURE',
+            operation: 'auth.issueSignedSession.insertSession',
+            ...(safe.statusCode !== undefined ? { sdkStatusCode: safe.statusCode } : {}),
+            ...(safe.code ? { sdkCode: safe.code } : {}),
+            message: safe.message,
+          })
+        );
+        throw new AuthGuardError(
+          503,
+          'DATA_STORE_UNAVAILABLE',
+          `No se pudo persistir la sesión en SystemControl: ${safe.message}`
+        );
+      }
+      const consistentCheck = await this.executeDataStoreOp(
+        'auth.issueSignedSession.timeoutRecoveryFetch',
+        () =>
+          this.db.fetchItem<SessionRecordItem>(
+            'SystemControl',
+            { pk: sessionPk },
+            { consistent_read: true }
+          )
       );
       if (
         !consistentCheck ||
@@ -1397,7 +1556,7 @@ export class CleanSlateAuthGuard {
     const csrfToken = this.sessionTokens.issueCsrfToken(
       actor.catalystUserId,
       claims.sid,
-      actor.sessionEpoch,
+      normalizedEpoch,
       claims.exp
     );
 
@@ -1444,11 +1603,34 @@ export class CleanSlateAuthGuard {
         );
       }
     } catch (err) {
-      if (!isTimeoutError(err)) throw err;
-      const consistentRec = await this.db.fetchItem<SessionRecordItem>(
-        'SystemControl',
-        { pk: sessionPk },
-        { consistent_read: true }
+      if (err instanceof AuthGuardError) {
+        throw err;
+      }
+      if (!isTimeoutError(err)) {
+        const safe = formatSafeAuthGuardError(err);
+        console.error(
+          JSON.stringify({
+            event: 'VIGORCORE_AUTH_DATA_STORE_FAILURE',
+            operation: 'auth.revokeSession.update',
+            ...(safe.statusCode !== undefined ? { sdkStatusCode: safe.statusCode } : {}),
+            ...(safe.code ? { sdkCode: safe.code } : {}),
+            message: safe.message,
+          })
+        );
+        throw new AuthGuardError(
+          503,
+          'DATA_STORE_UNAVAILABLE',
+          `No se pudo actualizar la sesión en SystemControl: ${safe.message}`
+        );
+      }
+      const consistentRec = await this.executeDataStoreOp(
+        'auth.revokeSession.timeoutRecoveryFetch',
+        () =>
+          this.db.fetchItem<SessionRecordItem>(
+            'SystemControl',
+            { pk: sessionPk },
+            { consistent_read: true }
+          )
       );
       if (!consistentRec) {
         throw new AuthGuardError(401, 'INVALID_SIGNED_SESSION', 'Registro de sesión inexistente tras timeout.');
@@ -1463,7 +1645,7 @@ export class CleanSlateAuthGuard {
           'La sesión fue revocada durante o antes del timeout; reautenticación requerida.'
         );
       }
-      const retryUpd = await attemptUpdate();
+      const retryUpd = await this.executeDataStoreOp('auth.revokeSession.timeoutRetry', attemptUpdate);
       if (!retryUpd.updated || retryUpd.status !== 'Success') {
         throw new AuthGuardError(
           401,
@@ -1500,10 +1682,13 @@ export class CleanSlateAuthGuard {
       throw new AuthGuardError(401, 'SIGNED_SESSION_REQUIRED', 'Se requiere sid de sesión activo para renovar.');
     }
 
-    const oldRec = await this.db.fetchItem<SessionRecordItem>(
-      'SystemControl',
-      { pk: KeyBuilders.sessionPk(actor.sessionId) },
-      { consistent_read: true }
+    const sessionSid = actor.sessionId;
+    const oldRec = await this.executeDataStoreOp('auth.refreshSession.fetchSession', () =>
+      this.db.fetchItem<SessionRecordItem>(
+        'SystemControl',
+        { pk: KeyBuilders.sessionPk(sessionSid) },
+        { consistent_read: true }
+      )
     );
     const nowSec = this.sessionTokens.getNowSec();
     const initialAuthAtEpochSec = oldRec?.initialAuthAtEpochSec ?? oldRec?.issuedAtEpochSec ?? nowSec;
@@ -1664,18 +1849,24 @@ export class CleanSlateAuthGuard {
     const sessionUser = await this.resolveVerifiedCatalystIdentity(req, {
       allowBearerExchange: true,
     });
+    if (!sessionUser.user_id || sessionUser.user_id.includes('#')) {
+      throw new AuthGuardError(401, 'AUTH_SESSION_INVALID', 'Identificador de usuario Catalyst inválido.');
+    }
 
     const pk = KeyBuilders.userPk(sessionUser.user_id);
-    const existing = await this.db.fetchItem<UserAccountItem>(
-      'Users',
-      { pk },
-      { consistent_read: true }
+    const rawExisting = await this.executeDataStoreOp('auth.bootstrap.fetchUser', () =>
+      this.db.fetchItem<UserAccountItem>(
+        'Users',
+        { pk },
+        { consistent_read: true }
+      )
     );
 
-    if (existing) {
-      if (existing.accountStatus !== 'active') {
+    if (rawExisting) {
+      if (rawExisting.accountStatus !== 'active') {
         throw new AuthGuardError(403, 'ACCOUNT_SUSPENDED', 'Cuenta suspendida en Users. Acceso denegado.');
       }
+      const existing = normalizePersistedUserRecord(rawExisting);
       const actor: AuthoritativeActor = {
         catalystUserId: existing.uid,
         email: existing.email,
@@ -1703,11 +1894,13 @@ export class CleanSlateAuthGuard {
     }
 
     const normalizedEmail = sessionUser.email_id.toLowerCase().trim();
-    const emailMatches = await this.db.queryIndex<UserAccountItem>('Users', {
-      indexName: 'GSI_Email',
-      partitionKeyValue: normalizedEmail,
-      consistent_read: true,
-    });
+    const emailMatches = await this.executeDataStoreOp('auth.bootstrap.queryEmailIndex', () =>
+      this.db.queryIndex<UserAccountItem>('Users', {
+        indexName: 'GSI_Email',
+        partitionKeyValue: normalizedEmail,
+        consistent_read: true,
+      })
+    );
 
     if (emailMatches.items.some(u => u.uid !== sessionUser.user_id)) {
       throw new AuthGuardError(
@@ -1742,7 +1935,19 @@ export class CleanSlateAuthGuard {
       lastSignInAt: nowIso,
     };
 
-    await this.db.insertItem('Users', newProfile);
+    const insertRes = await this.executeDataStoreOp('auth.bootstrap.insertUser', () =>
+      this.db.insertItem('Users', newProfile, {
+        type: 'attribute_not_exists',
+        attr: 'pk',
+      })
+    );
+    if (!insertRes.inserted) {
+      throw new AuthGuardError(
+        409,
+        'PROFILE_BOOTSTRAP_CONFLICT',
+        'Conflicto concurrente al registrar el perfil en Users. Reintente el intercambio de sesión.'
+      );
+    }
 
     const actor: AuthoritativeActor = {
       catalystUserId: newProfile.uid,
