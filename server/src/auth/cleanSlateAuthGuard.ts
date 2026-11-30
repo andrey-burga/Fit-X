@@ -41,6 +41,12 @@ import {
   type UserRole,
 } from '../types/cleanSlate.js';
 import { CatalystTimeoutError, type ICleanSlateNoSQLAdapter } from '../nosql/cleanSlateEngine.js';
+import { hashPasswordScrypt, verifyPasswordScrypt } from './passwordHash.js';
+import {
+  findUserAuthRecordByEmail,
+  registerOrActivateInvitedUserInPg,
+  updateUserLastSignInAndPasswordIfNeeded,
+} from '../db/authQueries.js';
 
 export type { RealCatalystUser };
 export type CatalystIdentitySnapshot = Pick<
@@ -51,7 +57,7 @@ export type CatalystIdentitySnapshot = Pick<
 
 export { USER_STATUS };
 
-export const SIGNED_SESSION_COOKIE_NAME = '__Host-vigor_session';
+export const SIGNED_SESSION_COOKIE_NAME = 'vigor_session';
 export const CROSS_SITE_SESSION_COOKIE_NAME = 'vigor_session';
 
 export interface IncomingHttpRequest {
@@ -281,6 +287,11 @@ export class ServerSessionTokenManager {
     return this.crossSiteCookies;
   }
 
+  isSecureCookieRequired(): boolean {
+    const envLower = this.environment.trim().toLowerCase();
+    return this.crossSiteCookies || envLower === 'production' || envLower === 'staging';
+  }
+
   getSessionCookieName(): string {
     return this.sessionCookieName;
   }
@@ -328,13 +339,15 @@ export class ServerSessionTokenManager {
   }
 
   buildHttpOnlySetCookieHeader(token: string, ttlSec = this.defaultTtlSec): string {
-    const sameSite = this.crossSiteCookies ? 'SameSite=None' : 'SameSite=Strict';
-    return `${this.sessionCookieName}=${token}; HttpOnly; Secure; ${sameSite}; Path=/; Max-Age=${ttlSec}`;
+    const sameSite = this.crossSiteCookies ? 'SameSite=None' : 'SameSite=Lax';
+    const secureAttr = this.isSecureCookieRequired() ? '; Secure' : '';
+    return `${this.sessionCookieName}=${token}; HttpOnly${secureAttr}; ${sameSite}; Path=/; Max-Age=${ttlSec}`;
   }
 
   buildLogoutClearCookieHeader(): string {
-    const sameSite = this.crossSiteCookies ? 'SameSite=None' : 'SameSite=Strict';
-    return `${this.sessionCookieName}=; HttpOnly; Secure; ${sameSite}; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+    const sameSite = this.crossSiteCookies ? 'SameSite=None' : 'SameSite=Lax';
+    const secureAttr = this.isSecureCookieRequired() ? '; Secure' : '';
+    return `${this.sessionCookieName}=; HttpOnly${secureAttr}; ${sameSite}; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
   }
 
   issueCsrfToken(
@@ -781,20 +794,30 @@ function extractSignedSessionCookie(
   req: IncomingHttpRequest,
   cookieName = SIGNED_SESSION_COOKIE_NAME
 ): string | undefined {
-  if (req.cookies && typeof req.cookies[cookieName] === 'string') {
-    const val = req.cookies[cookieName]?.trim();
-    return val ? val : undefined;
+  const candidateNames = cookieName === 'vigor_session' ? ['vigor_session', '__Host-vigor_session'] : [cookieName];
+  if (req.cookies) {
+    for (const name of candidateNames) {
+      if (typeof req.cookies[name] === 'string') {
+        const val = req.cookies[name]?.trim();
+        if (val) return val;
+      }
+    }
   }
   const rawCookieHeader = req.headers?.cookie ?? req.headers?.Cookie;
   if (!rawCookieHeader) return undefined;
+  const parsedMap = new Map<string, string>();
   for (const part of rawCookieHeader.split(';')) {
     const eqIdx = part.indexOf('=');
     if (eqIdx === -1) continue;
     const name = part.slice(0, eqIdx).trim();
     const val = part.slice(eqIdx + 1).trim();
-    if (name === cookieName && val) {
-      return val;
+    if (name && val && !parsedMap.has(name)) {
+      parsedMap.set(name, val);
     }
+  }
+  for (const name of candidateNames) {
+    const val = parsedMap.get(name);
+    if (val) return val;
   }
   return undefined;
 }
@@ -928,8 +951,8 @@ export class CleanSlateAuthGuard {
         401,
         missingCode,
         missingCode === 'CATALYST_USER_DELETED'
-          ? 'Usuario eliminado o inexistente en Catalyst Auth.'
-          : 'Valid Catalyst Auth session required.',
+          ? 'Usuario eliminado o inexistente.'
+          : 'Se requiere iniciar sesión en VigorCore.',
         clearCookieOnInvalid
       );
     }
@@ -938,7 +961,7 @@ export class CleanSlateAuthGuard {
       throw new AuthGuardError(
         403,
         'CATALYST_USER_DISABLED',
-        `Catalyst user status is '${user.status}', expected ACTIVE.`,
+        `El estado de la cuenta es '${user.status}', se requiere ACTIVE.`,
         clearCookieOnInvalid
       );
     }
@@ -947,7 +970,7 @@ export class CleanSlateAuthGuard {
       throw new AuthGuardError(
         403,
         'EMAIL_VERIFICATION_REQUIRED',
-        'Email verification (is_confirmed === true) is required.',
+        'Se requiere verificación de correo electrónico antes de continuar.',
         clearCookieOnInvalid
       );
     }
@@ -956,7 +979,7 @@ export class CleanSlateAuthGuard {
       throw new AuthGuardError(
         403,
         'MISSING_EMAIL',
-        'Authenticated Catalyst user lacks a valid email.',
+        'La cuenta no tiene un correo electrónico válido.',
         clearCookieOnInvalid
       );
     }
@@ -978,10 +1001,82 @@ export class CleanSlateAuthGuard {
       throw new AuthGuardError(
         401,
         'AUTH_SESSION_INVALID',
-        err instanceof Error ? err.message : 'Catalyst Auth verification failed.'
+        err instanceof Error ? err.message : 'La verificación de sesión falló.'
       );
     }
     return this.assertValidCatalystSnapshot(user, 'UNAUTHENTICATED');
+  }
+
+  private async verifyPasswordCredentialsAgainstPg(
+    req: IncomingHttpRequest,
+    requireCredentialsPresent: boolean
+  ): Promise<AuthoritativeActor | null> {
+    const body =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : undefined;
+
+    const hasEmailOrPassword =
+      body !== undefined && (body.email !== undefined || body.password !== undefined);
+
+    if (!hasEmailOrPassword) {
+      if (requireCredentialsPresent) {
+        throw new AuthGuardError(
+          401,
+          'INVALID_CREDENTIALS',
+          'Debes ingresar correo electrónico y contraseña.'
+        );
+      }
+      return null;
+    }
+
+    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
+    if (!email || !email.includes('@') || !password) {
+      throw new AuthGuardError(
+        401,
+        'INVALID_CREDENTIALS',
+        'Correo electrónico o contraseña inválidos.'
+      );
+    }
+
+    const record = await this.executeDataStoreOp('auth.login.findUserByEmail', () =>
+      findUserAuthRecordByEmail(email)
+    );
+    const passwordOk = verifyPasswordScrypt(password, record?.passwordHash);
+    if (!record || !passwordOk) {
+      throw new AuthGuardError(
+        401,
+        'INVALID_CREDENTIALS',
+        'Correo electrónico o contraseña inválidos.'
+      );
+    }
+
+    const userItem = normalizePersistedUserRecord(record.user);
+    if (userItem.accountStatus !== 'active') {
+      throw new AuthGuardError(403, 'ACCOUNT_SUSPENDED', 'Cuenta suspendida. Acceso denegado.');
+    }
+    if (!userItem.emailVerified) {
+      throw new AuthGuardError(
+        403,
+        'EMAIL_VERIFICATION_REQUIRED',
+        'Debes verificar tu correo electrónico antes de iniciar sesión.'
+      );
+    }
+
+    await updateUserLastSignInAndPasswordIfNeeded({ uid: userItem.uid }).catch(() => undefined);
+
+    return {
+      catalystUserId: userItem.uid,
+      email: userItem.email,
+      normalizedEmail: userItem.normalizedEmail,
+      displayName: userItem.displayName,
+      role: userItem.role,
+      roleVersion: userItem.roleVersion,
+      sessionEpoch: userItem.sessionEpoch,
+      accountStatus: userItem.accountStatus,
+      isConfirmed: true,
+    };
   }
 
   private async executeDataStoreOp<T>(
@@ -1082,8 +1177,8 @@ export class CleanSlateAuthGuard {
         503,
         'CATALYST_REVALIDATION_UNAVAILABLE',
         err instanceof Error
-          ? `Fallo al revalidar cuenta con Zoho Catalyst: ${err.message}`
-          : 'Servicio de identidad Zoho Catalyst temporalmente no disponible.'
+          ? `Fallo al revalidar cuenta en el servidor: ${err.message}`
+          : 'Servicio de identidad VigorCore temporalmente no disponible.'
       );
     }
 
@@ -1176,13 +1271,17 @@ export class CleanSlateAuthGuard {
     const signedCookie = extractSignedSessionCookie(req, this.sessionTokens.getSessionCookieName());
     const authPolicy = options.authPolicy ?? (options.requireSignedSession ? 'hmac_session' : 'catalyst_or_hmac_inspect');
 
-    // Path 1: Pre-session Catalyst exchange (`catalyst_exchange`) MUST verify Catalyst session
+    // Path 1: Pre-session exchange (`catalyst_exchange`) verifies email/password in Neon DB or authRuntime
     if (authPolicy === 'catalyst_exchange') {
+      const credentialActor = await this.verifyPasswordCredentialsAgainstPg(req, false);
+      if (credentialActor) {
+        return credentialActor;
+      }
       const sessionUser = await this.resolveVerifiedCatalystIdentity(req, {
         allowBearerExchange: true,
       });
       if (!sessionUser.user_id || sessionUser.user_id.includes('#')) {
-        throw new AuthGuardError(401, 'AUTH_SESSION_INVALID', 'Identificador de usuario Catalyst inválido.');
+        throw new AuthGuardError(401, 'AUTH_SESSION_INVALID', 'Identificador de usuario inválido.');
       }
       const rawUserItem = await this.executeDataStoreOp('auth.exchange.fetchUser', () =>
         this.db.fetchItem<UserAccountItem>(
@@ -1195,7 +1294,7 @@ export class CleanSlateAuthGuard {
         throw new AuthGuardError(
           403,
           'USER_PROFILE_NOT_REGISTERED',
-          'Usuario autenticado en Catalyst pero sin perfil registrado en Users. Debe completar alta explícita de perfil.'
+          'Usuario autenticado pero sin perfil registrado en Users. Debe completar alta explícita de perfil.'
         );
       }
       if (rawUserItem.accountStatus !== 'active') {
@@ -1834,7 +1933,161 @@ export class CleanSlateAuthGuard {
   }
 
   /**
-   * Explicit Clean-Slate registration endpoint (`POST /api/v1/auth/session/bootstrap-profile`).
+   * Standard Email + Password Login (`POST /api/v1/auth/login`)
+   * Verifies `email` and `password_hash` via `crypto.scryptSync` + `crypto.timingSafeEqual`
+   * against PostgreSQL `users`, emits `vigor_session` HttpOnly cookie and bound CSRF token.
+   */
+  async loginWithCredentials(
+    req: IncomingHttpRequest
+  ): Promise<{
+    actor: AuthoritativeActor;
+    signedSessionCookie: string;
+    setCookieHeader: string;
+    sid: string;
+    expiresAt: string;
+    expiresAtEpochSec: number;
+    absoluteExpiresAtEpochSec: number;
+    csrfToken: string;
+  }> {
+    assertNoIdentitySpoofing(req, false);
+    const actor = await this.verifyPasswordCredentialsAgainstPg(req, true);
+    if (!actor) {
+      throw new AuthGuardError(
+        401,
+        'INVALID_CREDENTIALS',
+        'Correo electrónico o contraseña inválidos.'
+      );
+    }
+    const issued = await this.issueSignedSession(actor);
+    const hydratedActor: AuthoritativeActor = {
+      ...actor,
+      sessionId: issued.sid,
+      sessionExpiresAtEpochSec: issued.expiresAtEpochSec,
+    };
+    return {
+      actor: hydratedActor,
+      sid: issued.sid,
+      expiresAt: issued.expiresAt,
+      expiresAtEpochSec: issued.expiresAtEpochSec,
+      absoluteExpiresAtEpochSec: issued.absoluteExpiresAtEpochSec,
+      signedSessionCookie: issued.token,
+      setCookieHeader: issued.setCookieHeader,
+      csrfToken: issued.csrfToken,
+    };
+  }
+
+  /**
+   * Invited Account Activation / Registration (`POST /api/v1/auth/register-invite`)
+   * Validates inviteId + raw token against `admin_invitations`, sets `password_hash` via scrypt,
+   * activates the user inside `users`, redeems the invitation, and issues `vigor_session`.
+   */
+  async registerWithInvitation(
+    req: IncomingHttpRequest
+  ): Promise<{
+    actor: AuthoritativeActor;
+    signedSessionCookie: string;
+    setCookieHeader: string;
+    sid: string;
+    expiresAt: string;
+    expiresAtEpochSec: number;
+    absoluteExpiresAtEpochSec: number;
+    csrfToken: string;
+    assignedRole: UserRole;
+    roleVersion: number;
+    createdNewAccount: boolean;
+  }> {
+    assertNoIdentitySpoofing(req, false);
+    const body =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : {};
+    const inviteId = typeof body.inviteId === 'string' ? body.inviteId.trim() : '';
+    const token = typeof body.token === 'string' ? body.token.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const displayName =
+      typeof body.displayName === 'string' && body.displayName.trim()
+        ? body.displayName.trim()
+        : undefined;
+
+    if (!inviteId || !/^[A-Za-z0-9_-]{3,128}$/.test(inviteId) || !token) {
+      throw new AuthGuardError(
+        403,
+        'INVALID_INVITATION_CREDENTIALS',
+        'Código de invitación o token inválido.'
+      );
+    }
+    if (!password || password.length < 8 || password.length > 256) {
+      throw new AuthGuardError(
+        403,
+        'INVALID_PASSWORD_POLICY',
+        'La contraseña debe tener entre 8 y 256 caracteres.'
+      );
+    }
+
+    const tokenHashExpected = crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+    const passwordHash = hashPasswordScrypt(password);
+
+    let regResult: Awaited<ReturnType<typeof registerOrActivateInvitedUserInPg>>;
+    try {
+      regResult = await registerOrActivateInvitedUserInPg({
+        inviteId,
+        tokenHashExpected,
+        passwordHash,
+        displayName,
+        nowMs: this.sessionTokens.getNowSec() * 1000,
+      });
+    } catch (err) {
+      const errObj = err as { statusCode?: unknown; code?: unknown; message?: unknown };
+      const statusCode =
+        errObj.statusCode === 403 ||
+        errObj.statusCode === 404 ||
+        errObj.statusCode === 409
+          ? errObj.statusCode
+          : 503;
+      const code = typeof errObj.code === 'string' ? errObj.code : 'INVITATION_ACTIVATION_FAILED';
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof errObj.message === 'string'
+            ? errObj.message
+            : 'No se pudo activar la invitación.';
+      throw new AuthGuardError(statusCode, code, msg);
+    }
+
+    const userItem = normalizePersistedUserRecord(regResult.user);
+    const actor: AuthoritativeActor = {
+      catalystUserId: userItem.uid,
+      email: userItem.email,
+      normalizedEmail: userItem.normalizedEmail,
+      displayName: userItem.displayName,
+      role: userItem.role,
+      roleVersion: userItem.roleVersion,
+      sessionEpoch: userItem.sessionEpoch,
+      accountStatus: userItem.accountStatus,
+      isConfirmed: true,
+    };
+    const issued = await this.issueSignedSession(actor);
+    return {
+      actor: {
+        ...actor,
+        sessionId: issued.sid,
+        sessionExpiresAtEpochSec: issued.expiresAtEpochSec,
+      },
+      sid: issued.sid,
+      expiresAt: issued.expiresAt,
+      expiresAtEpochSec: issued.expiresAtEpochSec,
+      absoluteExpiresAtEpochSec: issued.absoluteExpiresAtEpochSec,
+      signedSessionCookie: issued.token,
+      setCookieHeader: issued.setCookieHeader,
+      csrfToken: issued.csrfToken,
+      assignedRole: regResult.assignedRole,
+      roleVersion: regResult.roleVersion,
+      createdNewAccount: regResult.createdNewAccount,
+    };
+  }
+
+  /**
+   * Explicit registration/bootstrap endpoint (`POST /api/v1/auth/session/bootstrap-profile`).
    */
   async bootstrapAuthenticatedProfile(
     req: IncomingHttpRequest
@@ -1850,11 +2103,28 @@ export class CleanSlateAuthGuard {
     }
   > {
     assertNoIdentitySpoofing(req, false);
+    const credentialActor = await this.verifyPasswordCredentialsAgainstPg(req, false);
+    if (credentialActor) {
+      const issued = await this.issueSignedSession(credentialActor);
+      return {
+        ...credentialActor,
+        sessionId: issued.sid,
+        sessionExpiresAtEpochSec: issued.expiresAtEpochSec,
+        sid: issued.sid,
+        expiresAt: issued.expiresAt,
+        expiresAtEpochSec: issued.expiresAtEpochSec,
+        absoluteExpiresAtEpochSec: issued.absoluteExpiresAtEpochSec,
+        signedSessionCookie: issued.token,
+        setCookieHeader: issued.setCookieHeader,
+        csrfToken: issued.csrfToken,
+      };
+    }
+
     const sessionUser = await this.resolveVerifiedCatalystIdentity(req, {
       allowBearerExchange: true,
     });
     if (!sessionUser.user_id || sessionUser.user_id.includes('#')) {
-      throw new AuthGuardError(401, 'AUTH_SESSION_INVALID', 'Identificador de usuario Catalyst inválido.');
+      throw new AuthGuardError(401, 'AUTH_SESSION_INVALID', 'Identificador de usuario inválido.');
     }
 
     const pk = KeyBuilders.userPk(sessionUser.user_id);

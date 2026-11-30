@@ -64,9 +64,138 @@ export class CatalystHttpAuthRepository {
     return token;
   }
 
+  async login(email: string, password: string): Promise<HttpAuthSessionResult> {
+    const normalizedEmail = email.trim();
+    if (!normalizedEmail || !password) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_CREDENTIALS',
+        'Ingresa tu correo electrónico y contraseña.',
+        400,
+        { origin: 'client_synthetic' }
+      );
+    }
+
+    const res = await this.transport.request<{
+      actor?: Record<string, unknown>;
+      sid?: string;
+      expiresAt?: string;
+      expiresAtEpochSec?: number;
+      absoluteExpiresAtEpochSec?: number;
+      csrfToken?: string;
+    }>({
+      method: 'POST',
+      path: '/api/v1/auth/login',
+      preSessionExchange: true,
+      body: { email: normalizedEmail, password },
+    });
+
+    if (!res.data?.actor || !res.data.sid) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_SESSION_RESPONSE',
+        'POST /api/v1/auth/login no devolvió actor ni sid.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+
+    const csrfToken = this.captureCsrf(res.headers, res.data);
+    return {
+      actor: res.data.actor,
+      sid: res.data.sid,
+      expiresAt: res.data.expiresAt,
+      expiresAtEpochSec: Number(res.data.expiresAtEpochSec ?? 0),
+      absoluteExpiresAtEpochSec: Number(res.data.absoluteExpiresAtEpochSec ?? 0),
+      csrfToken,
+    };
+  }
+
+  async registerWithInvite(input: {
+    inviteId: string;
+    token: string;
+    password: string;
+    displayName?: string;
+  }): Promise<
+    HttpAuthSessionResult & {
+      assignedRole: string;
+      roleVersion: number;
+      createdNewAccount: boolean;
+    }
+  > {
+    const safeInviteId = input.inviteId.trim();
+    const safeToken = input.token.trim();
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(safeInviteId) || safeInviteId === '.' || safeInviteId.includes('..')) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_PATH_PARAMETER',
+        'El identificador de invitación tiene formato inválido.',
+        400,
+        { origin: 'client_synthetic' }
+      );
+    }
+    if (!safeToken) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_INVITATION_TOKEN',
+        'El token de invitación es requerido.',
+        400,
+        { origin: 'client_synthetic' }
+      );
+    }
+    if (!input.password || input.password.length < 8) {
+      throw new CleanSlateRepositoryError(
+        'WEAK_PASSWORD',
+        'La contraseña debe tener al menos 8 caracteres.',
+        400,
+        { origin: 'client_synthetic' }
+      );
+    }
+
+    const res = await this.transport.request<{
+      actor?: Record<string, unknown>;
+      sid?: string;
+      expiresAt?: string;
+      expiresAtEpochSec?: number;
+      absoluteExpiresAtEpochSec?: number;
+      csrfToken?: string;
+      assignedRole?: string;
+      roleVersion?: number;
+      createdNewAccount?: boolean;
+    }>({
+      method: 'POST',
+      path: '/api/v1/auth/register-invite',
+      preSessionExchange: true,
+      body: {
+        inviteId: safeInviteId,
+        token: safeToken,
+        password: input.password,
+        ...(input.displayName?.trim() ? { displayName: input.displayName.trim() } : {}),
+      },
+    });
+
+    if (!res.data?.actor || !res.data.sid) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_SESSION_RESPONSE',
+        'POST /api/v1/auth/register-invite no devolvió actor ni sid.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+
+    const csrfToken = this.captureCsrf(res.headers, res.data);
+    return {
+      actor: res.data.actor,
+      sid: res.data.sid,
+      expiresAt: res.data.expiresAt,
+      expiresAtEpochSec: Number(res.data.expiresAtEpochSec ?? 0),
+      absoluteExpiresAtEpochSec: Number(res.data.absoluteExpiresAtEpochSec ?? 0),
+      csrfToken,
+      assignedRole: String(res.data.assignedRole || 'athlete'),
+      roleVersion: Number(res.data.roleVersion ?? 1),
+      createdNewAccount: Boolean(res.data.createdNewAccount),
+    };
+  }
+
   async bootstrapProfile(
     displayName?: string,
-    options?: { headers?: Record<string, string> }
+    options?: { headers?: Record<string, string>; email?: string; password?: string }
   ): Promise<HttpAuthSessionResult> {
     const res = await this.transport.request<{
       actor?: Record<string, unknown>;
@@ -80,7 +209,11 @@ export class CatalystHttpAuthRepository {
       path: '/api/v1/auth/session/bootstrap-profile',
       preSessionExchange: true,
       headers: options?.headers,
-      body: displayName ? { displayName } : {},
+      body: {
+        ...(displayName ? { displayName } : {}),
+        ...(options?.email ? { email: options.email } : {}),
+        ...(options?.password ? { password: options.password } : {}),
+      },
     });
 
     if (!res.data?.actor || !res.data.sid) {
@@ -104,7 +237,7 @@ export class CatalystHttpAuthRepository {
   }
 
   async exchangeSession(
-    options?: { headers?: Record<string, string> }
+    options?: { headers?: Record<string, string>; email?: string; password?: string }
   ): Promise<HttpAuthSessionResult> {
     const res = await this.transport.request<{
       actor?: Record<string, unknown>;
@@ -118,7 +251,10 @@ export class CatalystHttpAuthRepository {
       path: '/api/v1/auth/session/exchange',
       preSessionExchange: true,
       headers: options?.headers,
-      body: {},
+      body:
+        options?.email && options?.password
+          ? { email: options.email, password: options.password }
+          : {},
     });
 
     if (!res.data?.actor || !res.data.sid) {

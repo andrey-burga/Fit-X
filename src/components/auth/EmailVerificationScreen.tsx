@@ -128,9 +128,9 @@ export const EmailVerificationScreen: React.FC = () => {
 
           <div className="p-3.5 bg-surface-container-low/70 rounded-xl border border-surface-container/60 text-[11px] text-on-surface-variant leading-relaxed mb-5">
             <span className="font-semibold text-on-surface block mb-1">
-              Seguridad Zero-Trust y Cloud Firestore ABAC:
+              Seguridad Zero-Trust y Aislamiento por UID:
             </span>
-            Las reglas de seguridad de VigorCore exigen que tu correo esté verificado antes de aprovisionar tu base de datos privada en Cloud Firestore (<code className="text-primary font-mono text-[10px]">users/&#123;uid&#125;</code>). Esto garantiza que únicamente tú puedas leer o escribir tus registros deportivos.
+            Las políticas de seguridad de VigorCore exigen que tu cuenta esté activa y verificada antes de cargar tus registros privados de rendimiento y nutrición.
           </div>
 
           {/* Feedback alert */}
@@ -209,7 +209,7 @@ export const EmailVerificationScreen: React.FC = () => {
         {/* Footer */}
         <div className="mt-5 text-center text-[11px] text-on-surface-variant/70 flex items-center justify-center gap-2">
           <span className="material-symbols-outlined text-xs text-primary">lock</span>
-          <span>Aislamiento Criptográfico Cloud Firestore</span>
+          <span>Aislamiento Criptográfico VigorCore</span>
         </div>
       </div>
     </div>

@@ -2,9 +2,9 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * VigorCore — Client Administrative User Service (Catalyst HTTP Migration)
- * Connects frontend UI directly to Zoho Catalyst HTTP repositories (`adminRepo` & `authRepo`)
- * with zero Firebase dependencies and local simulated fallback in demo mode.
+ * VigorCore — Client Administrative User Service
+ * Connects frontend UI directly to VigorCore HTTP repositories (`adminRepo` & `authRepo`)
+ * with local simulated fallback in demo mode.
  */
 
 import type {
@@ -220,19 +220,19 @@ export async function createInvitation(
   const origin =
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
-      : 'https://fit-x-bhnatsxl.onslate.com';
+      : 'https://app.vigorcore.lat';
 
   if (isDemo || actorUid === 'demo-user') {
     const rawToken = Math.random().toString(36).substring(2) + Math.random().toString(36).substring(2);
     const inviteId = `inv_${Date.now()}`;
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-    const inviteLink = `${origin}/#/aceptar-invitacion?inviteId=${inviteId}&token=${rawToken}`;
+    const inviteLink = `${origin}/accept-invitation?inviteId=${inviteId}&token=${rawToken}`;
     return { inviteId, rawToken, inviteLink, expiresAt };
   }
 
   const inv = await adminRepo.createInvitation(actorUid, targetEmail, targetRole);
   const rawToken = inv.rawTokenPreview ?? '';
-  const inviteLink = `${origin}/#/aceptar-invitacion?inviteId=${encodeURIComponent(inv.inviteId)}&token=${encodeURIComponent(rawToken)}`;
+  const inviteLink = `${origin}/accept-invitation?inviteId=${encodeURIComponent(inv.inviteId)}&token=${encodeURIComponent(rawToken)}`;
   return {
     inviteId: inv.inviteId,
     rawToken,

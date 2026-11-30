@@ -56,7 +56,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
             {isLogoutFailure ? 'Bloqueo Preventivo: Cierre de Sesión Incompleto' : 'Error de Autenticación'}
           </h2>
           <p className="text-xs text-on-surface-variant mt-2 mb-4 leading-relaxed">
-            {authError || 'No se pudo verificar el estado de la sesión en Zoho Catalyst.'}
+            {authError || 'No se pudo verificar el estado de la sesión en el servidor.'}
           </p>
 
           <div className="flex flex-col gap-2">
@@ -72,7 +72,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
                   <span className={`material-symbols-outlined text-sm ${isLoggingOut ? 'animate-spin' : ''}`}>
                     {isLoggingOut ? 'progress_activity' : 'lock_reset'}
                   </span>
-                  {isLoggingOut ? 'Cerrando sesión en Zoho Catalyst...' : 'Reintentar Cierre de Sesión'}
+                  {isLoggingOut ? 'Cerrando sesión...' : 'Reintentar Cierre de Sesión'}
                 </button>
                 <button
                   type="button"

@@ -1,23 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { UserAvatar } from '../layout/UserAvatar';
 import { formatUserRoleLabel } from '../../utils/roleDisplay';
-import { authBridge } from '../../services/catalystClient';
-
-function detectIframeHost(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.self !== window.top;
-  } catch {
-    return true;
-  }
-}
+import { navigateBrowserPath } from '../../services/catalystClient';
 
 export const AuthModal: React.FC = () => {
   const {
     currentUser,
     isAuthenticated,
     isDemoMode,
+    loginWithEmail,
     startDemoMode,
     logout,
     isLoggingOut,
@@ -26,28 +18,43 @@ export const AuthModal: React.FC = () => {
     navigate,
   } = useApp();
 
-  const [isRedirecting, setIsRedirecting] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const isInIframe = useMemo(() => detectIframeHost(), []);
 
   if (!isAuthModalOpen) return null;
 
-  const handleHostedLogin = async () => {
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     setErrorMessage(null);
-    setIsRedirecting(true);
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) {
+      setErrorMessage('Ingresa tu correo electrónico y contraseña.');
+      return;
+    }
+
+    setIsSubmitting(true);
     try {
-      await authBridge.startHostedLogin('/auth/callback');
+      const result = await loginWithEmail(trimmedEmail, password);
+      if (result.success) {
+        setPassword('');
+        closeAuthModal();
+      } else {
+        setErrorMessage(result.error || 'No se pudo iniciar sesión. Verifica tus credenciales.');
+      }
     } catch (err: any) {
-      setIsRedirecting(false);
-      setErrorMessage(
-        err?.message || 'No se pudo iniciar la redirección con Zoho Catalyst.'
-      );
+      setErrorMessage(err?.message || 'Error al iniciar sesión.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleOpenInNewTab = () => {
-    if (typeof window === 'undefined') return;
-    window.open(window.location.href, '_blank', 'noopener,noreferrer');
+  const handleGoToInvitation = () => {
+    closeAuthModal();
+    navigateBrowserPath('/accept-invitation');
+    navigate('aceptar-invitacion');
   };
 
   return (
@@ -73,7 +80,7 @@ export const AuthModal: React.FC = () => {
               <p className="font-label-sm text-label-sm text-on-surface-variant">
                 {isAuthenticated && !isDemoMode
                   ? 'Gestión de credenciales y sesión'
-                  : 'Hosted Login Top-Level con Zoho Catalyst'}
+                  : 'Inicia sesión con tu correo y contraseña'}
               </p>
             </div>
           </div>
@@ -112,7 +119,7 @@ export const AuthModal: React.FC = () => {
                     <span className="material-symbols-outlined text-xs text-primary">
                       {isDemoMode ? 'science' : 'cloud_done'}
                     </span>
-                    {isDemoMode ? 'Demostración local' : 'Zoho Catalyst NoSQL'}
+                    {isDemoMode ? 'Demostración local' : 'PostgreSQL Neon'}
                   </span>
                 </div>
               </div>
@@ -124,7 +131,7 @@ export const AuthModal: React.FC = () => {
                       security
                     </span>
                     <span>
-                      Autenticado con Zoho Catalyst. Sesión cifrada HttpOnly y datos aislados por tu UID.
+                      Sesión cifrada HttpOnly activa y datos aislados de forma segura por tu UID.
                     </span>
                   </div>
 
@@ -135,7 +142,7 @@ export const AuthModal: React.FC = () => {
                         closeAuthModal();
                         navigate('perfil-atleta');
                       }}
-                      className="w-full py-2.5 px-4 bg-primary hover:bg-primary-container text-on-primary rounded-xl font-medium text-sm transition-colors flex items-center justify-center gap-2 shadow-xs"
+                      className="w-full py-2.5 px-4 bg-primary hover:bg-primary-container text-on-primary rounded-xl font-medium text-sm transition-colors flex items-center justify-center gap-2 shadow-xs cursor-pointer"
                     >
                       <span className="material-symbols-outlined text-base">account_circle</span>
                       Gestionar Perfil &amp; Preferencias
@@ -146,7 +153,7 @@ export const AuthModal: React.FC = () => {
                         closeAuthModal();
                         navigate('configuracion-nutricional');
                       }}
-                      className="w-full py-2.5 px-4 bg-surface-container-low hover:bg-surface-container text-on-surface rounded-xl font-medium text-sm transition-colors flex items-center justify-center gap-2"
+                      className="w-full py-2.5 px-4 bg-surface-container-low hover:bg-surface-container text-on-surface rounded-xl font-medium text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <span className="material-symbols-outlined text-base">tune</span>
                       Ver Ajustes Nutricionales
@@ -160,7 +167,7 @@ export const AuthModal: React.FC = () => {
                           closeAuthModal();
                         }
                       }}
-                      className="w-full py-2.5 px-4 bg-error-container/20 hover:bg-error-container/40 text-error rounded-xl font-medium text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                      className="w-full py-2.5 px-4 bg-error-container/20 hover:bg-error-container/40 text-error rounded-xl font-medium text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                     >
                       <span className="material-symbols-outlined text-base">logout</span>
                       {isLoggingOut ? 'Cerrando sesión...' : 'Cerrar Sesión'}
@@ -171,59 +178,95 @@ export const AuthModal: React.FC = () => {
             </div>
           )}
 
-          {/* Hosted Login Top-Level for unauthenticated or Demo upgrade */}
+          {/* Email + Password Login Form for unauthenticated or Demo upgrade */}
           {(!isAuthenticated || isDemoMode) && (
             <div className="space-y-4">
               {errorMessage && (
-                <div className="p-3 bg-error-container/25 border border-error/30 rounded-xl text-error text-xs space-y-2">
-                  <div className="flex items-start gap-2">
-                    <span className="material-symbols-outlined text-base shrink-0 mt-0.5">error</span>
-                    <span className="font-medium">{errorMessage}</span>
-                  </div>
-                  {isInIframe && (
-                    <div className="flex flex-wrap gap-2 pl-6">
-                      <button
-                        type="button"
-                        onClick={handleOpenInNewTab}
-                        className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-semibold text-[11px] cursor-pointer"
-                      >
-                        Abrir en pestaña nueva
-                      </button>
-                    </div>
-                  )}
+                <div className="p-3 bg-error-container/25 border border-error/30 rounded-xl text-error text-xs flex items-start gap-2">
+                  <span className="material-symbols-outlined text-base shrink-0 mt-0.5">error</span>
+                  <span className="font-medium">{errorMessage}</span>
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={handleHostedLogin}
-                disabled={isRedirecting}
-                className="w-full py-3 px-4 bg-primary hover:bg-primary-container text-on-primary rounded-xl font-bold text-sm transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-60 cursor-pointer"
-              >
-                <span className={`material-symbols-outlined text-base ${isRedirecting ? 'animate-spin' : ''}`}>
-                  {isRedirecting ? 'progress_activity' : 'login'}
-                </span>
-                <span>
-                  {isRedirecting
-                    ? 'Redirigiendo a Zoho Catalyst...'
-                    : 'Iniciar sesión con Zoho Catalyst'}
-                </span>
-              </button>
+              <form onSubmit={handleSubmit} className="space-y-3">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="modal-login-email"
+                    className="block text-xs font-semibold text-on-surface-variant"
+                  >
+                    Correo electrónico
+                  </label>
+                  <input
+                    id="modal-login-email"
+                    type="email"
+                    autoComplete="email"
+                    required
+                    value={email}
+                    onChange={e => setEmail(e.target.value)}
+                    placeholder="tu@correo.com"
+                    disabled={isSubmitting}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-surface-container text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary"
+                  />
+                </div>
 
-              {isInIframe && (
+                <div className="space-y-1">
+                  <label
+                    htmlFor="modal-login-password"
+                    className="block text-xs font-semibold text-on-surface-variant"
+                  >
+                    Contraseña
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="modal-login-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      required
+                      value={password}
+                      onChange={e => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      disabled={isSubmitting}
+                      className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-surface-container-low border border-surface-container text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(prev => !prev)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface p-1 cursor-pointer"
+                      aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    >
+                      <span className="material-symbols-outlined text-base">
+                        {showPassword ? 'visibility_off' : 'visibility'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full py-3 px-4 bg-primary hover:bg-primary-container text-on-primary rounded-xl font-bold text-sm transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-60 cursor-pointer"
+                >
+                  <span className={`material-symbols-outlined text-base ${isSubmitting ? 'animate-spin' : ''}`}>
+                    {isSubmitting ? 'progress_activity' : 'login'}
+                  </span>
+                  <span>{isSubmitting ? 'Iniciando sesión...' : 'Iniciar sesión'}</span>
+                </button>
+              </form>
+
+              <div className="flex items-center justify-center">
                 <button
                   type="button"
-                  onClick={handleOpenInNewTab}
-                  className="w-full py-2 px-3 bg-amber-600/15 hover:bg-amber-600/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  onClick={handleGoToInvitation}
+                  className="text-xs font-medium text-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <span className="material-symbols-outlined text-sm">open_in_new</span>
-                  <span>Abrir en pestaña nueva</span>
+                  <span className="material-symbols-outlined text-sm">confirmation_number</span>
+                  <span>¿Tienes un código de invitación?</span>
                 </button>
-              )}
+              </div>
 
               <div className="pt-2 border-t border-surface-container/60 flex flex-col gap-2">
                 <p className="text-[11px] text-on-surface-variant text-center">
-                  Acceso exclusivo por invitación o cuenta autorizada de VigorCore.
+                  Acceso privado por invitación o cuenta autorizada de VigorCore.
                 </p>
                 {!isDemoMode && (
                   <button

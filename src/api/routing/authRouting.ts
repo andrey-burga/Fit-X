@@ -2,16 +2,18 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * VigorCore Phase 5.4.1 — Minimal URL Pathname Router for `/auth/login` and `/auth/callback`
+ * VigorCore — URL Pathname Router for `/auth/login`, `/auth/callback`, and `/accept-invitation`
  *
  * Uses standard Web History API (`window.location.pathname` + `pushState`/`popstate`) with
  * zero additional routing dependencies. Enforces same-origin redirect validation and explicitly
  * discards untrusted identity/role/session query parameters.
  */
 
-import { resolveSafeSameOriginRedirect } from '../adapters/CatalystHostedAuthBridge';
+import { CleanSlateRepositoryError } from '../contracts/repositories';
 
-export type AppRouteId = 'workspace' | 'auth-login' | 'auth-callback';
+export const DEFAULT_POST_LOGIN_FALLBACK_PATH = '/dashboard-nutricional';
+
+export type AppRouteId = 'workspace' | 'auth-login' | 'auth-callback' | 'accept-invitation';
 
 export interface ParsedAppRoute {
   routeId: AppRouteId;
@@ -49,6 +51,98 @@ const UNTRUSTED_IDENTITY_QUERY_KEYS: ReadonlySet<string> = new Set([
   'csrftoken',
 ]);
 
+function resolveRuntimeOriginFallback(): string {
+  const loc = (globalThis as { location?: { origin?: string } }).location;
+  return typeof loc?.origin === 'string' ? loc.origin : '';
+}
+
+export function resolveSafeSameOriginRedirect(
+  requestedPath: string | undefined,
+  expectedOrigin = resolveRuntimeOriginFallback(),
+  fallbackPath = '/'
+): string {
+  const candidate = (requestedPath ?? fallbackPath).trim();
+  if (!candidate || /[\r\n\0\\]/.test(candidate)) {
+    throw new CleanSlateRepositoryError(
+      'INVALID_AUTH_REDIRECT',
+      'La ruta de redirección contiene caracteres prohibidos o está vacía.',
+      400,
+      { origin: 'client_synthetic' }
+    );
+  }
+
+  if (candidate.startsWith('//')) {
+    throw new CleanSlateRepositoryError(
+      'OPEN_REDIRECT_BLOCKED',
+      'Redirección protocol-relative bloqueada.',
+      400,
+      { origin: 'client_synthetic' }
+    );
+  }
+
+  let parsedOrigin: URL;
+  try {
+    if (!expectedOrigin.trim()) {
+      throw new Error('empty origin');
+    }
+    parsedOrigin = new URL(expectedOrigin);
+  } catch {
+    throw new CleanSlateRepositoryError(
+      'INVALID_AUTH_ORIGIN',
+      'El origen configurado para redirección debe ser una URL válida.',
+      400,
+      { origin: 'client_synthetic' }
+    );
+  }
+
+  if (candidate.startsWith('/')) {
+    const resolved = new URL(candidate, parsedOrigin.origin);
+    if (resolved.origin !== parsedOrigin.origin) {
+      throw new CleanSlateRepositoryError(
+        'OPEN_REDIRECT_BLOCKED',
+        'La ruta de redirección salió del origen permitido.',
+        400,
+        { origin: 'client_synthetic' }
+      );
+    }
+    return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+  }
+
+  let parsedCandidate: URL;
+  try {
+    parsedCandidate = new URL(candidate);
+  } catch {
+    throw new CleanSlateRepositoryError(
+      'INVALID_AUTH_REDIRECT',
+      'La URL de redirección tiene formato inválido.',
+      400,
+      { origin: 'client_synthetic' }
+    );
+  }
+
+  const isLoopback =
+    parsedCandidate.hostname === '127.0.0.1' || parsedCandidate.hostname === 'localhost';
+  if (parsedCandidate.protocol !== 'https:' && !(isLoopback && parsedCandidate.protocol === 'http:')) {
+    throw new CleanSlateRepositoryError(
+      'INSECURE_AUTH_REDIRECT',
+      'La redirección requiere HTTPS estricto.',
+      400,
+      { origin: 'client_synthetic' }
+    );
+  }
+
+  if (parsedCandidate.origin !== parsedOrigin.origin) {
+    throw new CleanSlateRepositoryError(
+      'OPEN_REDIRECT_BLOCKED',
+      `Redirección externa bloqueada (${parsedCandidate.origin} != ${parsedOrigin.origin}).`,
+      400,
+      { origin: 'client_synthetic' }
+    );
+  }
+
+  return `${parsedCandidate.pathname}${parsedCandidate.search}${parsedCandidate.hash}`;
+}
+
 function normalizePathname(rawPathname: string): string {
   const trimmed = (rawPathname || '/').trim() || '/';
   if (trimmed.length > 1 && trimmed.endsWith('/')) {
@@ -59,8 +153,11 @@ function normalizePathname(rawPathname: string): string {
 
 export function resolveRouteIdFromPathname(rawPathname: string): AppRouteId {
   const pathname = normalizePathname(rawPathname);
-  if (pathname === '/auth/login') return 'auth-login';
+  if (pathname === '/auth/login' || pathname === '/login') return 'auth-login';
   if (pathname === '/auth/callback') return 'auth-callback';
+  if (pathname === '/accept-invitation' || pathname === '/aceptar-invitacion') {
+    return 'accept-invitation';
+  }
   return 'workspace';
 }
 

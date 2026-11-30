@@ -21,7 +21,7 @@ import {
   type IncomingHttpRequest,
 } from '../auth/cleanSlateAuthGuard.js';
 
-export const DEFAULT_ALLOWED_ORIGINS = ['https://fit-x-bhnatsxl.onslate.com'] as const;
+export const DEFAULT_ALLOWED_ORIGINS = ['https://app.vigorcore.lat'] as const;
 
 export const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -295,17 +295,20 @@ export class HttpSecurityPolicy {
 
 /**
  * Verifies that any emitted session `Set-Cookie` header obeys strict cookie attributes:
- * - Default (`crossSiteCookies = false`): `__Host-vigor_session` with `HttpOnly; Secure; SameSite=Strict; Path=/` and NO `Domain=`.
+ * - Default (`crossSiteCookies = false`): `vigor_session` with `HttpOnly; SameSite=Lax; Path=/` (`Secure` in production/staging) and NO `Domain=`.
  * - Cross-site (`crossSiteCookies = true`): `vigor_session` with `HttpOnly; Secure; SameSite=None; Path=/` and NO `Domain=`.
  */
 export function assertStrictCookieAttributes(
   setCookieHeader: string,
-  options?: { crossSiteCookies?: boolean }
+  options?: { crossSiteCookies?: boolean; requireSecure?: boolean }
 ): void {
   const crossSite = Boolean(options?.crossSiteCookies);
+  const envName = (process.env.VIGOR_ENVIRONMENT || process.env.NODE_ENV || 'development').trim().toLowerCase();
+  const requireSecure =
+    options?.requireSecure ?? (crossSite || envName === 'production' || envName === 'staging');
   const expectedCookieName = crossSite ? CROSS_SITE_SESSION_COOKIE_NAME : SIGNED_SESSION_COOKIE_NAME;
-  const expectedSameSite = crossSite ? 'samesite=none' : 'samesite=strict';
-  const expectedSameSiteLabel = crossSite ? 'SameSite=None' : 'SameSite=Strict';
+  const expectedSameSite = crossSite ? 'samesite=none' : 'samesite=lax';
+  const expectedSameSiteLabel = crossSite ? 'SameSite=None' : 'SameSite=Lax';
 
   const parts = setCookieHeader.split(';').map(p => p.trim());
   const [nameVal, ...attrs] = parts;
@@ -317,7 +320,7 @@ export function assertStrictCookieAttributes(
   if (!lowerAttrs.has('httponly')) {
     throw new Error('INVALID_COOKIE_ATTR: Missing HttpOnly.');
   }
-  if (!lowerAttrs.has('secure')) {
+  if (requireSecure && !lowerAttrs.has('secure')) {
     throw new Error('INVALID_COOKIE_ATTR: Missing Secure.');
   }
   if (!lowerAttrs.has(expectedSameSite)) {

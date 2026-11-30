@@ -3,25 +3,17 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * VigorCore — Dedicated Public Authentication View (LoginView.tsx)
- * Top-level Zoho Catalyst Hosted Login (`window.location.assign`) with clean History API
- * `/auth/callback` return + HMAC Session Exchange, and Local Demo Mode.
+ * Email + Password authentication backed by Render + Neon PostgreSQL (`vigor_session` HMAC HttpOnly cookie),
+ * invitation activation shortcut, and Local Demo Mode.
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { authBridge, buildCleanCatalystCallbackUrl } from '../services/catalystClient';
-
-function detectIframeHost(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.self !== window.top;
-  } catch {
-    return true;
-  }
-}
+import { navigateBrowserPath } from '../services/catalystClient';
 
 export const LoginView: React.FC = () => {
   const {
+    loginWithEmail,
     startDemoMode,
     redirectPath,
     authError,
@@ -29,32 +21,38 @@ export const LoginView: React.FC = () => {
     navigate,
   } = useApp();
 
-  const [isRedirecting, setIsRedirecting] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const isInIframe = useMemo(() => detectIframeHost(), []);
-  const cleanRedirectUri = useMemo(() => buildCleanCatalystCallbackUrl(), []);
 
-  const handleHostedLogin = async () => {
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     setErrorMessage(null);
-    setIsRedirecting(true);
+
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) {
+      setErrorMessage('Ingresa tu correo electrónico y contraseña.');
+      return;
+    }
+
+    setIsSubmitting(true);
     try {
-      if (typeof window !== 'undefined' && redirectPath && redirectPath !== 'landing' && redirectPath !== 'login') {
-        try {
-          sessionStorage.setItem('vigor_post_login_path', redirectPath);
-        } catch {
-          // Ignore storage restrictions
-        }
+      const result = await loginWithEmail(trimmedEmail, password);
+      if (!result.success) {
+        setErrorMessage(result.error || 'No se pudo iniciar sesión. Verifica tus credenciales.');
       }
-      await authBridge.startHostedLogin('/auth/callback');
     } catch (err: any) {
-      setIsRedirecting(false);
-      setErrorMessage(err?.message || 'Error al redirigir a Zoho Catalyst Hosted Login.');
+      setErrorMessage(err?.message || 'Error al conectar con el servidor de autenticación.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleOpenInNewTab = () => {
-    if (typeof window === 'undefined') return;
-    window.open(window.location.href, '_blank', 'noopener,noreferrer');
+  const handleGoToInvitation = () => {
+    navigateBrowserPath('/accept-invitation');
+    navigate('aceptar-invitacion');
   };
 
   const handleLaunchDemo = () => {
@@ -72,7 +70,7 @@ export const LoginView: React.FC = () => {
         <div className="w-[600px] h-[600px] rounded-full bg-primary/10 blur-[120px]" />
       </div>
 
-      <div className="relative w-full max-w-lg">
+      <div className="relative w-full max-w-md">
         <div className="mb-4 flex items-center justify-start">
           <button
             type="button"
@@ -110,22 +108,12 @@ export const LoginView: React.FC = () => {
 
         {/* Error Alert */}
         {visibleError && (
-          <div className="mb-4 p-3.5 bg-error-container/20 border border-error/30 rounded-xl text-xs text-error space-y-2.5">
-            <div className="flex items-start gap-2.5">
-              <span className="material-symbols-outlined text-error text-lg shrink-0 mt-0.5">error</span>
-              <div className="flex-1 font-medium">{visibleError}</div>
-            </div>
-            {isInIframe && (
-              <div className="flex flex-wrap gap-2 pl-7">
-                <button
-                  type="button"
-                  onClick={handleOpenInNewTab}
-                  className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-semibold text-[11px] hover:bg-amber-700 transition-colors cursor-pointer"
-                >
-                  Abrir en pestaña nueva
-                </button>
-              </div>
-            )}
+          <div
+            role="alert"
+            className="mb-4 p-3.5 bg-error-container/20 border border-error/30 rounded-xl text-xs text-error flex items-start gap-2.5"
+          >
+            <span className="material-symbols-outlined text-error text-lg shrink-0 mt-0.5">error</span>
+            <div className="flex-1 font-medium">{visibleError}</div>
           </div>
         )}
 
@@ -136,59 +124,107 @@ export const LoginView: React.FC = () => {
               <span className="material-symbols-outlined text-xl">verified_user</span>
             </div>
             <div>
-              <h2 className="text-base font-bold text-on-surface">
-                Acceso Seguro con Zoho Catalyst
-              </h2>
+              <h2 className="text-base font-bold text-on-surface">Iniciar Sesión</h2>
               <p className="text-xs text-on-surface-variant">
-                Hosted Login Top-Level · Sesión HMAC HttpOnly
+                Acceso seguro a tu espacio de entrenamiento y nutrición
               </p>
             </div>
           </div>
 
-          <div className="rounded-xl bg-surface-container-low/70 border border-surface-container p-4 space-y-2 text-xs text-on-surface-variant">
-            <p className="leading-relaxed">
-              Serás redirigido al portal oficial de autenticación de Zoho Catalyst en navegación completa y regresarás automáticamente a{' '}
-              <code className="font-mono text-[11px] text-on-surface bg-surface-container px-1.5 py-0.5 rounded">
-                {cleanRedirectUri}
-              </code>
-              .
-            </p>
-          </div>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="login-email"
+                className="block text-xs font-semibold text-on-surface-variant"
+              >
+                Correo electrónico
+              </label>
+              <div className="relative">
+                <span className="material-symbols-outlined text-base text-on-surface-variant absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none">
+                  mail
+                </span>
+                <input
+                  id="login-email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  placeholder="tu@correo.com"
+                  disabled={isSubmitting}
+                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-surface-container-low border border-surface-container text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary transition-all"
+                />
+              </div>
+            </div>
 
-          <button
-            type="button"
-            onClick={handleHostedLogin}
-            disabled={isRedirecting}
-            className="w-full py-3.5 px-5 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-sm font-bold shadow-md shadow-primary/20 transition-all flex items-center justify-center gap-2.5 disabled:opacity-60 cursor-pointer"
-          >
-            <span className={`material-symbols-outlined text-lg ${isRedirecting ? 'animate-spin' : ''}`}>
-              {isRedirecting ? 'progress_activity' : 'login'}
-            </span>
-            <span>
-              {isRedirecting ? 'Redirigiendo a Zoho Catalyst...' : 'Iniciar sesión con Zoho Catalyst'}
-            </span>
-          </button>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="login-password"
+                className="block text-xs font-semibold text-on-surface-variant"
+              >
+                Contraseña
+              </label>
+              <div className="relative">
+                <span className="material-symbols-outlined text-base text-on-surface-variant absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none">
+                  lock
+                </span>
+                <input
+                  id="login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  disabled={isSubmitting}
+                  className="w-full pl-10 pr-11 py-2.5 rounded-xl bg-surface-container-low border border-surface-container text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary transition-all"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(prev => !prev)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface p-1 cursor-pointer"
+                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                >
+                  <span className="material-symbols-outlined text-lg">
+                    {showPassword ? 'visibility_off' : 'visibility'}
+                  </span>
+                </button>
+              </div>
+            </div>
 
-          {isInIframe && (
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="w-full py-3 px-5 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-sm font-bold shadow-md shadow-primary/20 transition-all flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+            >
+              <span className={`material-symbols-outlined text-lg ${isSubmitting ? 'animate-spin' : ''}`}>
+                {isSubmitting ? 'progress_activity' : 'login'}
+              </span>
+              <span>{isSubmitting ? 'Verificando acceso...' : 'Iniciar sesión'}</span>
+            </button>
+          </form>
+
+          <div className="flex items-center justify-center">
             <button
               type="button"
-              onClick={handleOpenInNewTab}
-              className="w-full py-2.5 px-4 bg-amber-600/15 hover:bg-amber-600/25 text-amber-700 dark:text-amber-300 border border-amber-500/30 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              onClick={handleGoToInvitation}
+              disabled={isSubmitting}
+              className="text-xs font-medium text-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
             >
-              <span className="material-symbols-outlined text-base">open_in_new</span>
-              <span>Abrir en pestaña nueva para iniciar sesión</span>
+              <span className="material-symbols-outlined text-sm">confirmation_number</span>
+              <span>¿Tienes un código de invitación?</span>
             </button>
-          )}
+          </div>
 
           {/* Demo Mode Quick Access */}
           <div className="pt-4 border-t border-surface-container/60 flex flex-col sm:flex-row items-center justify-between gap-3">
             <p className="text-[11px] text-on-surface-variant leading-snug text-center sm:text-left">
-              Acceso exclusivo por invitación o cuenta autorizada de VigorCore.
+              Acceso privado para atletas y staff autorizado.
             </p>
             <button
               type="button"
               onClick={handleLaunchDemo}
-              disabled={isRedirecting}
+              disabled={isSubmitting}
               className="w-full sm:w-auto shrink-0 py-2 px-4 bg-surface-container-low hover:bg-surface-container text-on-surface rounded-xl text-xs font-semibold border border-surface-container transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <span className="material-symbols-outlined text-sm text-primary">science</span>

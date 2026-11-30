@@ -6,6 +6,7 @@
  */
 
 import { isDatabaseConfigured, withTransaction } from './neonPool.js';
+import { seedInitialSuperadminIfEmpty } from './authQueries.js';
 
 const SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -117,6 +118,7 @@ export async function ensureDatabaseSchema(): Promise<{
           await client.query(ddl);
         }
       });
+      await seedInitialSuperadminIfEmpty();
       migrationCompleted = true;
       console.log(
         JSON.stringify({

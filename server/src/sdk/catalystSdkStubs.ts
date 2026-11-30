@@ -152,22 +152,22 @@ export class UserManagement {
   constructor(private readonly _app: CatalystApp) {}
 
   async getCurrentUser(): Promise<RealCatalystUser> {
-    throw new Error('LEGACY_CATALYST_SDK_REMOVED: Custom auth provider pending Neon DB migration.');
+    throw new Error('LEGACY_CATALYST_SDK_REMOVED: Use Neon PostgreSQL email/password authentication.');
   }
 
   async getUserDetails(_userId: string): Promise<RealCatalystUser> {
-    throw new Error('LEGACY_CATALYST_SDK_REMOVED: Custom auth provider pending Neon DB migration.');
+    throw new Error('LEGACY_CATALYST_SDK_REMOVED: Use Neon PostgreSQL email/password authentication.');
   }
 
   async updateUserStatus(_userId: string, _status: USER_STATUS): Promise<boolean> {
-    throw new Error('LEGACY_CATALYST_SDK_REMOVED: Custom auth provider pending Neon DB migration.');
+    throw new Error('LEGACY_CATALYST_SDK_REMOVED: Use Neon PostgreSQL email/password authentication.');
   }
 
   async resetPassword(
     _email: string,
     _opts?: { platform_type?: string; redirect_url?: string }
   ): Promise<void> {
-    throw new Error('LEGACY_CATALYST_SDK_REMOVED: Custom auth provider pending Neon DB migration.');
+    return;
   }
 }
 

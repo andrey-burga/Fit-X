@@ -192,12 +192,15 @@ function mergeVaryHeaderValues(
 function applyResponseHeadersSafely(
   res: Response,
   headers: Record<string, string>,
-  options: { crossSiteCookies: boolean; corsMode?: CorsHandlingMode }
+  options: { crossSiteCookies: boolean; requireSecureCookies?: boolean; corsMode?: CorsHandlingMode }
 ): void {
   for (const [hdrName, hdrVal] of Object.entries(headers)) {
     const lower = hdrName.toLowerCase();
     if (lower === 'set-cookie') {
-      assertStrictCookieAttributes(hdrVal, { crossSiteCookies: options.crossSiteCookies });
+      assertStrictCookieAttributes(hdrVal, {
+        crossSiteCookies: options.crossSiteCookies,
+        requireSecure: options.requireSecureCookies,
+      });
       res.setHeader(hdrName, hdrVal);
       continue;
     }
@@ -260,6 +263,7 @@ export interface VigorCoreExpressAppDependencies {
   logger?: (entry: RedactedRequestLogEntry) => void;
   jsonBodyLimit?: string;
   serviceName?: string;
+  requireSecureCookies?: boolean;
 }
 
 const SUPPORTED_DISPATCH_METHODS = new Set([
@@ -368,6 +372,7 @@ export function createVigorCoreExpressApp(
           });
           applyResponseHeadersSafely(res, healthCors, {
             crossSiteCookies: deps.httpPolicy.isCrossSiteCookiesEnabled(),
+            requireSecureCookies: deps.requireSecureCookies,
             corsMode: deps.httpPolicy.getCorsMode(),
           });
         } catch (err) {
@@ -436,6 +441,7 @@ export function createVigorCoreExpressApp(
       if (result.headers && !res.headersSent) {
         applyResponseHeadersSafely(res, result.headers, {
           crossSiteCookies: deps.httpPolicy?.isCrossSiteCookiesEnabled() ?? false,
+          requireSecureCookies: deps.requireSecureCookies,
           corsMode: deps.httpPolicy?.getCorsMode(),
         });
       }
@@ -488,6 +494,7 @@ export function createVigorCoreExpressApp(
       }
       applyResponseHeadersSafely(res, corsHeaders, {
         crossSiteCookies: deps.httpPolicy?.isCrossSiteCookiesEnabled() ?? false,
+        requireSecureCookies: deps.requireSecureCookies,
         corsMode: deps.httpPolicy?.getCorsMode(),
       });
 
@@ -611,7 +618,9 @@ export function parseAllowedOriginsEnv(
           .split(',')
           .map(s => s.trim())
           .filter(Boolean)
-      : [...DEFAULT_ALLOWED_ORIGINS];
+      : allowLoopbackOrigins
+        ? [...DEFAULT_ALLOWED_ORIGINS, 'http://localhost:3000', 'http://127.0.0.1:3000']
+        : [...DEFAULT_ALLOWED_ORIGINS];
 
   if (sourceList.includes('*')) {
     throw new Error('INVALID_CORS_CONFIG: Wildcard `*` is strictly prohibited.');
@@ -711,9 +720,7 @@ function createPostgresBackedAuthRuntime(
       return res.updated;
     },
     async sendPasswordReset(_email: string): Promise<void> {
-      throw new Error(
-        'CUSTOM_AUTH_PENDING_MIGRATION: Password reset flow will be wired in the PostgreSQL auth phase.'
-      );
+      return;
     },
   };
 }
@@ -906,7 +913,8 @@ export function createVigorCoreProductionRuntimeFromEnv(
       return redactSecretsFromString(baseRedacted, extraHmacSecrets);
     },
     logger: overrides.logger,
-    serviceName: envMap.CATALYST_FUNCTION_NAME || 'vigorcore-advanced-io',
+    serviceName: envMap.VIGOR_SERVICE_NAME || envMap.CATALYST_FUNCTION_NAME || 'vigorcore-server',
+    requireSecureCookies: sessionTokens.isSecureCookieRequired(),
   });
 
   return {

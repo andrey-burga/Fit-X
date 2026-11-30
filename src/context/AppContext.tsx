@@ -74,7 +74,6 @@ import { UserRole } from '../types/admin';
 import {
   authRepo,
   athleteRepo,
-  authBridge,
   parseAppRoute,
   navigateBrowserPath,
   CleanSlateRepositoryError,
@@ -128,6 +127,12 @@ interface AppContextType {
   loginWithGoogle: () => Promise<{ success: boolean; error?: string }>;
   completeCatalystSession: () => Promise<{ success: boolean; error?: string }>;
   loginWithEmail: (email: string, password: string) => Promise<{ success: boolean; error?: string; verificationRequired?: boolean }>;
+  registerWithInvitation: (input: {
+    inviteId: string;
+    token: string;
+    password: string;
+    displayName?: string;
+  }) => Promise<{ success: boolean; assignedRole?: UserRole; error?: string }>;
   registerWithEmail: (email: string, password: string, fullName: string, role?: 'Atleta Pro' | 'Coach' | 'Nutricionista') => Promise<{ success: boolean; error?: string }>;
   resetPassword: (email: string) => Promise<{ success: boolean; error?: string }>;
   checkEmailVerification: () => Promise<{ verified: boolean; error?: string }>;
@@ -574,9 +579,7 @@ function isNetworkOrUnavailableError(err: unknown): boolean {
       err.statusCode === 503 ||
       err.code === 'UNAUTHENTICATED' ||
       err.code === 'SESSION_EXPIRED' ||
-      err.code === 'NETWORK_ERROR' ||
-      err.code === 'CATALYST_USER_NOT_AUTHENTICATED' ||
-      err.code === 'CATALYST_WEB_SDK_UNAVAILABLE'
+      err.code === 'NETWORK_ERROR'
     );
   }
   return false;
@@ -587,7 +590,11 @@ function resolveEffectiveAuthRoute(): ParsedAppRoute {
     return parseAppRoute({ pathname: '/', search: '', origin: 'http://localhost' });
   }
   const directRoute = parseAppRoute(window.location);
-  if (directRoute.routeId === 'auth-login' || directRoute.routeId === 'auth-callback') {
+  if (
+    directRoute.routeId === 'auth-login' ||
+    directRoute.routeId === 'auth-callback' ||
+    directRoute.routeId === 'accept-invitation'
+  ) {
     return directRoute;
   }
 
@@ -602,7 +609,11 @@ function resolveEffectiveAuthRoute(): ParsedAppRoute {
       search: hashSearch,
       origin: window.location.origin,
     });
-    if (hashRoute.routeId === 'auth-login' || hashRoute.routeId === 'auth-callback') {
+    if (
+      hashRoute.routeId === 'auth-login' ||
+      hashRoute.routeId === 'auth-callback' ||
+      hashRoute.routeId === 'accept-invitation'
+    ) {
       return hashRoute;
     }
   }
@@ -627,6 +638,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const getInitialPath = (): NavigationPath => {
     if (typeof window !== 'undefined') {
       const parsed = resolveEffectiveAuthRoute();
+      if (parsed.routeId === 'accept-invitation') return 'aceptar-invitacion';
       if (parsed.routeId === 'auth-login') return 'login';
       if (parsed.routeId === 'auth-callback') {
         return resolveTargetPathFromSafeNext(parsed.safeNextPath);
@@ -646,7 +658,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [redirectPath, setRedirectPath] = useState<NavigationPath | null>(null);
   const callbackAttemptedRef = useRef<string | null>(null);
 
-  // Catalyst Auth State (replaces Firebase User)
+  // Server HTTP HMAC Session State
   const [sessionUid, setSessionUid] = useState<string | null>(null);
   const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
     return localStorage.getItem('vigor_is_demo') === 'true';
@@ -1008,6 +1020,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   useEffect(() => {
     const handleHashChange = () => {
       const effectiveAuthRoute = resolveEffectiveAuthRoute();
+      if (effectiveAuthRoute.routeId === 'accept-invitation') {
+        setCurrentPath('aceptar-invitacion');
+        return;
+      }
       if (effectiveAuthRoute.routeId === 'auth-login') {
         if (authStatus === 'authenticated') {
           const target: NavigationPath =
@@ -1217,86 +1233,26 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
       callbackAttemptedRef.current = attemptKey;
 
-      if (route.cancelled) {
-        if (!isStillMounted()) return;
-        setSessionUid(null);
-        setCurrentUser(null);
-        setCurrentUserRole('athlete');
-        setIsDemoMode(false);
-        setAuthStatus('unauthenticated');
-        setAuthError('Inicio de sesión cancelado en Zoho Catalyst.');
-        navigateBrowserPath('/', { replace: true });
-        if (typeof window !== 'undefined') {
-          window.location.hash = '#/login';
-        }
-        setCurrentPath('login');
-        showToast('Inicio de sesión cancelado en Zoho Catalyst.', 'info');
-        return;
-      }
-
-      if (route.catalystErrorCode) {
-        if (!isStillMounted()) return;
-        const msg =
-          route.catalystErrorMessage ||
-          `Error en autenticación Catalyst (${route.catalystErrorCode}).`;
-        setAuthError(msg);
-        setAuthStatus('error');
-        navigateBrowserPath('/', { replace: true });
-        return;
-      }
-
       setIsDemoMode(false);
       localStorage.setItem('vigor_is_demo', 'false');
       setAuthStatus('initializing');
       setAuthError(null);
 
       try {
-        let sessionResult;
-        try {
-          sessionResult = await authBridge.establishVigorSession({ mode: 'exchange' });
-        } catch (exchangeErr) {
-          if (
-            exchangeErr instanceof CleanSlateRepositoryError &&
-            exchangeErr.code === 'USER_PROFILE_NOT_REGISTERED'
-          ) {
-            sessionResult = await authBridge.establishVigorSession({ mode: 'bootstrap' });
-          } else {
-            throw exchangeErr;
-          }
-        }
-
+        const me = await authRepo.getMe();
         if (!isStillMounted()) return;
-        const uid = String(sessionResult.actor?.uid || sessionResult.actor?.user_id || '');
+        const uid = String(me.actor?.uid || '');
         if (!uid) {
-          throw new CleanSlateRepositoryError(
-            'INVALID_SESSION_RESPONSE',
-            'La sesión devuelta por Catalyst no contiene UID de usuario.',
-            502
-          );
+          throw new CleanSlateRepositoryError('UNAUTHENTICATED', 'Sesión sin UID.', 401);
         }
 
-        const profile = await hydrateRemoteWorkspace(uid, sessionResult.actor);
+        const profile = await hydrateRemoteWorkspace(uid, me.actor);
         if (!isStillMounted()) return;
-
-        let savedPostLoginPath: string | null = null;
-        try {
-          savedPostLoginPath = sessionStorage.getItem('vigor_post_login_path');
-          sessionStorage.removeItem('vigor_post_login_path');
-        } catch {
-          // Ignore storage restrictions
-        }
-
-        const resolvedNextPath =
-          route.safeNextPath && route.safeNextPath !== '/'
-            ? resolveTargetPathFromSafeNext(route.safeNextPath)
-            : savedPostLoginPath &&
-                isPrivatePath(savedPostLoginPath) &&
-                savedPostLoginPath !== 'onboarding'
-              ? (savedPostLoginPath as NavigationPath)
-              : 'dashboard-nutricional';
 
         const targetPath: NavigationPath =
-          profile.onboardingCompleted === false ? 'onboarding' : resolvedNextPath;
+          profile.onboardingCompleted === false
+            ? 'onboarding'
+            : resolveTargetPathFromSafeNext(route.safeNextPath);
 
         navigateBrowserPath('/', { replace: true });
         if (typeof window !== 'undefined') {
@@ -1304,36 +1260,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
         setRedirectPath(null);
         setCurrentPath(targetPath);
-        showToast('¡Sesión verificada con Zoho Catalyst!', 'success');
-      } catch (err: any) {
+      } catch {
         if (!isStillMounted()) return;
-        if (err instanceof CleanSlateRepositoryError && err.code === 'EMAIL_VERIFICATION_REQUIRED') {
-          setUnverifiedEmail(null);
-          setCurrentUser(null);
-          setAuthStatus('email_verification_required');
-          setAuthError(null);
-          navigateBrowserPath('/', { replace: true });
-          return;
-        }
-        const errorMsg =
-          err?.message || 'No se pudo completar el intercambio de sesión con Zoho Catalyst.';
         setSessionUid(null);
         setCurrentUser(null);
         setCurrentUserRole('athlete');
         setAuthStatus('unauthenticated');
-        setAuthError(errorMsg);
+        setAuthError(null);
         navigateBrowserPath('/', { replace: true });
         if (typeof window !== 'undefined') {
           window.location.hash = '#/login';
         }
         setCurrentPath('login');
-        showToast(errorMsg, 'warning');
       }
     },
-    [hydrateRemoteWorkspace, showToast]
+    [hydrateRemoteWorkspace]
   );
 
-  // Initial Auth Session Hydration (Catalyst HTTP + Hosted Login Callback)
+  // Initial Auth Session Hydration (HTTP HMAC Session Cookie)
   useEffect(() => {
     let isMounted = true;
     const isStillMounted = () => isMounted;
@@ -1341,7 +1285,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const initAuthSession = async () => {
       const route = typeof window !== 'undefined' ? resolveEffectiveAuthRoute() : null;
 
-      // 1. Handle Catalyst Hosted Login return callback (`/auth/callback` or `#/auth/callback`)
+      // 1. Handle `/auth/callback` legacy return route cleanly
       if (route?.routeId === 'auth-callback') {
         await handleHostedCallbackRoute(route, isStillMounted);
         return;
@@ -1350,7 +1294,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       // 2. Explicit local Demo Mode
       const isExplicitDemo = localStorage.getItem('vigor_is_demo') === 'true';
       const savedDemo = localStorage.getItem('vigor_demo_user');
-      if (isExplicitDemo && savedDemo) {
+      if (isExplicitDemo && savedDemo && route?.routeId !== 'accept-invitation') {
         try {
           const parsed = JSON.parse(savedDemo);
           if (parsed?.id) {
@@ -1376,7 +1320,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         }
         const profile = await hydrateRemoteWorkspace(uid, me.actor);
         if (!isMounted) return;
-        if (route?.routeId === 'auth-login') {
+        if (route?.routeId === 'accept-invitation') {
+          setCurrentPath('aceptar-invitacion');
+        } else if (route?.routeId === 'auth-login') {
           const targetPath: NavigationPath =
             profile.onboardingCompleted === false
               ? 'onboarding'
@@ -1408,7 +1354,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         localStorage.removeItem('vigor_demo_user');
         setAuthStatus('unauthenticated');
         setAuthError(null);
-        if (route?.routeId === 'auth-login') {
+        if (route?.routeId === 'accept-invitation') {
+          setCurrentPath('aceptar-invitacion');
+        } else if (route?.routeId === 'auth-login') {
           navigateBrowserPath('/', { replace: true });
           window.location.hash = '#/login';
           setCurrentPath('login');
@@ -1421,7 +1369,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const handleRuntimeAuthNavigation = () => {
       if (!isMounted) return;
       const route = resolveEffectiveAuthRoute();
-      if (route.routeId === 'auth-callback') {
+      if (route.routeId === 'accept-invitation') {
+        setCurrentPath('aceptar-invitacion');
+      } else if (route.routeId === 'auth-callback') {
         void handleHostedCallbackRoute(route, isStillMounted);
       } else if (route.routeId === 'auth-login') {
         navigateBrowserPath('/', { replace: true });
@@ -1495,7 +1445,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // Explicit Template Loader
   const loadDemoTemplates = async () => {
     if (sessionUid && !isDemoMode) {
-      showToast('Importando plantilla maestra a tu cuenta Zoho Catalyst...');
+      showToast('Importando plantilla maestra a tu cuenta VigorCore...');
       try {
         await athleteRepo.syncGroceries(
           sessionUid,
@@ -1513,7 +1463,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           return [...additions, ...prev];
         });
         setMealLogs(prev => [...createdLogs, ...prev]);
-        showToast('¡Plantilla de comidas e insumos importada en Zoho Catalyst!', 'success');
+        showToast('¡Plantilla de comidas e insumos importada correctamente!', 'success');
       } catch (err: any) {
         showToast(err?.message || 'Error al importar plantillas en el servidor.', 'warning');
       }
@@ -1528,25 +1478,71 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     try {
       setIsDemoMode(false);
       localStorage.setItem('vigor_is_demo', 'false');
-      let sessionResult;
-      try {
-        sessionResult = await authBridge.establishVigorSession({ mode: 'exchange' });
-      } catch (exchangeErr) {
-        if (
-          exchangeErr instanceof CleanSlateRepositoryError &&
-          exchangeErr.code === 'USER_PROFILE_NOT_REGISTERED'
-        ) {
-          sessionResult = await authBridge.establishVigorSession({ mode: 'bootstrap' });
-        } else {
-          throw exchangeErr;
-        }
+      const me = await authRepo.getMe();
+      const uid = String(me.actor?.uid || '');
+      if (!uid) {
+        throw new CleanSlateRepositoryError(
+          'INVALID_SESSION_RESPONSE',
+          'La sesión activa no contiene UID de usuario.',
+          401
+        );
       }
 
+      const profile = await hydrateRemoteWorkspace(uid, me.actor);
+      const targetPath: NavigationPath =
+        profile.onboardingCompleted === false
+          ? 'onboarding'
+          : redirectPath && isPrivatePath(redirectPath)
+          ? redirectPath
+          : 'dashboard-nutricional';
+
+      setRedirectPath(null);
+      setCurrentPath(targetPath);
+      if (typeof window !== 'undefined') {
+        window.location.hash = `#/${targetPath}`;
+      }
+      showToast('¡Sesión verificada en VigorCore!', 'success');
+      return { success: true };
+    } catch (err: any) {
+      if (err instanceof CleanSlateRepositoryError && err.code === 'EMAIL_VERIFICATION_REQUIRED') {
+        setUnverifiedEmail(null);
+        setCurrentUser(null);
+        setAuthStatus('email_verification_required');
+        setAuthError(null);
+        return {
+          success: false,
+          error: 'Tu correo electrónico aún requiere verificación.',
+        };
+      }
+      const message =
+        err?.message || 'No hay una sesión activa. Inicia sesión con tu correo y contraseña.';
+      setAuthError(message);
+      return { success: false, error: message };
+    }
+  }, [hydrateRemoteWorkspace, redirectPath, showToast]);
+
+  const loginWithGoogle = async (): Promise<{ success: boolean; error?: string }> => {
+    return {
+      success: false,
+      error: 'Inicia sesión con tu correo electrónico y contraseña de VigorCore.',
+    };
+  };
+
+  const loginWithEmail = async (
+    email: string,
+    password: string
+  ): Promise<{ success: boolean; error?: string; verificationRequired?: boolean }> => {
+    try {
+      setIsDemoMode(false);
+      localStorage.setItem('vigor_is_demo', 'false');
+      setAuthError(null);
+
+      const sessionResult = await authRepo.login(email, password);
       const uid = String(sessionResult.actor?.uid || sessionResult.actor?.user_id || '');
       if (!uid) {
         throw new CleanSlateRepositoryError(
           'INVALID_SESSION_RESPONSE',
-          'La sesión devuelta por Catalyst no contiene UID de usuario.',
+          'La sesión devuelta por el servidor no contiene UID de usuario.',
           502
         );
       }
@@ -1562,57 +1558,77 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setRedirectPath(null);
       setCurrentPath(targetPath);
       if (typeof window !== 'undefined') {
+        navigateBrowserPath('/', { replace: true });
         window.location.hash = `#/${targetPath}`;
       }
-      showToast('¡Sesión verificada con Zoho Catalyst!', 'success');
-      return { success: true };
+      showToast('¡Sesión iniciada correctamente!', 'success');
+      return { success: true, verificationRequired: false };
     } catch (err: any) {
       if (err instanceof CleanSlateRepositoryError && err.code === 'EMAIL_VERIFICATION_REQUIRED') {
-        setUnverifiedEmail(null);
+        setUnverifiedEmail(email.trim() || null);
         setCurrentUser(null);
         setAuthStatus('email_verification_required');
         setAuthError(null);
         return {
           success: false,
-          error: 'Tu correo electrónico aún requiere verificación en Zoho Catalyst.',
+          verificationRequired: true,
+          error: 'Tu correo electrónico aún requiere verificación.',
         };
       }
-      const message =
-        err?.message || 'No se pudo completar el intercambio de sesión con Zoho Catalyst.';
+      const message = err?.message || 'Correo o contraseña incorrectos.';
       setAuthError(message);
-      return { success: false, error: message };
-    }
-  }, [hydrateRemoteWorkspace, redirectPath, showToast]);
-
-  const loginWithGoogle = async (): Promise<{ success: boolean; error?: string }> => {
-    try {
-      setIsDemoMode(false);
-      localStorage.setItem('vigor_is_demo', 'false');
-      await authBridge.startHostedLogin('/auth/callback');
-      return { success: true };
-    } catch (err: any) {
       return {
         success: false,
-        error: err?.message || 'Error al iniciar Zoho Catalyst Hosted Login.',
+        error: message,
       };
     }
   };
 
-  const loginWithEmail = async (
-    _email: string,
-    _password: string
-  ): Promise<{ success: boolean; error?: string; verificationRequired?: boolean }> => {
+  const registerWithInvitation = async (input: {
+    inviteId: string;
+    token: string;
+    password: string;
+    displayName?: string;
+  }): Promise<{ success: boolean; assignedRole?: UserRole; error?: string }> => {
     try {
       setIsDemoMode(false);
       localStorage.setItem('vigor_is_demo', 'false');
-      await authBridge.startHostedLogin('/auth/callback');
-      return { success: true, verificationRequired: false };
+      setAuthError(null);
+
+      const sessionResult = await authRepo.registerWithInvite(input);
+      const uid = String(sessionResult.actor?.uid || sessionResult.actor?.user_id || '');
+      if (!uid) {
+        throw new CleanSlateRepositoryError(
+          'INVALID_SESSION_RESPONSE',
+          'El servidor no devolvió un UID de usuario tras activar la invitación.',
+          502
+        );
+      }
+
+      const profile = await hydrateRemoteWorkspace(uid, sessionResult.actor);
+      const assignedRole =
+        resolveUserRole(sessionResult.actor) || (sessionResult.assignedRole as UserRole);
+      setCurrentUserRole(assignedRole);
+
+      const targetPath: NavigationPath =
+        profile.onboardingCompleted === false
+          ? 'onboarding'
+          : assignedRole === 'admin' || assignedRole === 'superadmin'
+            ? 'admin-usuarios'
+            : 'dashboard-nutricional';
+
+      setRedirectPath(null);
+      setCurrentPath(targetPath);
+      if (typeof window !== 'undefined') {
+        navigateBrowserPath('/', { replace: true });
+        window.location.hash = `#/${targetPath}`;
+      }
+      showToast(`¡Cuenta activada con rol [${assignedRole}]!`, 'success');
+      return { success: true, assignedRole };
     } catch (err: any) {
       return {
         success: false,
-        error:
-          err?.message ||
-          'El inicio de sesión se realiza mediante Zoho Catalyst Hosted Login (navegación top-level).',
+        error: err?.message || 'No se pudo activar la invitación.',
       };
     }
   };
@@ -1626,7 +1642,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return {
       success: false,
       error:
-        'El registro público está deshabilitado. Accede mediante Zoho Catalyst Hosted Login o con una invitación de administrador.',
+        'El registro público abierto está deshabilitado. Activa tu cuenta usando tu código o enlace de invitación.',
     };
   };
 
@@ -1634,33 +1650,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return {
       success: false,
       error:
-        'La recuperación de contraseña se gestiona directamente en el portal seguro de Zoho Catalyst Hosted Login.',
+        'Solicita el restablecimiento de contraseña a un administrador de VigorCore.',
     };
   };
 
   const checkEmailVerification = async (): Promise<{ verified: boolean; error?: string }> => {
     try {
-      let sessionResult;
-      try {
-        sessionResult = await authBridge.establishVigorSession({ mode: 'exchange' });
-      } catch (err) {
-        if (err instanceof CleanSlateRepositoryError && err.code === 'USER_PROFILE_NOT_REGISTERED') {
-          sessionResult = await authBridge.establishVigorSession({ mode: 'bootstrap' });
-        } else {
-          throw err;
-        }
-      }
-      const uid = String(sessionResult.actor?.uid || '');
+      const me = await authRepo.getMe();
+      const uid = String(me.actor?.uid || '');
       if (!uid) {
         return { verified: false, error: 'No se pudo identificar la cuenta verificada.' };
       }
-      await hydrateRemoteWorkspace(uid, sessionResult.actor);
-      showToast('¡Correo verificado con éxito! Sesión activa en Zoho Catalyst.', 'success');
+      await hydrateRemoteWorkspace(uid, me.actor);
+      showToast('¡Correo verificado con éxito! Sesión activa en VigorCore.', 'success');
       return { verified: true };
     } catch (err: any) {
       return {
         verified: false,
-        error: err?.message || 'Aún no hemos detectado la confirmación del correo en Zoho Catalyst.',
+        error: err?.message || 'Aún no hemos detectado la confirmación del correo en el servidor.',
       };
     }
   };
@@ -1669,7 +1676,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return {
       success: false,
       error:
-        'El correo de confirmación se envía automáticamente desde Zoho Catalyst Authentication al activar tu cuenta.',
+        'Contacta al administrador de VigorCore para verificar o activar tu cuenta.',
     };
   };
 
@@ -1767,11 +1774,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     try {
       if (sessionUid && !isDemoMode) {
-        try {
-          await authBridge.logoutAll('/auth/login');
-        } catch {
-          await authRepo.logout().catch(() => {});
-        }
+        await authRepo.logout().catch(() => {});
       }
 
       setSessionUid(null);
@@ -2060,7 +2063,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           const updatedModel = await athleteRepo.updateOwnProfile(uid, patch);
           setCurrentUser(fromCleanProfile(updatedModel));
         }
-        showToast('Perfil actualizado en Zoho Catalyst', 'success');
+        showToast('Perfil actualizado correctamente', 'success');
         return { success: true };
       } catch (err: any) {
         return { success: false, error: err?.message || 'Error al actualizar perfil.' };
@@ -2094,7 +2097,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           uid,
           toCleanPreferences(merged, notificationPreferences, mealPartition)
         );
-        showToast('Preferencias guardadas en Zoho Catalyst', 'success');
+        showToast('Preferencias guardadas correctamente', 'success');
         return { success: true };
       } catch (err: any) {
         return { success: false, error: err?.message || 'Error guardando preferencias.' };
@@ -2241,7 +2244,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       console.error('Error completing onboarding:', err);
       return {
         success: false,
-        error: err?.message || 'Error al persistir la configuración en Zoho Catalyst',
+        error: err?.message || 'Error al persistir la configuración en el servidor',
       };
     }
   };
@@ -3244,7 +3247,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         await athleteRepo.setDefaultRoutine(sessionUid, finalizedProgram.id).catch(() => {});
       }
       setRoutineSyncStatus('synced');
-      showToast(`Mesociclo "${finalizedProgram.name}" persistido en Zoho Catalyst`, 'success');
+      showToast(`Mesociclo "${finalizedProgram.name}" guardado correctamente`, 'success');
       return finalizedProgram.id;
     } catch (err) {
       setRoutineSyncStatus('error');
@@ -3815,7 +3818,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const remaining = getOfflinePendingSets(activeUid, false);
       setPendingOfflineSetsCount(remaining.length);
       if (summary.syncedCount > 0) {
-        showToast(`Se sincronizaron ${summary.syncedCount} series pendientes en Zoho Catalyst`, 'success');
+        showToast(`Se sincronizaron ${summary.syncedCount} series pendientes`, 'success');
       }
     } catch (err: any) {
       console.error('Error syncing offline sets:', err);
@@ -3849,6 +3852,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         loginWithGoogle,
         completeCatalystSession,
         loginWithEmail,
+        registerWithInvitation,
         registerWithEmail,
         resetPassword,
         checkEmailVerification,

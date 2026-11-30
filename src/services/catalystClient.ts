@@ -2,9 +2,8 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * VigorCore — Catalyst HTTP Client & Auth Bridge Singleton
- * Connects the main frontend (`src/`) directly to the verified Phase 5.7 / 5.8
- * Zoho Catalyst HTTP adapters in `poc/catalyst-clean-slate/src/frontend/`.
+ * VigorCore — HTTP Client Singleton
+ * Connects the React frontend (`src/`) to the Render + Neon PostgreSQL backend (`/api/v1`).
  */
 
 export * from '../api/adapters/index.ts';
@@ -12,13 +11,11 @@ export * from '../api/contracts/repositories.ts';
 export * from '../api/routing/authRouting.ts';
 
 import {
-  CatalystHostedAuthBridge,
   CatalystHttpAdminRepository,
   CatalystHttpAthleteRepository,
   CatalystHttpAuthRepository,
   CatalystHttpTransport,
   ServerCsrfTokenProvider,
-  createBrowserCatalystWebAuthSdk,
 } from '../api/adapters/index.ts';
 
 export const DEFAULT_REMOTE_VIGOR_API_URL = '/api/v1';
@@ -52,10 +49,6 @@ export function resolveCatalystApiBaseUrl(): string {
 }
 
 const resolvedBaseUrl = resolveCatalystApiBaseUrl();
-const expectedOrigin =
-  typeof window !== 'undefined' && window.location?.origin
-    ? window.location.origin
-    : 'http://localhost:3000';
 
 export const csrfProvider = new ServerCsrfTokenProvider();
 
@@ -68,12 +61,6 @@ export const authRepo = new CatalystHttpAuthRepository(httpTransport, csrfProvid
 export const athleteRepo = new CatalystHttpAthleteRepository(httpTransport);
 export const adminRepo = new CatalystHttpAdminRepository(httpTransport);
 
-export const authBridge = new CatalystHostedAuthBridge({
-  sdk: createBrowserCatalystWebAuthSdk(),
-  authRepo,
-  expectedOrigin,
-});
-
 export const catalystClient = {
   baseUrl: resolvedBaseUrl,
   csrfProvider,
@@ -81,7 +68,6 @@ export const catalystClient = {
   authRepo,
   athleteRepo,
   adminRepo,
-  authBridge,
 } as const;
 
 export async function checkBackendHealth(): Promise<{ ok: boolean; latencyMs: number }> {

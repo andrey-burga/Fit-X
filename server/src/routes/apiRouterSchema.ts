@@ -211,11 +211,69 @@ const YYYY_MM_RE = /^\d{4}-\d{2}$/;
 
 export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
   {
+    ...specById('auth.login'),
+    handler: async ({ req, corsHeaders, authGuard }) => {
+      const result = await authGuard.loginWithCredentials(req);
+      assertStrictCookieAttributes(result.setCookieHeader, {
+        crossSiteCookies: authGuard.sessionTokens.isCrossSiteCookiesEnabled(),
+        requireSecure: authGuard.sessionTokens.isSecureCookieRequired(),
+      });
+      return {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          'Set-Cookie': result.setCookieHeader,
+          'X-Vigor-CSRF-Token': result.csrfToken,
+        },
+        body: {
+          success: true,
+          actor: result.actor,
+          sid: result.sid,
+          expiresAt: result.expiresAt,
+          expiresAtEpochSec: result.expiresAtEpochSec,
+          absoluteExpiresAtEpochSec: result.absoluteExpiresAtEpochSec,
+          csrfToken: result.csrfToken,
+        },
+      };
+    },
+  },
+  {
+    ...specById('auth.registerInvite'),
+    handler: async ({ req, corsHeaders, authGuard }) => {
+      const result = await authGuard.registerWithInvitation(req);
+      assertStrictCookieAttributes(result.setCookieHeader, {
+        crossSiteCookies: authGuard.sessionTokens.isCrossSiteCookiesEnabled(),
+        requireSecure: authGuard.sessionTokens.isSecureCookieRequired(),
+      });
+      return {
+        status: 201,
+        headers: {
+          ...corsHeaders,
+          'Set-Cookie': result.setCookieHeader,
+          'X-Vigor-CSRF-Token': result.csrfToken,
+        },
+        body: {
+          success: true,
+          actor: result.actor,
+          sid: result.sid,
+          expiresAt: result.expiresAt,
+          expiresAtEpochSec: result.expiresAtEpochSec,
+          absoluteExpiresAtEpochSec: result.absoluteExpiresAtEpochSec,
+          csrfToken: result.csrfToken,
+          assignedRole: result.assignedRole,
+          roleVersion: result.roleVersion,
+          createdNewAccount: result.createdNewAccount,
+        },
+      };
+    },
+  },
+  {
     ...specById('auth.session.bootstrapProfile'),
     handler: async ({ req, corsHeaders, authGuard }) => {
       const result = await authGuard.bootstrapAuthenticatedProfile(req);
       assertStrictCookieAttributes(result.setCookieHeader, {
         crossSiteCookies: authGuard.sessionTokens.isCrossSiteCookiesEnabled(),
+        requireSecure: authGuard.sessionTokens.isSecureCookieRequired(),
       });
       const {
         signedSessionCookie: _omitTok,
@@ -253,6 +311,7 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
       const issued = await ctx.authGuard.issueSignedSession(actor);
       assertStrictCookieAttributes(issued.setCookieHeader, {
         crossSiteCookies: ctx.authGuard.sessionTokens.isCrossSiteCookiesEnabled(),
+        requireSecure: ctx.authGuard.sessionTokens.isSecureCookieRequired(),
       });
       return {
         status: 200,
@@ -281,7 +340,7 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
     ...specById('auth.session.refresh'),
     handler: async ctx => {
       if (ctx.httpPolicy.isSignedCsrfEnforced()) {
-        // Verify active session + bound CSRF BEFORE revoking old sid or hitting Catalyst getUserDetails
+        // Verify active session + bound CSRF BEFORE revoking old sid or revalidating user
         const preActor = await ctx.authGuard.authenticate(ctx.req, {
           requireSignedSession: true,
           authPolicy: 'hmac_session',
@@ -293,6 +352,7 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
       const rotated = await ctx.authGuard.refreshSignedSession(ctx.req);
       assertStrictCookieAttributes(rotated.setCookieHeader, {
         crossSiteCookies: ctx.authGuard.sessionTokens.isCrossSiteCookiesEnabled(),
+        requireSecure: ctx.authGuard.sessionTokens.isSecureCookieRequired(),
       });
       return {
         status: 200,
@@ -328,6 +388,7 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
       const loggedOut = await ctx.authGuard.logoutSession(ctx.req);
       assertStrictCookieAttributes(loggedOut.clearCookieHeader, {
         crossSiteCookies: ctx.authGuard.sessionTokens.isCrossSiteCookiesEnabled(),
+        requireSecure: ctx.authGuard.sessionTokens.isSecureCookieRequired(),
       });
       return {
         status: 200,
