@@ -3,7 +3,7 @@
   "rewrites": [
     {
       "source": "/api/v1/:path*",
-      "destination": "https://vigorcore-api.onrender.com/api/v1/:path*"
+      "destination": "https://fit-x-97eo.onrender.com/api/v1/:path*"
     },
     {
       "source": "/(.*)",
