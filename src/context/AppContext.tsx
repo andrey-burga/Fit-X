@@ -74,6 +74,7 @@ import { UserRole } from '../types/admin';
 import {
   authRepo,
   athleteRepo,
+  extractSessionUid,
   parseAppRoute,
   CleanSlateRepositoryError,
   ROUTE_CHANGE_EVENT,
@@ -1270,7 +1271,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     try {
       const me = await authRepo.getMe();
-      const verifiedRole = resolveUserRole(me.actor);
+      const verifiedRole = resolveUserRole(me.user ?? me.actor);
       setCurrentUserRole(verifiedRole);
       return verifiedRole;
     } catch {
@@ -1294,12 +1295,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       try {
         const me = await authRepo.getMe();
         if (!isStillMounted()) return;
-        const uid = String(me.actor?.uid || '');
+        const uid = extractSessionUid(me);
         if (!uid) {
           throw new CleanSlateRepositoryError('UNAUTHENTICATED', 'Sesión sin UID.', 401);
         }
 
-        const profile = await hydrateRemoteWorkspace(uid, me.actor);
+        const profile = await hydrateRemoteWorkspace(uid, me.user ?? me.actor);
         if (!isStillMounted()) return;
 
         const targetPath: NavigationPath =
@@ -1361,11 +1362,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       try {
         const me = await authRepo.getMe();
         if (!isMounted) return;
-        const uid = String(me.actor?.uid || '');
+        const uid = extractSessionUid(me);
         if (!uid) {
           throw new CleanSlateRepositoryError('UNAUTHENTICATED', 'Sesión sin UID.', 401);
         }
-        const profile = await hydrateRemoteWorkspace(uid, me.actor);
+        const profile = await hydrateRemoteWorkspace(uid, me.user ?? me.actor);
         if (!isMounted) return;
         if (route?.routeId === 'accept-invitation') {
           setPathIfChanged('aceptar-invitacion');
@@ -1526,7 +1527,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setIsDemoMode(false);
       localStorage.setItem('vigor_is_demo', 'false');
       const me = await authRepo.getMe();
-      const uid = String(me.actor?.uid || '');
+      const uid = extractSessionUid(me);
       if (!uid) {
         throw new CleanSlateRepositoryError(
           'INVALID_SESSION_RESPONSE',
@@ -1535,7 +1536,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         );
       }
 
-      const profile = await hydrateRemoteWorkspace(uid, me.actor);
+      const profile = await hydrateRemoteWorkspace(uid, me.user ?? me.actor);
       const targetPath: NavigationPath =
         profile.onboardingCompleted === false
           ? 'onboarding'
@@ -1583,7 +1584,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setAuthError(null);
 
       const sessionResult = await authRepo.login(email, password);
-      const uid = String(sessionResult.actor?.uid || sessionResult.actor?.user_id || '');
+      const uid = extractSessionUid(sessionResult);
       if (!uid) {
         throw new CleanSlateRepositoryError(
           'INVALID_SESSION_RESPONSE',
@@ -1592,7 +1593,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         );
       }
 
-      const profile = await hydrateRemoteWorkspace(uid, sessionResult.actor);
+      const profile = await hydrateRemoteWorkspace(uid, sessionResult.user ?? sessionResult.actor);
       const targetPath: NavigationPath =
         profile.onboardingCompleted === false
           ? 'onboarding'
@@ -1638,7 +1639,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setAuthError(null);
 
       const sessionResult = await authRepo.registerWithInvite(input);
-      const uid = String(sessionResult.actor?.uid || sessionResult.actor?.user_id || '');
+      const uid = extractSessionUid(sessionResult);
       if (!uid) {
         throw new CleanSlateRepositoryError(
           'INVALID_SESSION_RESPONSE',
@@ -1647,9 +1648,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         );
       }
 
-      const profile = await hydrateRemoteWorkspace(uid, sessionResult.actor);
+      const profile = await hydrateRemoteWorkspace(uid, sessionResult.user ?? sessionResult.actor);
       const assignedRole =
-        resolveUserRole(sessionResult.actor) || (sessionResult.assignedRole as UserRole);
+        resolveUserRole(sessionResult.user ?? sessionResult.actor) || (sessionResult.assignedRole as UserRole);
       setCurrentUserRole(assignedRole);
 
       const targetPath: NavigationPath =
@@ -1696,11 +1697,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const checkEmailVerification = async (): Promise<{ verified: boolean; error?: string }> => {
     try {
       const me = await authRepo.getMe();
-      const uid = String(me.actor?.uid || '');
+      const uid = extractSessionUid(me);
       if (!uid) {
         return { verified: false, error: 'No se pudo identificar la cuenta verificada.' };
       }
-      await hydrateRemoteWorkspace(uid, me.actor);
+      await hydrateRemoteWorkspace(uid, me.user ?? me.actor);
       showToast('¡Correo verificado con éxito! Sesión activa en VigorCore.', 'success');
       return { verified: true };
     } catch (err: any) {

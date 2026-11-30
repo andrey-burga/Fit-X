@@ -20,6 +20,9 @@ import {
 } from './httpTransport';
 
 export interface HttpAuthSessionResult {
+  uid: string;
+  userId: string;
+  user: Record<string, unknown>;
   actor: Record<string, unknown>;
   sid: string;
   expiresAt?: string;
@@ -29,8 +32,116 @@ export interface HttpAuthSessionResult {
 }
 
 export interface HttpAuthMeResult {
+  uid: string;
+  userId: string;
+  user: Record<string, unknown>;
   actor: Record<string, unknown>;
   csrfToken?: string;
+}
+
+function asObjectRecord(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return undefined;
+}
+
+function pickNonEmptyString(...values: unknown[]): string {
+  for (const val of values) {
+    if (typeof val === 'string' && val.trim().length > 0) {
+      return val.trim();
+    }
+  }
+  return '';
+}
+
+export function extractSessionUid(payload: unknown): string {
+  const root = asObjectRecord(payload);
+  if (!root) return '';
+  const data = asObjectRecord(root.data);
+  const user = asObjectRecord(root.user);
+  const actor = asObjectRecord(root.actor);
+  const dataUser = asObjectRecord(data?.user);
+  const dataActor = asObjectRecord(data?.actor);
+
+  return pickNonEmptyString(
+    root.uid,
+    root.userId,
+    root.catalystUserId,
+    root.user_id,
+    user?.uid,
+    user?.userId,
+    user?.catalystUserId,
+    user?.user_id,
+    actor?.uid,
+    actor?.userId,
+    actor?.catalystUserId,
+    actor?.user_id,
+    data?.uid,
+    data?.userId,
+    data?.catalystUserId,
+    data?.user_id,
+    dataUser?.uid,
+    dataUser?.userId,
+    dataUser?.catalystUserId,
+    dataUser?.user_id,
+    dataActor?.uid,
+    dataActor?.userId,
+    dataActor?.catalystUserId,
+    dataActor?.user_id
+  );
+}
+
+function normalizeAuthPayload(rawData: unknown): {
+  uid: string;
+  userId: string;
+  actor: Record<string, unknown> | null;
+  user: Record<string, unknown> | null;
+  sid: string;
+  expiresAt?: string;
+  expiresAtEpochSec: number;
+  absoluteExpiresAtEpochSec: number;
+  csrfToken?: string;
+  root: Record<string, unknown>;
+} {
+  const top = asObjectRecord(rawData) ?? {};
+  const nestedData = asObjectRecord(top.data);
+  const root = nestedData && !top.actor && !top.user && !top.uid && !top.userId ? nestedData : top;
+
+  const uid = extractSessionUid(top);
+  const rawActor = asObjectRecord(root.actor);
+  const rawUser = asObjectRecord(root.user);
+  const candidateIdentity = rawUser ?? rawActor ?? (uid ? root : undefined);
+
+  const normalizedIdentity: Record<string, unknown> | null = candidateIdentity
+    ? {
+        ...candidateIdentity,
+        ...(uid ? { uid, userId: uid } : {}),
+      }
+    : null;
+
+  const sid = pickNonEmptyString(
+    root.sid,
+    top.sid,
+    normalizedIdentity?.sessionId,
+    rawActor?.sessionId,
+    rawUser?.sessionId
+  );
+
+  const csrfToken = pickNonEmptyString(root.csrfToken, top.csrfToken) || undefined;
+
+  return {
+    uid,
+    userId: uid,
+    actor: normalizedIdentity,
+    user: normalizedIdentity,
+    sid,
+    expiresAt: typeof root.expiresAt === 'string' ? root.expiresAt : undefined,
+    expiresAtEpochSec: Number(root.expiresAtEpochSec ?? 0),
+    absoluteExpiresAtEpochSec: Number(root.absoluteExpiresAtEpochSec ?? 0),
+    csrfToken,
+    root,
+  };
 }
 
 export class CatalystHttpAuthRepository {
@@ -75,36 +186,33 @@ export class CatalystHttpAuthRepository {
       );
     }
 
-    const res = await this.transport.request<{
-      actor?: Record<string, unknown>;
-      sid?: string;
-      expiresAt?: string;
-      expiresAtEpochSec?: number;
-      absoluteExpiresAtEpochSec?: number;
-      csrfToken?: string;
-    }>({
+    const res = await this.transport.request<Record<string, unknown>>({
       method: 'POST',
       path: '/api/v1/auth/login',
       preSessionExchange: true,
       body: { email: normalizedEmail, password },
     });
 
-    if (!res.data?.actor || !res.data.sid) {
+    const normalized = normalizeAuthPayload(res.data);
+    if (!normalized.actor || !normalized.uid || !normalized.sid) {
       throw new CleanSlateRepositoryError(
         'INVALID_SESSION_RESPONSE',
-        'POST /api/v1/auth/login no devolvió actor ni sid.',
+        'POST /api/v1/auth/login no devolvió identidad de usuario ni sid.',
         502,
         { origin: 'client_synthetic' }
       );
     }
 
-    const csrfToken = this.captureCsrf(res.headers, res.data);
+    const csrfToken = this.captureCsrf(res.headers, normalized);
     return {
-      actor: res.data.actor,
-      sid: res.data.sid,
-      expiresAt: res.data.expiresAt,
-      expiresAtEpochSec: Number(res.data.expiresAtEpochSec ?? 0),
-      absoluteExpiresAtEpochSec: Number(res.data.absoluteExpiresAtEpochSec ?? 0),
+      uid: normalized.uid,
+      userId: normalized.userId,
+      user: normalized.user!,
+      actor: normalized.actor,
+      sid: normalized.sid,
+      expiresAt: normalized.expiresAt,
+      expiresAtEpochSec: normalized.expiresAtEpochSec,
+      absoluteExpiresAtEpochSec: normalized.absoluteExpiresAtEpochSec,
       csrfToken,
     };
   }
@@ -148,17 +256,7 @@ export class CatalystHttpAuthRepository {
       );
     }
 
-    const res = await this.transport.request<{
-      actor?: Record<string, unknown>;
-      sid?: string;
-      expiresAt?: string;
-      expiresAtEpochSec?: number;
-      absoluteExpiresAtEpochSec?: number;
-      csrfToken?: string;
-      assignedRole?: string;
-      roleVersion?: number;
-      createdNewAccount?: boolean;
-    }>({
+    const res = await this.transport.request<Record<string, unknown>>({
       method: 'POST',
       path: '/api/v1/auth/register-invite',
       preSessionExchange: true,
@@ -170,26 +268,30 @@ export class CatalystHttpAuthRepository {
       },
     });
 
-    if (!res.data?.actor || !res.data.sid) {
+    const normalized = normalizeAuthPayload(res.data);
+    if (!normalized.actor || !normalized.uid || !normalized.sid) {
       throw new CleanSlateRepositoryError(
         'INVALID_SESSION_RESPONSE',
-        'POST /api/v1/auth/register-invite no devolvió actor ni sid.',
+        'POST /api/v1/auth/register-invite no devolvió identidad de usuario ni sid.',
         502,
         { origin: 'client_synthetic' }
       );
     }
 
-    const csrfToken = this.captureCsrf(res.headers, res.data);
+    const csrfToken = this.captureCsrf(res.headers, normalized);
     return {
-      actor: res.data.actor,
-      sid: res.data.sid,
-      expiresAt: res.data.expiresAt,
-      expiresAtEpochSec: Number(res.data.expiresAtEpochSec ?? 0),
-      absoluteExpiresAtEpochSec: Number(res.data.absoluteExpiresAtEpochSec ?? 0),
+      uid: normalized.uid,
+      userId: normalized.userId,
+      user: normalized.user!,
+      actor: normalized.actor,
+      sid: normalized.sid,
+      expiresAt: normalized.expiresAt,
+      expiresAtEpochSec: normalized.expiresAtEpochSec,
+      absoluteExpiresAtEpochSec: normalized.absoluteExpiresAtEpochSec,
       csrfToken,
-      assignedRole: String(res.data.assignedRole || 'athlete'),
-      roleVersion: Number(res.data.roleVersion ?? 1),
-      createdNewAccount: Boolean(res.data.createdNewAccount),
+      assignedRole: String(normalized.root.assignedRole || normalized.actor.role || 'athlete'),
+      roleVersion: Number(normalized.root.roleVersion ?? normalized.actor.roleVersion ?? 1),
+      createdNewAccount: Boolean(normalized.root.createdNewAccount),
     };
   }
 
@@ -197,14 +299,7 @@ export class CatalystHttpAuthRepository {
     displayName?: string,
     options?: { headers?: Record<string, string>; email?: string; password?: string }
   ): Promise<HttpAuthSessionResult> {
-    const res = await this.transport.request<{
-      actor?: Record<string, unknown>;
-      sid?: string;
-      expiresAt?: string;
-      expiresAtEpochSec?: number;
-      absoluteExpiresAtEpochSec?: number;
-      csrfToken?: string;
-    }>({
+    const res = await this.transport.request<Record<string, unknown>>({
       method: 'POST',
       path: '/api/v1/auth/session/bootstrap-profile',
       preSessionExchange: true,
@@ -216,22 +311,26 @@ export class CatalystHttpAuthRepository {
       },
     });
 
-    if (!res.data?.actor || !res.data.sid) {
+    const normalized = normalizeAuthPayload(res.data);
+    if (!normalized.actor || !normalized.uid || !normalized.sid) {
       throw new CleanSlateRepositoryError(
         'INVALID_SESSION_RESPONSE',
-        'POST /api/v1/auth/session/bootstrap-profile no devolvió actor ni sid.',
+        'POST /api/v1/auth/session/bootstrap-profile no devolvió identidad de usuario ni sid.',
         502,
         { origin: 'client_synthetic' }
       );
     }
 
-    const csrfToken = this.captureCsrf(res.headers, res.data);
+    const csrfToken = this.captureCsrf(res.headers, normalized);
     return {
-      actor: res.data.actor,
-      sid: res.data.sid,
-      expiresAt: res.data.expiresAt,
-      expiresAtEpochSec: Number(res.data.expiresAtEpochSec ?? 0),
-      absoluteExpiresAtEpochSec: Number(res.data.absoluteExpiresAtEpochSec ?? 0),
+      uid: normalized.uid,
+      userId: normalized.userId,
+      user: normalized.user!,
+      actor: normalized.actor,
+      sid: normalized.sid,
+      expiresAt: normalized.expiresAt,
+      expiresAtEpochSec: normalized.expiresAtEpochSec,
+      absoluteExpiresAtEpochSec: normalized.absoluteExpiresAtEpochSec,
       csrfToken,
     };
   }
@@ -239,14 +338,7 @@ export class CatalystHttpAuthRepository {
   async exchangeSession(
     options?: { headers?: Record<string, string>; email?: string; password?: string }
   ): Promise<HttpAuthSessionResult> {
-    const res = await this.transport.request<{
-      actor?: Record<string, unknown>;
-      sid?: string;
-      expiresAt?: string;
-      expiresAtEpochSec?: number;
-      absoluteExpiresAtEpochSec?: number;
-      csrfToken?: string;
-    }>({
+    const res = await this.transport.request<Record<string, unknown>>({
       method: 'POST',
       path: '/api/v1/auth/session/exchange',
       preSessionExchange: true,
@@ -257,41 +349,39 @@ export class CatalystHttpAuthRepository {
           : {},
     });
 
-    if (!res.data?.actor || !res.data.sid) {
+    const normalized = normalizeAuthPayload(res.data);
+    if (!normalized.actor || !normalized.uid || !normalized.sid) {
       throw new CleanSlateRepositoryError(
         'INVALID_SESSION_RESPONSE',
-        'POST /api/v1/auth/session/exchange no devolvió actor ni sid.',
+        'POST /api/v1/auth/session/exchange no devolvió identidad de usuario ni sid.',
         502,
         { origin: 'client_synthetic' }
       );
     }
 
-    const csrfToken = this.captureCsrf(res.headers, res.data);
+    const csrfToken = this.captureCsrf(res.headers, normalized);
     return {
-      actor: res.data.actor,
-      sid: res.data.sid,
-      expiresAt: res.data.expiresAt,
-      expiresAtEpochSec: Number(res.data.expiresAtEpochSec ?? 0),
-      absoluteExpiresAtEpochSec: Number(res.data.absoluteExpiresAtEpochSec ?? 0),
+      uid: normalized.uid,
+      userId: normalized.userId,
+      user: normalized.user!,
+      actor: normalized.actor,
+      sid: normalized.sid,
+      expiresAt: normalized.expiresAt,
+      expiresAtEpochSec: normalized.expiresAtEpochSec,
+      absoluteExpiresAtEpochSec: normalized.absoluteExpiresAtEpochSec,
       csrfToken,
     };
   }
 
   async refreshSession(): Promise<HttpAuthSessionResult> {
-    const res = await this.transport.request<{
-      actor?: Record<string, unknown>;
-      sid?: string;
-      expiresAt?: string;
-      expiresAtEpochSec?: number;
-      absoluteExpiresAtEpochSec?: number;
-      csrfToken?: string;
-    }>({
+    const res = await this.transport.request<Record<string, unknown>>({
       method: 'POST',
       path: '/api/v1/auth/session/refresh',
       body: {},
     });
 
-    if (!res.data?.actor || !res.data.sid) {
+    const normalized = normalizeAuthPayload(res.data);
+    if (!normalized.actor || !normalized.uid || !normalized.sid) {
       throw new CleanSlateRepositoryError(
         'INVALID_SESSION_RESPONSE',
         'POST /api/v1/auth/session/refresh no devolvió sesión rotada.',
@@ -300,43 +390,47 @@ export class CatalystHttpAuthRepository {
       );
     }
 
-    const csrfToken = this.captureCsrf(res.headers, res.data);
+    const csrfToken = this.captureCsrf(res.headers, normalized);
     return {
-      actor: res.data.actor,
-      sid: res.data.sid,
-      expiresAt: res.data.expiresAt,
-      expiresAtEpochSec: Number(res.data.expiresAtEpochSec ?? 0),
-      absoluteExpiresAtEpochSec: Number(res.data.absoluteExpiresAtEpochSec ?? 0),
+      uid: normalized.uid,
+      userId: normalized.userId,
+      user: normalized.user!,
+      actor: normalized.actor,
+      sid: normalized.sid,
+      expiresAt: normalized.expiresAt,
+      expiresAtEpochSec: normalized.expiresAtEpochSec,
+      absoluteExpiresAtEpochSec: normalized.absoluteExpiresAtEpochSec,
       csrfToken,
     };
   }
 
   async getMe(): Promise<HttpAuthMeResult> {
-    const res = await this.transport.request<{
-      actor?: Record<string, unknown>;
-      csrfToken?: string;
-    }>({
+    const res = await this.transport.request<Record<string, unknown>>({
       method: 'GET',
       path: '/api/v1/auth/me',
     });
 
-    if (!res.data?.actor) {
+    const normalized = normalizeAuthPayload(res.data);
+    if (!normalized.actor || !normalized.uid) {
       throw new CleanSlateRepositoryError(
         'INVALID_AUTH_ME_RESPONSE',
-        'GET /api/v1/auth/me no devolvió actor.',
+        'GET /api/v1/auth/me no devolvió identidad de usuario.',
         502,
         { origin: 'client_synthetic' }
       );
     }
 
     const headerToken = res.headers.get('x-vigor-csrf-token')?.trim();
-    const bodyToken = typeof res.data.csrfToken === 'string' ? res.data.csrfToken.trim() : '';
+    const bodyToken = normalized.csrfToken || '';
     const csrfToken = headerToken || bodyToken || undefined;
     if (csrfToken) {
       this.csrfStore?.setToken(csrfToken);
     }
     return {
-      actor: res.data.actor,
+      uid: normalized.uid,
+      userId: normalized.userId,
+      user: normalized.user!,
+      actor: normalized.actor,
       csrfToken,
     };
   }

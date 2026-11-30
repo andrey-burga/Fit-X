@@ -209,6 +209,41 @@ const ISO_DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/;
 const YYYY_MM_DD_RE = /^\d{4}-\d{2}-\d{2}$/;
 const YYYY_MM_RE = /^\d{4}-\d{2}$/;
 
+function buildNormalizedActorPayload(
+  actor: AuthoritativeActor & { uid?: string; userId?: string; status?: string }
+) {
+  const uid = String(actor.uid || actor.userId || actor.catalystUserId || '').trim();
+  const status = actor.status || actor.accountStatus;
+  return {
+    ...actor,
+    uid,
+    userId: uid,
+    catalystUserId: actor.catalystUserId || uid,
+    status,
+  };
+}
+
+function buildUnifiedAuthBody(
+  actor: AuthoritativeActor & { uid?: string; userId?: string; status?: string },
+  extras: Record<string, unknown> = {}
+): Record<string, unknown> {
+  const normalized = buildNormalizedActorPayload(actor);
+  return {
+    success: true,
+    uid: normalized.uid,
+    userId: normalized.uid,
+    email: normalized.email,
+    displayName: normalized.displayName,
+    role: normalized.role,
+    roleVersion: normalized.roleVersion,
+    sessionEpoch: normalized.sessionEpoch,
+    status: normalized.status,
+    ...extras,
+    user: normalized,
+    actor: normalized,
+  };
+}
+
 export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
   {
     ...specById('auth.login'),
@@ -225,15 +260,13 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
           'Set-Cookie': result.setCookieHeader,
           'X-Vigor-CSRF-Token': result.csrfToken,
         },
-        body: {
-          success: true,
-          actor: result.actor,
+        body: buildUnifiedAuthBody(result.actor, {
           sid: result.sid,
           expiresAt: result.expiresAt,
           expiresAtEpochSec: result.expiresAtEpochSec,
           absoluteExpiresAtEpochSec: result.absoluteExpiresAtEpochSec,
           csrfToken: result.csrfToken,
-        },
+        }),
       };
     },
   },
@@ -252,9 +285,7 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
           'Set-Cookie': result.setCookieHeader,
           'X-Vigor-CSRF-Token': result.csrfToken,
         },
-        body: {
-          success: true,
-          actor: result.actor,
+        body: buildUnifiedAuthBody(result.actor, {
           sid: result.sid,
           expiresAt: result.expiresAt,
           expiresAtEpochSec: result.expiresAtEpochSec,
@@ -263,7 +294,7 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
           assignedRole: result.assignedRole,
           roleVersion: result.roleVersion,
           createdNewAccount: result.createdNewAccount,
-        },
+        }),
       };
     },
   },
@@ -292,15 +323,13 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
           'Set-Cookie': setCookieHeader,
           'X-Vigor-CSRF-Token': csrfToken,
         },
-        body: {
-          success: true,
-          actor: safeActor,
+        body: buildUnifiedAuthBody(safeActor, {
           sid,
           expiresAt,
           expiresAtEpochSec,
           absoluteExpiresAtEpochSec,
           csrfToken,
-        },
+        }),
       };
     },
   },
@@ -320,19 +349,20 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
           'Set-Cookie': issued.setCookieHeader,
           'X-Vigor-CSRF-Token': issued.csrfToken,
         },
-        body: {
-          success: true,
-          actor: {
+        body: buildUnifiedAuthBody(
+          {
             ...actor,
             sessionId: issued.sid,
             sessionExpiresAtEpochSec: issued.expiresAtEpochSec,
           },
-          sid: issued.sid,
-          expiresAt: issued.expiresAt,
-          expiresAtEpochSec: issued.expiresAtEpochSec,
-          absoluteExpiresAtEpochSec: issued.absoluteExpiresAtEpochSec,
-          csrfToken: issued.csrfToken,
-        },
+          {
+            sid: issued.sid,
+            expiresAt: issued.expiresAt,
+            expiresAtEpochSec: issued.expiresAtEpochSec,
+            absoluteExpiresAtEpochSec: issued.absoluteExpiresAtEpochSec,
+            csrfToken: issued.csrfToken,
+          }
+        ),
       };
     },
   },
@@ -361,15 +391,13 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
           'Set-Cookie': rotated.setCookieHeader,
           'X-Vigor-CSRF-Token': rotated.csrfToken,
         },
-        body: {
-          success: true,
-          actor: rotated.actor,
+        body: buildUnifiedAuthBody(rotated.actor, {
           sid: rotated.sid,
           expiresAt: rotated.expiresAt,
           expiresAtEpochSec: rotated.expiresAtEpochSec,
           absoluteExpiresAtEpochSec: rotated.absoluteExpiresAtEpochSec,
           csrfToken: rotated.csrfToken,
-        },
+        }),
       };
     },
   },
@@ -436,10 +464,14 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
         return {
           status: 200,
           headers: { ...ctx.corsHeaders, 'X-Vigor-CSRF-Token': csrfToken },
-          body: { success: true, actor, csrfToken },
+          body: buildUnifiedAuthBody(actor, { sid: actor.sessionId, csrfToken }),
         };
       }
-      return { status: 200, headers: ctx.corsHeaders, body: { success: true, actor } };
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: buildUnifiedAuthBody(actor),
+      };
     },
   },
   {
