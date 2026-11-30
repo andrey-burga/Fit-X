@@ -347,9 +347,10 @@ export function generateExerciseRecommendation(
   fallbackHistory: WorkoutSessionRecord[] = []
 ): ExerciseRecommendation {
   const exercise = getExerciseById(config.exerciseId);
-  const exerciseName = exercise?.name || config.exerciseId;
-  const equipment = exercise?.equipment || 'barra';
-  const isLowerBody = exercise?.muscleGroup === 'cuadriceps' || exercise?.muscleGroup === 'isquios' || exercise?.muscleGroup === 'gluteos';
+  const exerciseName = exercise?.name || config.exerciseName || config.exerciseId;
+  const equipment = exercise?.equipment || config.equipment || 'barra';
+  const muscle = exercise?.muscleGroup || config.muscleGroup;
+  const isLowerBody = muscle === 'cuadriceps' || muscle === 'isquios' || muscle === 'gluteos';
   const { canonicalId } = canonicalizeExercise(config.exerciseId, exerciseName);
 
   const baselineWeight = config.targetWeightKg && config.targetWeightKg > 0

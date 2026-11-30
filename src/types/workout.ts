@@ -47,6 +47,9 @@ export interface ExerciseItem {
 export interface PlannedExerciseConfig {
   id: string;                         // ID único de la asignación en la rutina
   exerciseId: string;                 // Referencia al ID en ExerciseItem
+  exerciseName?: string;              // Nombre legible (imprescindible para ejercicios personalizados cross-device)
+  muscleGroup?: MuscleGroup;          // Grupo muscular principal (respaldo para ejercicios personalizados)
+  equipment?: EquipmentRequired;      // Equipamiento principal (respaldo para ejercicios personalizados)
   orderIndex: number;                 // Orden dentro del día (1, 2, 3...)
   sets: number;                       // Series efectivas (ej: 3 o 4)
   repsMin: number;                    // Rango inferior de repeticiones (ej: 6)
@@ -76,7 +79,8 @@ export interface WorkoutRoutine {
   goal: 'hipertrofia' | 'fuerza' | 'recomposicion' | 'resistencia';
   frequencyDays: number;              // Días de entrenamiento por semana (ej: 4)
   days: RoutineDay[];                 // Estructura de días
-  isDefault?: boolean;                // Rutina activa seleccionada
+  isActive?: boolean;                 // Rutina activa seleccionada (canónico)
+  isDefault?: boolean;                // Alias heredado de rutina activa seleccionada
   sourceTemplateId?: string;          // ID de la plantilla maestra de origen
   createdAt: string;                  // ISO 8601
   updatedAt: string;                  // ISO 8601

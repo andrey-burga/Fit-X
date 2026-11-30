@@ -54,6 +54,7 @@ import {
   calculateAverageRir,
 } from '../utils/workoutCalculations';
 import { getExerciseById } from '../data/exerciseCatalog';
+import { getLastExerciseLift, resolvePlannedExerciseDisplay } from '../utils/workoutHistoryHelpers';
 import { createDemoExecutedWorkoutsHistory } from '../data/demoWorkoutsSeed';
 import {
   UserProfile,
@@ -252,6 +253,7 @@ interface AppContextType {
   activeRoutineId: string | null;
   routineSyncStatus: 'synced' | 'saving' | 'error' | 'idle';
   setActiveRoutineId: (id: string) => void;
+  activateWorkoutRoutine: (id: string) => Promise<void>;
   createRoutineFromTemplate: (templateId: string, customName?: string) => Promise<string>;
   createCustomRoutine: (routine: Omit<WorkoutRoutine, 'id' | 'userId' | 'createdAt' | 'updatedAt'>) => Promise<string>;
   updateWorkoutRoutine: (id: string, updates: Partial<WorkoutRoutine>) => Promise<void>;
@@ -861,8 +863,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         } catch {}
       }
       const demoKey = `vigor_workout_routines_${uid}`;
-      const saved = localStorage.getItem(demoKey) || localStorage.getItem('vigor_workout_routines_demo');
-      if (saved) {
+      const saved = localStorage.getItem(demoKey) ?? localStorage.getItem('vigor_workout_routines_demo');
+      if (saved !== null) {
         try {
           return JSON.parse(saved);
         } catch {}
@@ -898,27 +900,47 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const found = workoutRoutines.find(r => r.id === activeRoutineIdState);
       if (found) return found;
     }
-    const def = workoutRoutines.find(r => r.isDefault);
+    const def = workoutRoutines.find(r => r.isActive || r.isDefault);
     return def || workoutRoutines[0];
   }, [workoutRoutines, activeRoutineIdState]);
 
-  const setActiveRoutineId = (id: string) => {
+  const activateWorkoutRoutine = async (id: string): Promise<void> => {
+    if (!id) return;
     setActiveRoutineIdState(id);
-    if (id) {
-      setWorkoutRoutines(prev => prev.map(r => ({ ...r, isDefault: r.id === id })));
+    const updatedLocal = workoutRoutines.map(r => ({
+      ...r,
+      isActive: r.id === id,
+      isDefault: r.id === id,
+    }));
+    setWorkoutRoutines(updatedLocal);
+
+    const uid = sessionUid || currentUser?.id;
+    if (isDemoMode || !sessionUid) {
+      if (uid) {
+        localStorage.setItem(`vigor_workout_routines_${uid}`, JSON.stringify(updatedLocal));
+        localStorage.setItem(`vigor_active_routine_${uid}`, id);
+      }
+      setRoutineSyncStatus('synced');
+      return;
     }
-    if (sessionUid && !isDemoMode && id) {
-      athleteRepo
-        .setDefaultRoutine(sessionUid, id)
-        .then(updated => {
-          if (Array.isArray(updated) && updated.length > 0) {
-            setWorkoutRoutines(updated.map(r => fromCleanWorkoutRoutine(r, sessionUid)));
-          }
-        })
-        .catch(err => console.warn('Aviso al establecer rutina predeterminada:', err));
-    } else if (currentUser?.id && id) {
-      localStorage.setItem(`vigor_active_routine_${currentUser.id}`, id);
+
+    setRoutineSyncStatus('saving');
+    try {
+      const res = await athleteRepo.activateWorkoutRoutine(sessionUid, id);
+      if (Array.isArray(res.routines) && res.routines.length > 0) {
+        setWorkoutRoutines(res.routines.map(r => fromCleanWorkoutRoutine(r, sessionUid)));
+      }
+      setRoutineSyncStatus('synced');
+    } catch (err) {
+      setRoutineSyncStatus('error');
+      throw err;
     }
+  };
+
+  const setActiveRoutineId = (id: string) => {
+    activateWorkoutRoutine(id).catch(err =>
+      console.warn('Aviso al establecer rutina activa:', err)
+    );
   };
 
   // Date Selection for Nutrition & Diary
@@ -1238,7 +1260,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const mappedRoutines = snap.workoutRoutines.map(r => fromCleanWorkoutRoutine(r, uid));
     setWorkoutRoutines(mappedRoutines);
-    const defRoutine = mappedRoutines.find(r => r.isDefault) || mappedRoutines[0] || null;
+    const defRoutine = mappedRoutines.find(r => r.isActive || r.isDefault) || mappedRoutines[0] || null;
     setActiveRoutineIdState(defRoutine?.id || null);
     setRoutineSyncStatus('synced');
 
@@ -2999,14 +3021,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const createRoutineFromTemplate = async (templateId: string, customName?: string): Promise<string> => {
     const uid = sessionUid || currentUser?.id || 'demo_camilo';
     const newRoutine = instantiateRoutineFromTemplate(templateId, uid, customName);
+    const updatedList = [
+      newRoutine,
+      ...workoutRoutines
+        .filter(r => r.id !== newRoutine.id)
+        .map(r => ({ ...r, isActive: false, isDefault: false })),
+    ];
 
-    setWorkoutRoutines(prev => [newRoutine, ...prev.filter(r => r.id !== newRoutine.id)]);
+    setWorkoutRoutines(updatedList);
     setActiveRoutineIdState(newRoutine.id);
 
     if (isDemoMode || !sessionUid) {
       const demoKey = `vigor_workout_routines_${uid}`;
-      const updated = [newRoutine, ...workoutRoutines.filter(r => r.id !== newRoutine.id)];
-      localStorage.setItem(demoKey, JSON.stringify(updated));
+      localStorage.setItem(demoKey, JSON.stringify(updatedList));
       localStorage.setItem(`vigor_active_routine_${uid}`, newRoutine.id);
       setRoutineSyncStatus('synced');
       showToast(`Rutina "${newRoutine.name}" creada`, 'success');
@@ -3015,10 +3042,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     setRoutineSyncStatus('saving');
     try {
-      await athleteRepo.saveWorkoutRoutine(sessionUid, toCleanWorkoutRoutine(newRoutine));
+      const saved = await athleteRepo.createWorkoutRoutine(sessionUid, toCleanWorkoutRoutine(newRoutine));
+      const mappedSaved = fromCleanWorkoutRoutine(saved, sessionUid);
+      setWorkoutRoutines(prev =>
+        prev.map(r => (r.id === newRoutine.id ? mappedSaved : r))
+      );
       setRoutineSyncStatus('synced');
       showToast(`Rutina "${newRoutine.name}" guardada en la nube`, 'success');
-      return newRoutine.id;
+      return mappedSaved.id;
     } catch (err) {
       setRoutineSyncStatus('error');
       throw err;
@@ -3031,22 +3062,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const uid = sessionUid || currentUser?.id || 'demo_camilo';
     const now = new Date().toISOString();
     const newId = `routine_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const shouldActivate = routineData.isActive ?? routineData.isDefault ?? true;
     const newRoutine: WorkoutRoutine = {
       ...routineData,
       id: newId,
       userId: uid,
+      isActive: shouldActivate,
+      isDefault: shouldActivate,
       createdAt: now,
       updatedAt: now,
     };
 
-    setWorkoutRoutines(prev => [newRoutine, ...prev]);
-    setActiveRoutineIdState(newRoutine.id);
+    const updatedList = shouldActivate
+      ? [
+          newRoutine,
+          ...workoutRoutines.map(r => ({ ...r, isActive: false, isDefault: false })),
+        ]
+      : [newRoutine, ...workoutRoutines];
+
+    setWorkoutRoutines(updatedList);
+    if (shouldActivate || !activeRoutineIdState) {
+      setActiveRoutineIdState(newRoutine.id);
+    }
 
     if (isDemoMode || !sessionUid) {
       const demoKey = `vigor_workout_routines_${uid}`;
-      const updated = [newRoutine, ...workoutRoutines];
-      localStorage.setItem(demoKey, JSON.stringify(updated));
-      localStorage.setItem(`vigor_active_routine_${uid}`, newRoutine.id);
+      localStorage.setItem(demoKey, JSON.stringify(updatedList));
+      if (shouldActivate || !activeRoutineIdState) {
+        localStorage.setItem(`vigor_active_routine_${uid}`, newRoutine.id);
+      }
       setRoutineSyncStatus('synced');
       showToast(`Rutina "${newRoutine.name}" creada`, 'success');
       return newRoutine.id;
@@ -3054,10 +3098,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     setRoutineSyncStatus('saving');
     try {
-      await athleteRepo.saveWorkoutRoutine(sessionUid, toCleanWorkoutRoutine(newRoutine));
+      const saved = await athleteRepo.createWorkoutRoutine(sessionUid, toCleanWorkoutRoutine(newRoutine));
+      const mappedSaved = fromCleanWorkoutRoutine(saved, sessionUid);
+      setWorkoutRoutines(prev =>
+        prev.map(r => (r.id === newRoutine.id ? mappedSaved : r))
+      );
       setRoutineSyncStatus('synced');
       showToast(`Rutina "${newRoutine.name}" guardada en la nube`, 'success');
-      return newRoutine.id;
+      return mappedSaved.id;
     } catch (err) {
       setRoutineSyncStatus('error');
       throw err;
@@ -3066,20 +3114,37 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const updateWorkoutRoutine = async (id: string, updates: Partial<WorkoutRoutine>): Promise<void> => {
     const now = new Date().toISOString();
+    const explicitActive = updates.isActive !== undefined ? updates.isActive : updates.isDefault;
     let updatedTarget: WorkoutRoutine | null = null;
     const updatedList = workoutRoutines.map(r => {
       if (r.id === id) {
-        updatedTarget = { ...r, ...updates, updatedAt: now };
+        const nextActive = explicitActive !== undefined ? Boolean(explicitActive) : Boolean(r.isActive ?? r.isDefault);
+        updatedTarget = {
+          ...r,
+          ...updates,
+          isActive: nextActive,
+          isDefault: nextActive,
+          updatedAt: now,
+        };
         return updatedTarget;
+      }
+      if (explicitActive === true) {
+        return { ...r, isActive: false, isDefault: false };
       }
       return r;
     });
     setWorkoutRoutines(updatedList);
+    if (explicitActive === true) {
+      setActiveRoutineIdState(id);
+    }
 
     const uid = sessionUid || currentUser?.id || 'demo_camilo';
     if (isDemoMode || !sessionUid) {
       const demoKey = `vigor_workout_routines_${uid}`;
       localStorage.setItem(demoKey, JSON.stringify(updatedList));
+      if (explicitActive === true) {
+        localStorage.setItem(`vigor_active_routine_${uid}`, id);
+      }
       setRoutineSyncStatus('synced');
       return;
     }
@@ -3135,14 +3200,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!targetDay) return;
 
     const nextOrder = targetDay.exercises.length + 1;
+    const catItem = getExerciseById(exerciseId);
     const newConfig: PlannedExerciseConfig = {
       id: `cfg_${routine.id}_${dayId}_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
       exerciseId,
+      ...(catItem?.name || config?.exerciseName
+        ? { exerciseName: config?.exerciseName || catItem?.name }
+        : {}),
+      ...(catItem?.muscleGroup || config?.muscleGroup
+        ? { muscleGroup: config?.muscleGroup || catItem?.muscleGroup }
+        : {}),
+      ...(catItem?.equipment || config?.equipment
+        ? { equipment: config?.equipment || catItem?.equipment }
+        : {}),
       orderIndex: nextOrder,
       sets: config?.sets ?? 3,
       repsMin: config?.repsMin ?? 8,
       repsMax: config?.repsMax ?? 10,
       targetRir: config?.targetRir ?? 2,
+      ...(config?.targetWeightKg !== undefined ? { targetWeightKg: config.targetWeightKg } : {}),
       restSeconds: config?.restSeconds ?? 90,
       tempo: config?.tempo ?? '2-0-1-0',
       notes: config?.notes ?? '',
@@ -3248,18 +3324,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const uid = sessionUid || currentUser?.id || 'demo_camilo';
     const now = new Date().toISOString();
     const routineId = program.id || `meso_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const nextActive = activateNow ? true : Boolean(program.isActive ?? program.isDefault);
 
     const finalizedProgram: MesocycleRoutine = {
       ...program,
       id: routineId,
       userId: uid,
-      isDefault: activateNow ? true : Boolean(program.isDefault),
+      isActive: nextActive,
+      isDefault: nextActive,
       createdAt: program.createdAt || now,
       updatedAt: now,
     };
 
     const updatedList = activateNow
-      ? [finalizedProgram, ...workoutRoutines.filter(r => r.id !== finalizedProgram.id).map(r => ({ ...r, isDefault: false }))]
+      ? [
+          finalizedProgram,
+          ...workoutRoutines
+            .filter(r => r.id !== finalizedProgram.id)
+            .map(r => ({ ...r, isActive: false, isDefault: false })),
+        ]
       : [finalizedProgram, ...workoutRoutines.filter(r => r.id !== finalizedProgram.id)];
 
     setWorkoutRoutines(updatedList);
@@ -3282,7 +3365,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     try {
       await athleteRepo.saveWorkoutRoutine(sessionUid, toCleanWorkoutRoutine(finalizedProgram));
       if (activateNow) {
-        await athleteRepo.setDefaultRoutine(sessionUid, finalizedProgram.id).catch(() => {});
+        await athleteRepo.activateWorkoutRoutine(sessionUid, finalizedProgram.id).catch(() => {});
       }
       setRoutineSyncStatus('synced');
       showToast(`Mesociclo "${finalizedProgram.name}" guardado correctamente`, 'success');
@@ -3337,7 +3420,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const nowIso = new Date().toISOString();
 
     const exercisesSnapshot: LiveExerciseSession[] = day.exercises.map(cfg => {
-      const exItem = getExerciseById(cfg.exerciseId);
+      const resolved = resolvePlannedExerciseDisplay(cfg);
+      const lastLift = getLastExerciseLift(
+        cfg.exerciseId,
+        resolved.name,
+        executedWorkoutsHistory,
+        workoutHistory
+      );
+      const prescribedOrLastWeight =
+        cfg.targetWeightKg && cfg.targetWeightKg > 0
+          ? cfg.targetWeightKg
+          : lastLift && lastLift.weightKg > 0
+          ? lastLift.weightKg
+          : 0;
       const sets: LiveWorkoutSet[] = [];
 
       for (let s = 1; s <= cfg.sets; s++) {
@@ -3348,7 +3443,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           targetRepsMin: cfg.repsMin,
           targetRepsMax: cfg.repsMax,
           targetRir: cfg.targetRir ?? 2,
-          weightKg: cfg.targetWeightKg && cfg.targetWeightKg > 0 ? cfg.targetWeightKg : 60,
+          weightKg: prescribedOrLastWeight,
           reps: cfg.repsMin,
           rir: cfg.targetRir ?? 2,
           completed: false,
@@ -3359,17 +3454,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return {
         configId: cfg.id,
         exerciseId: cfg.exerciseId,
-        exerciseName: exItem?.name || cfg.exerciseId,
-        muscleGroup: exItem?.muscleGroup || 'pecho',
-        movementPattern: exItem?.movementPattern || 'empuje_horizontal',
-        equipment: exItem?.equipment || 'barra',
+        exerciseName: resolved.name,
+        muscleGroup: resolved.muscleGroup,
+        movementPattern: (resolved.movementPattern as LiveExerciseSession['movementPattern']) || 'empuje_horizontal',
+        equipment: resolved.equipment,
         tempo: cfg.tempo || '2-0-1-0',
         restSeconds: cfg.restSeconds || 120,
         notes: cfg.notes || '',
-        cue: exItem?.instructions?.[0] || 'Control excéntrico estricto y retracción escapular activa.',
-        historicalRecord: workoutHistory.find(h => h.exerciseId === cfg.exerciseId)
-          ? `${workoutHistory.find(h => h.exerciseId === cfg.exerciseId)!.weightKg} kg × ${workoutHistory.find(h => h.exerciseId === cfg.exerciseId)!.reps} reps`
-          : '80.0 kg × 8 reps',
+        cue: resolved.instructions?.[0] || 'Control excéntrico estricto y retracción escapular activa.',
+        historicalRecord: lastLift ? lastLift.label : undefined,
         sets,
       };
     });
@@ -3424,9 +3517,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     let workoutId = `ewk_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const nowIso = new Date().toISOString();
 
-    const defaultExIds = ['ex_press_banca_plano_barra', 'ex_remo_barra_pendlay', 'ex_press_militar_ohp'];
+    const defaultExIds = ['barbell_bench_press', 'pendlay_barbell_row', 'standing_overhead_press'];
     const exercisesSnapshot: LiveExerciseSession[] = defaultExIds.map((exId, idx) => {
       const item = getExerciseById(exId);
+      const lastLift = getLastExerciseLift(
+        exId,
+        item?.name,
+        executedWorkoutsHistory,
+        workoutHistory
+      );
+      const baseWeight = lastLift && lastLift.weightKg > 0 ? lastLift.weightKg : 0;
       return {
         configId: `cfg_quick_${idx}`,
         exerciseId: exId,
@@ -3437,7 +3537,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         tempo: '2-0-1-0',
         restSeconds: 120,
         cue: item?.instructions?.[0] || 'Técnica estricta y control de la fase excéntrica.',
-        historicalRecord: '80.0 kg × 8 reps',
+        historicalRecord: lastLift ? lastLift.label : undefined,
         sets: [
           {
             id: `set_quick_${idx}_1`,
@@ -3446,7 +3546,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             targetRepsMin: 8,
             targetRepsMax: 10,
             targetRir: 2,
-            weightKg: 75,
+            weightKg: baseWeight,
             reps: 8,
             rir: 2,
             completed: false,
@@ -3994,6 +4094,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         activeRoutineId: activeRoutineIdState,
         routineSyncStatus,
         setActiveRoutineId,
+        activateWorkoutRoutine,
         createRoutineFromTemplate,
         createCustomRoutine,
         updateWorkoutRoutine,

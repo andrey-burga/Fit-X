@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { PlannedExerciseConfig } from '../../types/workout';
-import { getExerciseById } from '../../data/exerciseCatalog';
+import { resolvePlannedExerciseDisplay } from '../../utils/workoutHistoryHelpers';
 
 interface EditRoutineExerciseModalProps {
   isOpen: boolean;
@@ -17,12 +17,15 @@ export const EditRoutineExerciseModal: React.FC<EditRoutineExerciseModalProps> =
   onSave,
   onDelete,
 }) => {
-  const exercise = getExerciseById(config.exerciseId);
+  const resolved = resolvePlannedExerciseDisplay(config);
 
   const [sets, setSets] = useState(config.sets);
   const [repsMin, setRepsMin] = useState(config.repsMin);
   const [repsMax, setRepsMax] = useState(config.repsMax);
   const [targetRir, setTargetRir] = useState(config.targetRir ?? 2);
+  const [targetWeightKg, setTargetWeightKg] = useState<string>(
+    config.targetWeightKg && config.targetWeightKg > 0 ? String(config.targetWeightKg) : ''
+  );
   const [restSeconds, setRestSeconds] = useState(config.restSeconds);
   const [tempo, setTempo] = useState(config.tempo ?? '');
   const [notes, setNotes] = useState(config.notes ?? '');
@@ -35,12 +38,17 @@ export const EditRoutineExerciseModal: React.FC<EditRoutineExerciseModalProps> =
     e.preventDefault();
     setIsSaving(true);
     try {
+      const parsedWeight = targetWeightKg.trim() !== '' ? parseFloat(targetWeightKg) : undefined;
       await onSave({
-        sets,
-        repsMin,
-        repsMax,
-        targetRir,
-        restSeconds,
+        sets: Math.max(1, Math.min(30, sets)),
+        repsMin: Math.max(1, Math.min(200, repsMin)),
+        repsMax: Math.max(repsMin, Math.min(200, repsMax)),
+        targetRir: Math.max(0, Math.min(10, targetRir)),
+        targetWeightKg:
+          parsedWeight !== undefined && Number.isFinite(parsedWeight) && parsedWeight > 0
+            ? Math.min(1000, Math.round(parsedWeight * 10) / 10)
+            : undefined,
+        restSeconds: Math.max(0, Math.min(900, restSeconds)),
         tempo: tempo.trim() || undefined,
         notes: notes.trim() || undefined,
       });
@@ -61,7 +69,7 @@ export const EditRoutineExerciseModal: React.FC<EditRoutineExerciseModalProps> =
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-scrim/40 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
       <div className="bg-surface-container-lowest rounded-2xl max-w-lg w-full shadow-xl border border-surface-container flex flex-col overflow-hidden">
         {/* Header */}
         <div className="p-space-md border-b border-surface-container flex items-center justify-between bg-surface-container-low">
@@ -70,7 +78,7 @@ export const EditRoutineExerciseModal: React.FC<EditRoutineExerciseModalProps> =
               Ajustar Parámetros de Trabajo
             </span>
             <h2 className="font-headline-sm text-headline-sm font-bold text-on-surface">
-              {exercise?.name || config.exerciseId}
+              {resolved.name}
             </h2>
           </div>
           <button
@@ -92,10 +100,10 @@ export const EditRoutineExerciseModal: React.FC<EditRoutineExerciseModalProps> =
               <input
                 type="number"
                 min={1}
-                max={10}
+                max={30}
                 value={sets}
-                onChange={e => setSets(Math.max(1, parseInt(e.target.value) || 1))}
-                className="p-2.5 rounded-xl bg-surface-container-low border border-surface-container font-headline-sm text-base text-on-surface font-bold text-center"
+                onChange={e => setSets(Math.max(1, Math.min(30, parseInt(e.target.value, 10) || 1)))}
+                className="p-2.5 rounded-xl bg-surface-container-low border border-surface-container font-headline-sm text-base text-on-surface font-bold text-center tabular-nums"
               />
             </div>
 
@@ -105,13 +113,14 @@ export const EditRoutineExerciseModal: React.FC<EditRoutineExerciseModalProps> =
               </label>
               <select
                 value={targetRir}
-                onChange={e => setTargetRir(parseInt(e.target.value))}
+                onChange={e => setTargetRir(parseInt(e.target.value, 10))}
                 className="p-2.5 rounded-xl bg-surface-container-low border border-surface-container font-headline-sm text-base text-on-surface font-bold text-center"
               >
                 <option value={0}>RIR 0 (Fallo técnico)</option>
                 <option value={1}>RIR 1 (1 rep en reserva)</option>
                 <option value={2}>RIR 2 (2 reps en reserva)</option>
                 <option value={3}>RIR 3 (3 reps en reserva)</option>
+                <option value={4}>RIR 4 (4 reps en reserva)</option>
               </select>
             </div>
 
@@ -122,10 +131,10 @@ export const EditRoutineExerciseModal: React.FC<EditRoutineExerciseModalProps> =
               <input
                 type="number"
                 min={1}
-                max={50}
+                max={200}
                 value={repsMin}
-                onChange={e => setRepsMin(Math.max(1, parseInt(e.target.value) || 1))}
-                className="p-2.5 rounded-xl bg-surface-container-low border border-surface-container font-headline-sm text-base text-on-surface font-bold text-center"
+                onChange={e => setRepsMin(Math.max(1, Math.min(200, parseInt(e.target.value, 10) || 1)))}
+                className="p-2.5 rounded-xl bg-surface-container-low border border-surface-container font-headline-sm text-base text-on-surface font-bold text-center tabular-nums"
               />
             </div>
 
@@ -136,33 +145,45 @@ export const EditRoutineExerciseModal: React.FC<EditRoutineExerciseModalProps> =
               <input
                 type="number"
                 min={repsMin}
-                max={50}
+                max={200}
                 value={repsMax}
-                onChange={e => setRepsMax(Math.max(repsMin, parseInt(e.target.value) || repsMin))}
-                className="p-2.5 rounded-xl bg-surface-container-low border border-surface-container font-headline-sm text-base text-on-surface font-bold text-center"
+                onChange={e => setRepsMax(Math.max(repsMin, Math.min(200, parseInt(e.target.value, 10) || repsMin)))}
+                className="p-2.5 rounded-xl bg-surface-container-low border border-surface-container font-headline-sm text-base text-on-surface font-bold text-center tabular-nums"
               />
             </div>
 
             <div className="flex flex-col gap-1">
               <label className="font-label-sm text-label-sm text-on-surface-variant">
-                Descanso entre series
+                Descanso (segundos)
               </label>
-              <select
+              <input
+                type="number"
+                min={0}
+                max={900}
+                step={15}
                 value={restSeconds}
-                onChange={e => setRestSeconds(parseInt(e.target.value))}
-                className="p-2.5 rounded-xl bg-surface-container-low border border-surface-container font-headline-sm text-base text-on-surface font-bold text-center"
-              >
-                <option value={45}>45 seg</option>
-                <option value={60}>60 seg (1 min)</option>
-                <option value={90}>90 seg (1.5 min)</option>
-                <option value={120}>120 seg (2 min)</option>
-                <option value={150}>150 seg (2.5 min)</option>
-                <option value={180}>180 seg (3 min)</option>
-                <option value={240}>240 seg (4 min)</option>
-              </select>
+                onChange={e => setRestSeconds(Math.max(0, Math.min(900, parseInt(e.target.value, 10) || 0)))}
+                className="p-2.5 rounded-xl bg-surface-container-low border border-surface-container font-headline-sm text-base text-on-surface font-bold text-center tabular-nums"
+              />
             </div>
 
             <div className="flex flex-col gap-1">
+              <label className="font-label-sm text-label-sm text-on-surface-variant">
+                Peso Objetivo (kg, opcional)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={1000}
+                step={0.5}
+                value={targetWeightKg}
+                onChange={e => setTargetWeightKg(e.target.value)}
+                placeholder="Opcional"
+                className="p-2.5 rounded-xl bg-surface-container-low border border-surface-container font-headline-sm text-base text-on-surface font-bold text-center tabular-nums"
+              />
+            </div>
+
+            <div className="col-span-2 flex flex-col gap-1">
               <label className="font-label-sm text-label-sm text-on-surface-variant">
                 Tempo (ej: 3-0-1-0)
               </label>

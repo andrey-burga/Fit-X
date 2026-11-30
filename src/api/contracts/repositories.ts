@@ -160,8 +160,16 @@ export interface IAthleteWorkspaceRepository {
   clearCompletedGroceries(actorUid: string): Promise<{ deletedCount: number; batchCalls: number }>;
 
   listWorkoutRoutines(actorUid: string, options?: { limit?: number; startKey?: string }): Promise<{ items: WorkoutRoutineRecord[]; nextStartKey?: string }>;
+  createWorkoutRoutine(
+    actorUid: string,
+    routine: Omit<WorkoutRoutineRecord, 'id' | 'updatedAt'> & { id?: string; updatedAt?: string }
+  ): Promise<WorkoutRoutineRecord>;
   saveWorkoutRoutine(actorUid: string, routine: WorkoutRoutineRecord): Promise<WorkoutRoutineRecord>;
   deleteWorkoutRoutine(actorUid: string, routineId: string): Promise<void>;
+  activateWorkoutRoutine(
+    actorUid: string,
+    routineId: string
+  ): Promise<{ routine: WorkoutRoutineRecord; routines: WorkoutRoutineRecord[] }>;
   setDefaultRoutine(actorUid: string, routineId: string): Promise<WorkoutRoutineRecord[]>;
 
   listExecutedWorkouts(

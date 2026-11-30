@@ -1,13 +1,19 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { getExerciseById } from '../data/exerciseCatalog';
-import { PlannedExerciseConfig, RoutineDay } from '../types/workout';
+import { PlannedExerciseConfig, RoutineDay, WorkoutRoutine } from '../types/workout';
 import { AddExerciseToRoutineModal } from '../components/modals/AddExerciseToRoutineModal';
 import { EditRoutineExerciseModal } from '../components/modals/EditRoutineExerciseModal';
 import { ManageRoutinesModal } from '../components/modals/ManageRoutinesModal';
+import { RoutineBuilderModal } from '../components/modals/RoutineBuilderModal';
 import { AutoregulationSuggestionModal } from '../components/modals/AutoregulationSuggestionModal';
 import { DeloadAssistantModal } from '../components/modals/DeloadAssistantModal';
 import { MASTER_WORKOUT_TEMPLATES } from '../data/workoutTemplates';
+import {
+  formatRoutineGoalLabel,
+  MUSCLE_GROUP_LABELS,
+  resolvePlannedExerciseDisplay,
+} from '../utils/workoutHistoryHelpers';
 import {
   generateDayRecommendations,
   ExerciseRecommendation,
@@ -21,6 +27,7 @@ export const WorkoutRoutineView: React.FC = () => {
     workoutRoutines,
     activeRoutine,
     activeRoutineId,
+    activateWorkoutRoutine,
     setActiveRoutineId,
     routineSyncStatus,
     createRoutineFromTemplate,
@@ -32,7 +39,6 @@ export const WorkoutRoutineView: React.FC = () => {
     reorderExercisesInRoutineDay,
     updateRoutineExerciseConfig,
     isDemoMode,
-    currentUser,
     startLiveWorkout,
     executedWorkoutsHistory,
     workoutHistory,
@@ -42,7 +48,19 @@ export const WorkoutRoutineView: React.FC = () => {
   const [selectedDayId, setSelectedDayId] = useState<string>('d1');
   const [isStartingWorkout, setIsStartingWorkout] = useState(false);
 
-  // Modals State
+  // "Mis Rutinas" Manager State
+  const [showTemplatesDrawer, setShowTemplatesDrawer] = useState(false);
+  const [cloningTemplateId, setCloningTemplateId] = useState<string | null>(null);
+  const [activatingRoutineId, setActivatingRoutineId] = useState<string | null>(null);
+  const [deletingRoutineId, setDeletingRoutineId] = useState<string | null>(null);
+  const [isDeletingRoutine, setIsDeletingRoutine] = useState(false);
+
+  // Builder & Modals State
+  const [builderState, setBuilderState] = useState<{
+    isOpen: boolean;
+    mode: 'create' | 'edit';
+    routine: WorkoutRoutine | null;
+  }>({ isOpen: false, mode: 'create', routine: null });
   const [isManageModalOpen, setIsManageModalOpen] = useState(false);
   const [isAddExerciseModalOpen, setIsAddExerciseModalOpen] = useState(false);
   const [editingConfig, setEditingConfig] = useState<PlannedExerciseConfig | null>(null);
@@ -86,16 +104,16 @@ export const WorkoutRoutineView: React.FC = () => {
 
     activeRoutine.days.forEach(day => {
       day.exercises.forEach(cfg => {
-        const ex = getExerciseById(cfg.exerciseId);
-        if (!ex) return;
-        if (ex.muscleGroup === 'pecho') counts.pecho += cfg.sets;
-        else if (ex.muscleGroup === 'espalda') counts.espalda += cfg.sets;
-        else if (ex.muscleGroup === 'cuadriceps') counts.cuadriceps += cfg.sets;
-        else if (ex.muscleGroup === 'isquios' || ex.muscleGroup === 'gluteos') counts.isquiosGluteos += cfg.sets;
-        else if (ex.muscleGroup === 'hombros' || ex.muscleGroup === 'biceps' || ex.muscleGroup === 'triceps')
+        const resolved = resolvePlannedExerciseDisplay(cfg);
+        const mg = resolved.muscleGroup;
+        if (mg === 'pecho') counts.pecho += cfg.sets;
+        else if (mg === 'espalda') counts.espalda += cfg.sets;
+        else if (mg === 'cuadriceps') counts.cuadriceps += cfg.sets;
+        else if (mg === 'isquios' || mg === 'gluteos') counts.isquiosGluteos += cfg.sets;
+        else if (mg === 'hombros' || mg === 'biceps' || mg === 'triceps')
           counts.hombrosBrazos += cfg.sets;
-        else if (ex.muscleGroup === 'core') counts.core += cfg.sets;
-        else counts.espalda += cfg.sets; // full body / otros
+        else if (mg === 'core') counts.core += cfg.sets;
+        else counts.espalda += cfg.sets;
       });
     });
 
@@ -150,17 +168,42 @@ export const WorkoutRoutineView: React.FC = () => {
     setActiveRoutineId(newId);
   };
 
-  // Export PDF or Markdown
-  const handleExportSummary = () => {
-    if (!activeRoutine) return;
-    showToast(`Resumen de "${activeRoutine.name}" generado para impresión`);
-    window.print();
+  const handleCloneTemplate = async (templateId: string) => {
+    setCloningTemplateId(templateId);
+    try {
+      await createRoutineFromTemplate(templateId);
+      setShowTemplatesDrawer(false);
+    } finally {
+      setCloningTemplateId(null);
+    }
+  };
+
+  const handleActivateRoutine = async (routineId: string) => {
+    setActivatingRoutineId(routineId);
+    try {
+      await activateWorkoutRoutine(routineId);
+      showToast('Rutina activa actualizada', 'success');
+    } catch {
+      showToast('No se pudo activar la rutina', 'warning');
+    } finally {
+      setActivatingRoutineId(null);
+    }
+  };
+
+  const handleConfirmDeleteRoutine = async (routineId: string) => {
+    setIsDeletingRoutine(true);
+    try {
+      await deleteWorkoutRoutine(routineId);
+      setDeletingRoutineId(null);
+    } finally {
+      setIsDeletingRoutine(false);
+    }
   };
 
   const handleStartLiveSession = async () => {
-    if (isStartingWorkout || !activeRoutine || !currentDay) return;
+    if (!activeRoutine || !currentDay || isStartingWorkout) return;
     if (currentDay.exercises.length === 0) {
-      showToast('Añade al menos un ejercicio a este día para iniciar el entrenamiento', 'warning');
+      showToast('Añade al menos un ejercicio al día antes de iniciar la sesión', 'warning');
       return;
     }
     setIsStartingWorkout(true);
@@ -171,96 +214,307 @@ export const WorkoutRoutineView: React.FC = () => {
     }
   };
 
-  // If user has zero routines (e.g. newly registered cloud account), show initial template picker
-  if (!activeRoutine) {
-    return (
-      <div className="p-4 sm:p-gutter-desktop max-w-[1440px] mx-auto w-full flex flex-col gap-space-lg animate-in fade-in duration-150">
-        <div className="flex flex-col gap-space-xs">
-          <div className="flex items-center gap-space-xs flex-wrap">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-container text-primary font-label-sm text-label-sm font-semibold tracking-wide shadow-xs">
-              <span className="material-symbols-outlined text-xs">fitness_center</span>
-              PROGRAMADOR DE ENTRENAMIENTO • VIGOR CORE
+  const handleExportSummary = () => {
+    if (!activeRoutine) return;
+    window.print();
+    showToast('Vista de exportación PDF lista para imprimir', 'info');
+  };
+
+  const myRoutinesSection = (
+    <section className="bg-surface-container-lowest rounded-2xl p-4 sm:p-space-lg shadow-xs border border-surface-container flex flex-col gap-4">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex flex-col gap-0.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="material-symbols-outlined text-primary text-xl">folder_managed</span>
+            <h2 className="font-headline-md text-headline-md font-bold text-on-surface">
+              Mis Rutinas
+            </h2>
+            <span className="font-code-data text-xs font-semibold text-on-surface-variant tabular-nums">
+              ({workoutRoutines.length} guardadas)
             </span>
           </div>
-          <h1 className="font-headline-lg text-headline-lg text-on-surface tracking-tight mt-0.5 font-semibold">
-            Configuración de Rutina de Entrenamiento
-          </h1>
-          <p className="font-body-md text-body-md text-on-surface-variant max-w-4xl">
-            Aún no tienes una rutina activa asignada a tu cuenta. Elige una de las plantillas científicamente periodizadas para comenzar tu plan de fuerza e hipertrofia.
+          <p className="font-body-md text-xs sm:text-sm text-on-surface-variant">
+            Crea rutinas personalizadas desde cero, clona una plantilla base o edita tus bloques guardados en {isDemoMode ? 'modo demo local' : 'Neon DB'}.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-space-md mt-4">
-          {MASTER_WORKOUT_TEMPLATES.map(tpl => (
-            <div
-              key={tpl.id}
-              className="bg-surface-container-lowest rounded-2xl p-space-lg shadow-sm border border-surface-container/80 flex flex-col justify-between gap-space-md hover:border-primary/60 transition-all"
-            >
-              <div className="flex flex-col gap-space-xs">
-                <div className="flex items-center justify-between">
-                  <span className="px-2.5 py-1 rounded-full bg-primary/10 text-primary font-bold text-xs uppercase tracking-wider">
-                    {tpl.frequencyDays} Días / Sem
-                  </span>
-                  <span className="capitalize text-xs text-on-surface-variant font-medium">
-                    Meta: {tpl.goal}
-                  </span>
-                </div>
-                <h2 className="font-headline-md text-headline-md font-bold text-on-surface mt-1">
-                  {tpl.name}
-                </h2>
-                <p className="font-body-md text-sm text-on-surface-variant">
-                  {tpl.description}
-                </p>
-                <div className="flex items-center gap-3 text-xs text-on-surface-variant mt-2 font-code-data">
-                  <span>{tpl.days.length} Días</span>
-                  <span>•</span>
-                  <span>{tpl.days.reduce((a, d) => a + d.exercises.length, 0)} Ejercicios</span>
-                  <span>•</span>
-                  <span>{tpl.days.reduce((a, d) => a + d.exercises.reduce((s, e) => s + e.sets, 0), 0)} Series</span>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => createRoutineFromTemplate(tpl.id)}
-                className="w-full py-3 px-4 bg-primary hover:bg-primary-container text-on-primary rounded-xl font-label-md text-sm font-bold shadow-xs cursor-pointer flex items-center justify-center gap-2 transition-all"
-              >
-                <span className="material-symbols-outlined text-base">add_circle</span>
-                <span>Comenzar con {tpl.name.split('(')[0]}</span>
-              </button>
-            </div>
-          ))}
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowTemplatesDrawer(prev => !prev)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface border border-surface-container text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <span className="material-symbols-outlined text-base text-primary">content_copy</span>
+            <span>{showTemplatesDrawer ? 'Ocultar plantillas base' : 'Clonar plantilla base'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setBuilderState({ isOpen: true, mode: 'create', routine: null })}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs sm:text-sm font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <span className="material-symbols-outlined text-base">add</span>
+            <span>+ Crear rutina desde cero</span>
+          </button>
         </div>
+      </div>
+
+      {/* Expandable Base Templates Picker */}
+      {showTemplatesDrawer && (
+        <div className="rounded-xl bg-surface-container-low p-4 border border-primary/30 flex flex-col gap-3 animate-in fade-in duration-150">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="font-headline-sm text-sm font-bold text-on-surface">
+                Plantillas Base (Clonables y Editables)
+              </h3>
+              <p className="text-xs text-on-surface-variant">
+                Clona cualquiera de estas 3 estructuras científicamente periodizadas como rutina propia y personalízala a tu gusto.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowTemplatesDrawer(false)}
+              className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container cursor-pointer"
+              aria-label="Cerrar plantillas base"
+            >
+              <span className="material-symbols-outlined text-lg">close</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {MASTER_WORKOUT_TEMPLATES.map(tpl => {
+              const exCount = tpl.days.reduce((a, d) => a + d.exercises.length, 0);
+              const setCount = tpl.days.reduce(
+                (a, d) => a + d.exercises.reduce((s, e) => s + e.sets, 0),
+                0
+              );
+              const isCloning = cloningTemplateId === tpl.id;
+              return (
+                <div
+                  key={tpl.id}
+                  className="bg-surface-container-lowest rounded-xl p-3.5 border border-surface-container flex flex-col justify-between gap-3"
+                >
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between text-[11px] font-semibold">
+                      <span className="text-primary uppercase tracking-wider tabular-nums">
+                        {tpl.frequencyDays} días / sem
+                      </span>
+                      <span className="text-on-surface-variant">{formatRoutineGoalLabel(tpl.goal)}</span>
+                    </div>
+                    <h4 className="font-headline-sm text-sm font-bold text-on-surface">{tpl.name}</h4>
+                    <p className="text-xs text-on-surface-variant line-clamp-2">{tpl.description}</p>
+                    <div className="text-[11px] font-code-data text-on-surface-variant tabular-nums mt-1">
+                      {tpl.days.length} días • {exCount} ejercicios • {setCount} series
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isCloning}
+                    onClick={() => handleCloneTemplate(tpl.id)}
+                    className="w-full py-2 px-3 rounded-lg bg-primary hover:bg-primary-container text-on-primary text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <span className="material-symbols-outlined text-sm">
+                      {isCloning ? 'sync' : 'content_copy'}
+                    </span>
+                    <span>{isCloning ? 'Clonando...' : 'Clonar plantilla'}</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* User Routines Grid */}
+      {workoutRoutines.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-surface-container bg-surface-container-low/60 p-8 text-center flex flex-col items-center gap-3">
+          <span className="material-symbols-outlined text-4xl text-primary">fitness_center</span>
+          <div className="max-w-md">
+            <h3 className="font-headline-sm text-base font-bold text-on-surface">
+              Aún no tienes rutinas personalizadas guardadas
+            </h3>
+            <p className="text-xs sm:text-sm text-on-surface-variant mt-1">
+              Crea tu propia rutina desde cero o clona una plantilla base para empezar a registrar tus sesiones.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap justify-center mt-1">
+            <button
+              type="button"
+              onClick={() => setBuilderState({ isOpen: true, mode: 'create', routine: null })}
+              className="px-4 py-2.5 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer hover:bg-primary-container"
+            >
+              + Crear rutina desde cero
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowTemplatesDrawer(true)}
+              className="px-4 py-2.5 rounded-xl bg-surface-container text-on-surface text-xs font-semibold cursor-pointer hover:bg-surface-container-high"
+            >
+              Clonar plantilla base
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+          {workoutRoutines.map(routine => {
+            const isRoutineActive = activeRoutine?.id === routine.id || Boolean(routine.isActive);
+            const totalExercises = routine.days.reduce((a, d) => a + d.exercises.length, 0);
+            const totalSets = routine.days.reduce(
+              (a, d) => a + d.exercises.reduce((s, ex) => s + ex.sets, 0),
+              0
+            );
+            const isActivating = activatingRoutineId === routine.id;
+
+            return (
+              <div
+                key={routine.id}
+                className={`rounded-xl p-4 border transition-all flex flex-col justify-between gap-3 ${
+                  isRoutineActive
+                    ? 'bg-primary/5 border-primary'
+                    : 'bg-surface-container-low/50 border-surface-container hover:border-primary/40'
+                }`}
+              >
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-primary tabular-nums">
+                      {routine.frequencyDays} días/sem • {formatRoutineGoalLabel(routine.goal)}
+                    </span>
+                    {isRoutineActive && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-primary">
+                        <span className="material-symbols-outlined text-sm">check_circle</span>
+                        Activa
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="font-headline-sm text-base font-bold text-on-surface truncate">
+                    {routine.name}
+                  </h3>
+                  {routine.description && (
+                    <p className="text-xs text-on-surface-variant line-clamp-2">{routine.description}</p>
+                  )}
+                  <div className="text-[11px] font-code-data text-on-surface-variant tabular-nums pt-1">
+                    {routine.days.length} días • {totalExercises} ejercicios • {totalSets} series/sem
+                  </div>
+                </div>
+
+                {deletingRoutineId === routine.id ? (
+                  <div className="p-2.5 rounded-lg bg-error-container/70 border border-error/30 flex flex-col gap-2">
+                    <p className="text-[11px] font-medium text-on-error-container leading-snug">
+                      ¿Eliminar esta rutina? Tu historial de entrenamientos pasados se conserva intacto.
+                    </p>
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setDeletingRoutineId(null)}
+                        className="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest text-on-surface text-xs font-semibold cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isDeletingRoutine}
+                        onClick={() => handleConfirmDeleteRoutine(routine.id)}
+                        className="px-2.5 py-1.5 rounded-lg bg-error text-on-error text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {isDeletingRoutine ? 'Eliminando...' : 'Confirmar'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 pt-2 border-t border-surface-container/60">
+                    {!isRoutineActive ? (
+                      <button
+                        type="button"
+                        disabled={isActivating}
+                        onClick={() => handleActivateRoutine(routine.id)}
+                        className="flex-1 py-2 px-3 rounded-lg bg-primary hover:bg-primary-container text-on-primary text-xs font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      >
+                        {isActivating ? 'Activando...' : 'Activar'}
+                      </button>
+                    ) : (
+                      <span className="flex-1 py-2 px-3 rounded-lg bg-primary/10 text-primary text-xs font-bold text-center whitespace-nowrap">
+                        Rutina Activa
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setBuilderState({ isOpen: true, mode: 'edit', routine })}
+                      className="py-2 px-3 rounded-lg bg-surface-container-lowest hover:bg-surface-container border border-surface-container text-on-surface text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <span className="material-symbols-outlined text-sm">edit</span>
+                      <span>Editar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeletingRoutineId(routine.id)}
+                      title="Eliminar rutina"
+                      aria-label={`Eliminar rutina ${routine.name}`}
+                      className="p-2 rounded-lg bg-surface-container-lowest hover:bg-error/10 border border-surface-container text-error/80 hover:text-error cursor-pointer"
+                    >
+                      <span className="material-symbols-outlined text-base">delete</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+
+  // If user has zero routines, render Mis Rutinas + Builder Modal directly
+  if (!activeRoutine) {
+    return (
+      <div className="p-4 sm:p-gutter-desktop max-w-[1440px] mx-auto w-full flex flex-col gap-space-lg animate-in fade-in duration-150">
+        {myRoutinesSection}
+
+        <RoutineBuilderModal
+          isOpen={builderState.isOpen}
+          onClose={() => setBuilderState({ isOpen: false, mode: 'create', routine: null })}
+          mode={builderState.mode}
+          initialRoutine={builderState.routine}
+          onCreateRoutine={createCustomRoutine}
+          onUpdateRoutine={updateWorkoutRoutine}
+        />
       </div>
     );
   }
 
   return (
     <div className="p-4 sm:p-gutter-desktop max-w-[1440px] mx-auto w-full flex flex-col gap-space-lg animate-in fade-in duration-150">
-      {/* Top Program Badge & Header */}
+      {/* Mis Rutinas Manager */}
+      {myRoutinesSection}
+
+      {/* Active Routine Header & Quick Tools */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md">
         <div className="flex flex-col gap-space-xs">
-          <div className="flex items-center gap-space-xs flex-wrap">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-container text-primary font-label-sm text-label-sm font-semibold tracking-wide shadow-xs">
-              <span className="material-symbols-outlined text-xs">fitness_center</span>
-              PROGRAMA: {activeRoutine.name.toUpperCase()} • {activeRoutine.goal.toUpperCase()}
-            </span>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/10 text-primary font-label-sm text-label-sm font-medium">
-              {activeRoutine.frequencyDays} sesiones / semana
+          <div className="flex items-center gap-2 flex-wrap text-xs font-semibold text-primary uppercase tracking-wider">
+            <span className="material-symbols-outlined text-sm">fitness_center</span>
+            <span>
+              Rutina activa: {activeRoutine.name} • {formatRoutineGoalLabel(activeRoutine.goal)} •{' '}
+              <span className="tabular-nums">{activeRoutine.frequencyDays} sesiones/sem</span>
             </span>
           </div>
           <h1 className="font-headline-lg text-headline-lg text-on-surface tracking-tight mt-0.5 font-semibold">
-            Rutina de Entrenamiento Semanal
+            Estructura Semanal de Entrenamiento
           </h1>
           <p className="font-body-md text-body-md text-on-surface-variant max-w-4xl">
-            {activeRoutine.description}
+            {activeRoutine.description || 'Configuración de días, ejercicios, rangos de repeticiones y progresión.'}
           </p>
         </div>
 
         <div className="flex items-center gap-space-xs shrink-0 flex-wrap">
           <button
+            onClick={() => setBuilderState({ isOpen: true, mode: 'edit', routine: activeRoutine })}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-container-lowest hover:bg-surface-container text-on-surface font-label-md text-label-md shadow-xs transition-colors cursor-pointer border border-surface-container font-medium whitespace-nowrap"
+            type="button"
+          >
+            <span className="material-symbols-outlined text-base text-primary">edit_calendar</span>
+            <span>Editar Rutina y Días</span>
+          </button>
+          <button
             onClick={() => setIsDeloadModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-container-lowest hover:bg-surface-container text-on-surface font-label-md text-label-md shadow-xs transition-colors cursor-pointer border border-surface-container font-medium"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-container-lowest hover:bg-surface-container text-on-surface font-label-md text-label-md shadow-xs transition-colors cursor-pointer border border-surface-container font-medium whitespace-nowrap"
             type="button"
           >
             <span className="material-symbols-outlined text-base text-primary">bedtime</span>
@@ -268,7 +522,7 @@ export const WorkoutRoutineView: React.FC = () => {
           </button>
           <button
             onClick={handleExportSummary}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-container-lowest hover:bg-surface-container text-on-surface font-label-md text-label-md shadow-xs transition-colors cursor-pointer border border-surface-container"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-container-lowest hover:bg-surface-container text-on-surface font-label-md text-label-md shadow-xs transition-colors cursor-pointer border border-surface-container whitespace-nowrap"
             type="button"
           >
             <span className="material-symbols-outlined text-base text-secondary">picture_as_pdf</span>
@@ -276,24 +530,16 @@ export const WorkoutRoutineView: React.FC = () => {
           </button>
           <button
             onClick={() => navigate('planificador-mesociclo')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 font-label-md text-label-md shadow-xs transition-colors cursor-pointer border border-amber-300 font-medium"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 font-label-md text-label-md shadow-xs transition-colors cursor-pointer border border-amber-300 font-medium whitespace-nowrap"
             type="button"
           >
             <span className="material-symbols-outlined text-base">event_note</span>
             <span>Planificador de Mesociclos</span>
           </button>
-          <button
-            onClick={() => setIsManageModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-container-lowest hover:bg-surface-container text-on-surface font-label-md text-label-md shadow-xs transition-colors cursor-pointer border border-surface-container"
-            type="button"
-          >
-            <span className="material-symbols-outlined text-base text-secondary">tune</span>
-            <span>Cambiar / Plantillas</span>
-          </button>
           {currentDay && (
             <button
               onClick={() => setIsAddExerciseModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md shadow-sm transition-all cursor-pointer font-medium"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md shadow-sm transition-all cursor-pointer font-medium whitespace-nowrap"
               type="button"
             >
               <span className="material-symbols-outlined text-base">add</span>
@@ -403,21 +649,12 @@ export const WorkoutRoutineView: React.FC = () => {
               Sincronización
             </span>
             <span className="material-symbols-outlined text-base text-primary">
-              {routineSyncStatus === 'saving' ? 'sync' : 'cloud_done'}
+              {routineSyncStatus === 'saving' ? 'sync' : routineSyncStatus === 'error' ? 'cloud_off' : 'cloud_done'}
             </span>
           </div>
           <div className="flex items-center gap-1.5 mt-1">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                routineSyncStatus === 'saving'
-                  ? 'bg-secondary animate-ping'
-                  : routineSyncStatus === 'error'
-                  ? 'bg-error'
-                  : 'bg-primary'
-              }`}
-            />
             <span className="font-headline-sm text-headline-sm font-semibold text-on-surface truncate">
-              {isDemoMode ? 'Modo Demo' : 'Firestore Cloud'}
+              {isDemoMode ? 'Modo Demo' : 'Neon DB Cloud'}
             </span>
           </div>
           <div className="font-label-sm text-label-sm text-on-surface-variant truncate">
@@ -427,7 +664,7 @@ export const WorkoutRoutineView: React.FC = () => {
               ? 'Error al sincronizar'
               : isDemoMode
               ? 'Persistencia local aislada'
-              : 'Sincronizado en tiempo real'}
+              : 'Sincronizado en PostgreSQL'}
           </div>
         </div>
       </div>
@@ -599,6 +836,7 @@ export const WorkoutRoutineView: React.FC = () => {
               ) : (
                 currentDay.exercises.map((cfg, index) => {
                   const exercise = getExerciseById(cfg.exerciseId);
+                  const resolved = resolvePlannedExerciseDisplay(cfg);
                   const isFirst = index === 0;
                   const isLast = index === currentDay.exercises.length - 1;
 
@@ -609,31 +847,42 @@ export const WorkoutRoutineView: React.FC = () => {
                     >
                       <div className="flex flex-col md:flex-row md:items-start justify-between gap-space-sm">
                         <div className="flex items-start gap-space-md">
-                          <div className="w-10 h-10 rounded-xl bg-surface-container-low flex items-center justify-center font-metric-md text-metric-md font-bold text-primary shrink-0 shadow-xs border border-surface-container">
+                          <div className="w-10 h-10 rounded-xl bg-surface-container-low flex items-center justify-center font-metric-md text-metric-md font-bold text-primary shrink-0 shadow-xs border border-surface-container tabular-nums">
                             {cfg.orderIndex}
                           </div>
                           <div className="flex flex-col gap-0.5">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary font-label-sm text-label-sm font-semibold capitalize">
-                                {exercise?.movementPattern.replace('_', ' ') || 'Compuesto'}
+                            <div className="flex items-center gap-2 flex-wrap text-xs">
+                              <span className="font-label-sm font-semibold text-primary capitalize">
+                                {resolved.movementPattern.replace('_', ' ')}
                               </span>
                               {cfg.tempo && (
-                                <span className="font-code-data text-code-data text-on-surface-variant">
-                                  Tempo: {cfg.tempo}
+                                <span className="font-code-data text-on-surface-variant">
+                                  • Tempo: {cfg.tempo}
                                 </span>
                               )}
-                              <span className="font-code-data text-code-data text-on-surface-variant capitalize">
-                                {exercise?.equipment || 'Equipamiento libre'}
+                              <span className="font-code-data text-on-surface-variant capitalize">
+                                • {resolved.equipment.replace('_', ' ')}
                               </span>
+                              {resolved.isCustom && (
+                                <span className="font-label-sm font-semibold text-tertiary">
+                                  • Personalizado
+                                </span>
+                              )}
                             </div>
                             <h3 className="font-headline-md text-headline-md text-on-surface font-bold tracking-tight">
-                              {exercise?.name || cfg.exerciseId}
+                              {resolved.name}
                             </h3>
                             <p className="font-body-md text-body-md text-on-surface-variant text-sm">
                               Grupo principal:{' '}
-                              <strong className="capitalize text-on-surface font-medium">
-                                {exercise?.muscleGroup}
+                              <strong className="text-on-surface font-medium">
+                                {MUSCLE_GROUP_LABELS[resolved.muscleGroup] || resolved.muscleGroup}
                               </strong>
+                              {cfg.targetWeightKg && cfg.targetWeightKg > 0 ? (
+                                <span className="font-code-data text-primary font-semibold">
+                                  {' '}
+                                  • Objetivo: {cfg.targetWeightKg} kg
+                                </span>
+                              ) : null}
                               {exercise?.secondaryMuscles && exercise.secondaryMuscles.length > 0 && (
                                 <span>
                                   {' '}
@@ -677,12 +926,12 @@ export const WorkoutRoutineView: React.FC = () => {
                             onClick={() => {
                               if (exercise?.variants && exercise.variants.length > 0) {
                                 showToast(
-                                  `Variantes recomendadas para ${exercise.name}: ${exercise.variants
+                                  `Variantes recomendadas para ${resolved.name}: ${exercise.variants
                                     .map(v => getExerciseById(v)?.name || v)
                                     .join(', ')}`
                                 );
                               } else {
-                                showToast(`Explorando catálogo para sustituciones de ${exercise?.name || ''}`);
+                                showToast(`Explorando catálogo para sustituciones de ${resolved.name}`);
                               }
                               navigate('sustituciones');
                             }}
@@ -967,8 +1216,19 @@ export const WorkoutRoutineView: React.FC = () => {
         activeRoutineId={activeRoutineId}
         onSelectRoutine={id => setActiveRoutineId(id)}
         onCreateFromTemplate={(tplId, name) => createRoutineFromTemplate(tplId, name)}
+        onCreateNewRoutine={() => setBuilderState({ isOpen: true, mode: 'create', routine: null })}
+        onEditRoutine={routine => setBuilderState({ isOpen: true, mode: 'edit', routine })}
         onRenameRoutine={(id, newName) => updateWorkoutRoutine(id, { name: newName })}
         onDeleteRoutine={id => deleteWorkoutRoutine(id)}
+      />
+
+      <RoutineBuilderModal
+        isOpen={builderState.isOpen}
+        onClose={() => setBuilderState({ isOpen: false, mode: 'create', routine: null })}
+        mode={builderState.mode}
+        initialRoutine={builderState.routine}
+        onCreateRoutine={createCustomRoutine}
+        onUpdateRoutine={updateWorkoutRoutine}
       />
 
       {/* Autoregulation Suggestion Modal (Increment 6G) */}

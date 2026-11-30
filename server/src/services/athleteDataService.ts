@@ -11,6 +11,7 @@
  * - Covers all 11 athlete subcollections (including cardioSessions and notifications).
  */
 
+import crypto from 'node:crypto';
 import {
   CATALYST_PLATFORM_LIMITS,
   KeyBuilders,
@@ -224,6 +225,9 @@ export class AthleteDataService {
     } while (cursor && pagesFetched < maxPages);
 
     const byType = (type: UserDataEntityType) => collected.filter(i => i.entityType === type);
+    const routineItems = collected
+      .filter(i => i.entityType === 'training_routine' || i.entityType === 'WORKOUT_ROUTINE')
+      .map(item => this.normalizeRoutineItem(item));
 
     return {
       profile,
@@ -233,13 +237,29 @@ export class AthleteDataService {
       mealLogs: byType('MEAL_LOG'),
       recipes: byType('RECIPE'),
       mealPlans: byType('MEAL_PLAN'),
-      workoutRoutines: byType('WORKOUT_ROUTINE'),
+      workoutRoutines: routineItems,
       executedWorkouts: byType('EXECUTED_WORKOUT'),
       workoutSets: byType('WORKOUT_SET'),
       cardioSessions: byType('CARDIO_SESSION'),
       notifications: byType('NOTIFICATION'),
       hasMorePages: Boolean(cursor),
       nextCursor: cursor,
+    };
+  }
+
+  private normalizeRoutineItem(item: UserDataItem): UserDataItem {
+    const rawPayload = item.payload && typeof item.payload === 'object' ? item.payload : {};
+    const activeFlag = Boolean(rawPayload.isActive ?? rawPayload.isDefault);
+    const id = typeof rawPayload.id === 'string' && rawPayload.id ? rawPayload.id : item.entityId;
+    return {
+      ...item,
+      entityType: 'training_routine',
+      payload: {
+        ...rawPayload,
+        id,
+        isActive: activeFlag,
+        isDefault: activeFlag,
+      },
     };
   }
 
@@ -1069,13 +1089,106 @@ export class AthleteDataService {
     options: { limit?: number; startKey?: string } = {}
   ): Promise<QueryPageResult<UserDataItem>> {
     const pk = KeyBuilders.userPk(actor.catalystUserId);
-    return this.db.queryTable<UserDataItem>('UserData', {
+    const page = await this.db.queryTable<UserDataItem>('UserData', {
       partitionKeyValue: pk,
       sortKeyPrefix: 'ROUTINE#',
       limit: clampQueryLimit(options.limit),
       startKey: options.startKey,
       consistent_read: true,
     });
+    return {
+      items: page.items.map(item => this.normalizeRoutineItem(item)),
+      nextStartKey: page.nextStartKey,
+    };
+  }
+
+  async createWorkoutRoutine(
+    actor: AuthoritativeActor,
+    payload: Record<string, unknown>
+  ): Promise<UserDataItem> {
+    validateWorkoutRoutinePayload(payload);
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const safeId =
+      payload.id !== undefined
+        ? validateSafeIdentifier(payload.id, 'id')
+        : `routine_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const sk = KeyBuilders.routineSk(safeId);
+
+    const existing = await this.db.fetchItem<UserDataItem>('UserData', { pk, sk }, { consistent_read: true });
+    if (existing) {
+      throw new DomainValidationError(
+        'ROUTINE_ALREADY_EXISTS',
+        `Workout routine '${safeId}' already exists.`,
+        409
+      );
+    }
+
+    const existingRoutines = await this.queryAllBySortPrefix(pk, 'ROUTINE#');
+    const shouldActivate =
+      payload.isActive !== undefined
+        ? Boolean(payload.isActive)
+        : payload.isDefault !== undefined
+          ? Boolean(payload.isDefault)
+          : existingRoutines.length === 0;
+
+    const nowIso = new Date().toISOString();
+    if (shouldActivate) {
+      const toDeactivate = existingRoutines.filter(r =>
+        Boolean(r.payload?.isActive ?? r.payload?.isDefault)
+      );
+      if (toDeactivate.length > 0) {
+        const cleared = toDeactivate.map(r => ({
+          ...r,
+          entityType: 'training_routine' as UserDataEntityType,
+          entityDateKey: `training_routine#${nowIso}#${r.entityId}`,
+          payload: {
+            ...r.payload,
+            id: r.entityId,
+            isActive: false,
+            isDefault: false,
+            updatedAt: nowIso,
+          },
+          updatedAt: nowIso,
+          version: r.version + 1,
+        }));
+        await this.db.insertBatch('UserData', cleared);
+      }
+    }
+
+    const daysArray = Array.isArray(payload.days) ? payload.days : [];
+    const derivedFrequency =
+      typeof payload.frequencyDays === 'number' && Number.isFinite(payload.frequencyDays)
+        ? payload.frequencyDays
+        : daysArray.length > 0
+          ? Math.max(1, daysArray.filter((d: any) => !d?.isRestDay).length || daysArray.length)
+          : 3;
+
+    const item: UserDataItem = {
+      pk,
+      sk,
+      uid: actor.catalystUserId,
+      entityType: 'training_routine',
+      entityId: safeId,
+      entityDateKey: `training_routine#${nowIso}#${safeId}`,
+      payload: {
+        ...payload,
+        id: safeId,
+        description: typeof payload.description === 'string' ? payload.description : '',
+        goal: typeof payload.goal === 'string' ? payload.goal : 'hipertrofia',
+        frequencyDays: derivedFrequency,
+        days: daysArray,
+        isActive: shouldActivate,
+        isDefault: shouldActivate,
+        createdAt: typeof payload.createdAt === 'string' && payload.createdAt ? payload.createdAt : nowIso,
+        updatedAt: nowIso,
+      },
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      version: 1,
+    };
+
+    await this.db.insertItem('UserData', item);
+    return item;
   }
 
   async saveWorkoutRoutine(actor: AuthoritativeActor, routineId: string, payload: Record<string, unknown>): Promise<UserDataItem> {
@@ -1086,31 +1199,57 @@ export class AthleteDataService {
     const existing = await this.db.fetchItem<UserDataItem>('UserData', { pk, sk }, { consistent_read: true });
     const nowIso = new Date().toISOString();
 
-    if (payload.isDefault === true) {
+    const prevActive = Boolean(existing?.payload?.isActive ?? existing?.payload?.isDefault);
+    const shouldActivate =
+      payload.isActive !== undefined
+        ? Boolean(payload.isActive)
+        : payload.isDefault !== undefined
+          ? Boolean(payload.isDefault)
+          : prevActive;
+
+    if (shouldActivate) {
       const otherRoutines = (await this.queryAllBySortPrefix(pk, 'ROUTINE#')).filter(
-        r => r.entityId !== safeId && Boolean(r.payload.isDefault)
+        r => r.entityId !== safeId && Boolean(r.payload?.isActive ?? r.payload?.isDefault)
       );
       if (otherRoutines.length > 0) {
         const cleared = otherRoutines.map(r => ({
           ...r,
-          payload: { ...r.payload, id: r.entityId, isDefault: false, updatedAt: nowIso },
+          entityType: 'training_routine' as UserDataEntityType,
+          entityDateKey: `training_routine#${nowIso}#${r.entityId}`,
+          payload: {
+            ...r.payload,
+            id: r.entityId,
+            isActive: false,
+            isDefault: false,
+            updatedAt: nowIso,
+          },
           updatedAt: nowIso,
           version: r.version + 1,
         }));
-        await this.db.deleteBatch('UserData', cleared.map(i => ({ pk: i.pk, sk: i.sk })));
         await this.db.insertBatch('UserData', cleared);
       }
     }
+
+    const createdAt =
+      existing?.createdAt ??
+      (typeof payload.createdAt === 'string' && payload.createdAt ? payload.createdAt : nowIso);
 
     const item: UserDataItem = {
       pk,
       sk,
       uid: actor.catalystUserId,
-      entityType: 'WORKOUT_ROUTINE',
+      entityType: 'training_routine',
       entityId: safeId,
-      entityDateKey: `WORKOUT_ROUTINE#${nowIso}#${safeId}`,
-      payload: { ...payload, id: safeId, updatedAt: nowIso },
-      createdAt: existing?.createdAt ?? nowIso,
+      entityDateKey: `training_routine#${nowIso}#${safeId}`,
+      payload: {
+        ...payload,
+        id: safeId,
+        isActive: shouldActivate,
+        isDefault: shouldActivate,
+        createdAt,
+        updatedAt: nowIso,
+      },
+      createdAt,
       updatedAt: nowIso,
       version: (existing?.version ?? 0) + 1,
     };
@@ -1288,8 +1427,30 @@ export class AthleteDataService {
     return { deleted: res.deleted, groceryId: safeId };
   }
 
-  async setDefaultRoutine(actor: AuthoritativeActor, routineId: string): Promise<Array<Record<string, unknown>>> {
+  async activateWorkoutRoutine(
+    actor: AuthoritativeActor,
+    routineId: string
+  ): Promise<{ routine: Record<string, unknown>; routines: Array<Record<string, unknown>> }> {
     const safeId = validateSafeIdentifier(routineId, 'routineId');
+
+    const dbWithTx = this.db as unknown as {
+      setActiveTrainingRoutine?: (
+        uid: string,
+        rid: string
+      ) => Promise<{ activeRoutine: Record<string, unknown> | null; routines: Array<Record<string, unknown>> }>;
+    };
+
+    if (typeof dbWithTx.setActiveTrainingRoutine === 'function') {
+      const res = await dbWithTx.setActiveTrainingRoutine(actor.catalystUserId, safeId);
+      if (!res.activeRoutine) {
+        throw new DomainValidationError('ROUTINE_NOT_FOUND', `Routine '${safeId}' not found.`, 404);
+      }
+      return {
+        routine: res.activeRoutine,
+        routines: res.routines,
+      };
+    }
+
     const pk = KeyBuilders.userPk(actor.catalystUserId);
     const allRoutines = await this.queryAllBySortPrefix(pk, 'ROUTINE#');
 
@@ -1298,28 +1459,45 @@ export class AthleteDataService {
     }
 
     const nowIso = new Date().toISOString();
-    const updatedItems: UserDataItem[] = allRoutines.map(item => ({
-      ...item,
-      payload: {
-        ...item.payload,
-        id: item.entityId,
-        isDefault: item.entityId === safeId,
+    const updatedItems: UserDataItem[] = allRoutines.map(item => {
+      const isTarget = item.entityId === safeId;
+      return {
+        ...item,
+        entityType: 'training_routine',
+        entityDateKey: `training_routine#${nowIso}#${item.entityId}`,
+        payload: {
+          ...item.payload,
+          id: item.entityId,
+          isActive: isTarget,
+          isDefault: isTarget,
+          updatedAt: nowIso,
+        },
         updatedAt: nowIso,
-      },
-      updatedAt: nowIso,
-      version: item.version + 1,
-    }));
+        version: item.version + 1,
+      };
+    });
 
     const changedItems = updatedItems.filter((next, idx) => {
       const prev = allRoutines[idx];
-      return Boolean(prev.payload.isDefault) !== Boolean(next.payload.isDefault);
+      const prevActive = Boolean(prev.payload?.isActive ?? prev.payload?.isDefault);
+      const nextActive = Boolean(next.payload?.isActive);
+      return prevActive !== nextActive || prev.entityType !== 'training_routine';
     });
     if (changedItems.length > 0) {
-      await this.db.deleteBatch('UserData', changedItems.map(i => ({ pk: i.pk, sk: i.sk })));
       await this.db.insertBatch('UserData', changedItems);
     }
 
-    return updatedItems.map(i => i.payload);
+    const activeRoutine =
+      updatedItems.find(i => i.entityId === safeId)?.payload ?? updatedItems[0].payload;
+    return {
+      routine: activeRoutine,
+      routines: updatedItems.map(i => i.payload),
+    };
+  }
+
+  async setDefaultRoutine(actor: AuthoritativeActor, routineId: string): Promise<Array<Record<string, unknown>>> {
+    const res = await this.activateWorkoutRoutine(actor, routineId);
+    return res.routines;
   }
 
   async deleteCardioSession(actor: AuthoritativeActor, cardioId: string): Promise<{ deleted: boolean; cardioId: string }> {

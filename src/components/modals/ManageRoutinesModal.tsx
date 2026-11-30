@@ -1,33 +1,48 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { WorkoutRoutine } from '../../types/workout';
 import { MASTER_WORKOUT_TEMPLATES } from '../../data/workoutTemplates';
+import { formatRoutineGoalLabel } from '../../utils/workoutHistoryHelpers';
 
 interface ManageRoutinesModalProps {
   isOpen: boolean;
+  initialTab?: 'mis_rutinas' | 'plantillas';
   onClose: () => void;
   routines: WorkoutRoutine[];
   activeRoutineId: string | null;
   onSelectRoutine: (id: string) => void;
   onCreateFromTemplate: (templateId: string, customName?: string) => Promise<string>;
+  onCreateNewRoutine?: () => void;
+  onEditRoutine?: (routine: WorkoutRoutine) => void;
   onRenameRoutine: (id: string, newName: string) => Promise<void>;
   onDeleteRoutine: (id: string) => Promise<void>;
 }
 
 export const ManageRoutinesModal: React.FC<ManageRoutinesModalProps> = ({
   isOpen,
+  initialTab = 'mis_rutinas',
   onClose,
   routines,
   activeRoutineId,
   onSelectRoutine,
   onCreateFromTemplate,
+  onCreateNewRoutine,
+  onEditRoutine,
   onRenameRoutine,
   onDeleteRoutine,
 }) => {
-  const [activeTab, setActiveTab] = useState<'mis_rutinas' | 'plantillas'>('mis_rutinas');
+  const [activeTab, setActiveTab] = useState<'mis_rutinas' | 'plantillas'>(initialTab);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab);
+      setDeletingId(null);
+      setEditingId(null);
+    }
+  }, [isOpen, initialTab]);
 
   if (!isOpen) return null;
 
@@ -57,39 +72,60 @@ export const ManageRoutinesModal: React.FC<ManageRoutinesModalProps> = ({
     }
   };
 
-  const handleCreateTemplate = async (templateId: string) => {
+  const handleCreateTemplate = async (templateId: string, openEditorAfter = false) => {
     setIsLoading(true);
     try {
-      await onCreateFromTemplate(templateId);
+      const createdId = await onCreateFromTemplate(templateId);
       setActiveTab('mis_rutinas');
+      if (openEditorAfter) {
+        onClose();
+        const found = routines.find(r => r.id === createdId);
+        if (found && onEditRoutine) {
+          onEditRoutine(found);
+        }
+      }
     } finally {
       setIsLoading(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-scrim/40 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
       <div className="bg-surface-container-lowest rounded-2xl max-w-2xl w-full shadow-xl border border-surface-container flex flex-col overflow-hidden max-h-[85vh]">
         {/* Header */}
-        <div className="p-space-md border-b border-surface-container flex items-center justify-between bg-surface-container-low">
-          <div className="flex items-center gap-2">
+        <div className="p-space-md border-b border-surface-container flex items-center justify-between bg-surface-container-low gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <span className="material-symbols-outlined text-primary text-xl">tune</span>
-            <div className="flex flex-col">
-              <h2 className="font-headline-sm text-headline-sm font-bold text-on-surface">
-                Gestión de Rutinas y Mesociclos
+            <div className="flex flex-col min-w-0">
+              <h2 className="font-headline-sm text-headline-sm font-bold text-on-surface truncate">
+                Mis Rutinas y Plantillas Base
               </h2>
-              <p className="font-body-md text-xs text-on-surface-variant">
-                Selecciona, personaliza o crea copias independientes de plantillas maestras.
+              <p className="font-body-md text-xs text-on-surface-variant truncate">
+                Crea desde cero, clona una plantilla base o edita tus rutinas guardadas.
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors cursor-pointer"
-            type="button"
-          >
-            <span className="material-symbols-outlined text-xl">close</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onCreateNewRoutine && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onCreateNewRoutine();
+                }}
+                className="px-3 py-1.5 rounded-xl bg-primary text-on-primary text-xs font-bold hover:bg-primary-container cursor-pointer whitespace-nowrap"
+              >
+                + Crear desde cero
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="p-2 rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors cursor-pointer"
+              type="button"
+            >
+              <span className="material-symbols-outlined text-xl">close</span>
+            </button>
+          </div>
         </div>
 
         {/* Tab Selector */}
@@ -103,7 +139,7 @@ export const ManageRoutinesModal: React.FC<ManageRoutinesModalProps> = ({
                 : 'text-on-surface-variant hover:text-on-surface'
             }`}
           >
-            Mis Rutinas Activas ({routines.length})
+            Mis Rutinas ({routines.length})
           </button>
           <button
             type="button"
@@ -114,7 +150,7 @@ export const ManageRoutinesModal: React.FC<ManageRoutinesModalProps> = ({
                 : 'text-on-surface-variant hover:text-on-surface'
             }`}
           >
-            Plantillas Maestras ({MASTER_WORKOUT_TEMPLATES.length})
+            Plantillas Base ({MASTER_WORKOUT_TEMPLATES.length})
           </button>
         </div>
 
@@ -126,23 +162,37 @@ export const ManageRoutinesModal: React.FC<ManageRoutinesModalProps> = ({
                 <span className="material-symbols-outlined text-4xl text-primary">fitness_center</span>
                 <div className="flex flex-col">
                   <h3 className="font-headline-sm text-base font-semibold text-on-surface">
-                    No tienes rutinas personalizadas aún
+                    No tienes rutinas guardadas aún
                   </h3>
                   <p className="font-body-md text-xs text-on-surface-variant mt-1">
-                    Crea una copia independiente a partir de una de nuestras plantillas científicamente fundamentadas.
+                    Crea una rutina desde cero o clona una de las 3 plantillas base para personalizarla libremente.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('plantillas')}
-                  className="mt-2 px-4 py-2 bg-primary text-on-primary rounded-xl font-label-md text-label-md font-bold shadow-xs cursor-pointer hover:bg-primary-container"
-                >
-                  Explorar Plantillas
-                </button>
+                <div className="flex items-center gap-2 mt-2">
+                  {onCreateNewRoutine && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onCreateNewRoutine();
+                      }}
+                      className="px-4 py-2 bg-primary text-on-primary rounded-xl font-label-md text-xs font-bold cursor-pointer hover:bg-primary-container"
+                    >
+                      + Crear desde cero
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('plantillas')}
+                    className="px-4 py-2 bg-surface-container text-on-surface rounded-xl font-label-md text-xs font-bold cursor-pointer hover:bg-surface-container-high"
+                  >
+                    Clonar plantilla base
+                  </button>
+                </div>
               </div>
             ) : (
               routines.map(routine => {
-                const isActive = routine.id === activeRoutineId;
+                const isActive = routine.id === activeRoutineId || Boolean(routine.isActive);
                 const totalExercises = routine.days.reduce((acc, d) => acc + d.exercises.length, 0);
                 const totalSets = routine.days.reduce(
                   (acc, d) => acc + d.exercises.reduce((sAcc, ex) => sAcc + ex.sets, 0),
@@ -159,16 +209,16 @@ export const ManageRoutinesModal: React.FC<ManageRoutinesModalProps> = ({
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2 flex-1">
+                      <div className="flex items-start gap-2 flex-1 min-w-0">
                         <span
-                          className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${
+                          className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 tabular-nums ${
                             isActive ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface-variant'
                           }`}
                         >
                           {routine.frequencyDays}D
                         </span>
 
-                        <div className="flex flex-col flex-1">
+                        <div className="flex flex-col flex-1 min-w-0">
                           {editingId === routine.id ? (
                             <div className="flex items-center gap-2">
                               <input
@@ -180,28 +230,31 @@ export const ManageRoutinesModal: React.FC<ManageRoutinesModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleSaveRename(routine.id)}
-                                className="px-2.5 py-1 bg-primary text-on-primary rounded text-xs font-bold"
+                                className="px-2.5 py-1 bg-primary text-on-primary rounded text-xs font-bold cursor-pointer"
                               >
                                 Guardar
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setEditingId(null)}
-                                className="px-2 py-1 bg-surface-container text-on-surface text-xs"
+                                className="px-2 py-1 bg-surface-container text-on-surface text-xs rounded cursor-pointer"
                               >
                                 Cancelar
                               </button>
                             </div>
                           ) : (
                             <div className="flex items-center gap-2 flex-wrap">
-                              <h3 className="font-headline-sm text-base font-bold text-on-surface">
+                              <h3 className="font-headline-sm text-base font-bold text-on-surface truncate">
                                 {routine.name}
                               </h3>
                               {isActive && (
-                                <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[11px] font-bold">
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-primary">
                                   Activa
                                 </span>
                               )}
+                              <span className="text-[11px] text-on-surface-variant">
+                                • {formatRoutineGoalLabel(routine.goal)}
+                              </span>
                             </div>
                           )}
 
@@ -209,12 +262,12 @@ export const ManageRoutinesModal: React.FC<ManageRoutinesModalProps> = ({
                             {routine.description}
                           </p>
 
-                          <div className="flex items-center gap-3 text-xs text-on-surface-variant mt-1 font-code-data">
-                            <span>{routine.days.length} Días estructurados</span>
+                          <div className="flex items-center gap-3 text-xs text-on-surface-variant mt-1 font-code-data tabular-nums">
+                            <span>{routine.days.length} Días</span>
                             <span>•</span>
                             <span>{totalExercises} Ejercicios</span>
                             <span>•</span>
-                            <span>{totalSets} Series Semanales</span>
+                            <span>{totalSets} Series / sem</span>
                           </div>
                         </div>
                       </div>
@@ -228,16 +281,23 @@ export const ManageRoutinesModal: React.FC<ManageRoutinesModalProps> = ({
                               onSelectRoutine(routine.id);
                               onClose();
                             }}
-                            className="px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface text-xs font-semibold cursor-pointer"
+                            className="px-3 py-1.5 rounded-lg bg-primary text-on-primary hover:bg-primary-container text-xs font-semibold cursor-pointer"
                           >
                             Activar
                           </button>
                         )}
                         <button
                           type="button"
-                          onClick={() => handleStartRename(routine)}
+                          onClick={() => {
+                            if (onEditRoutine) {
+                              onClose();
+                              onEditRoutine(routine);
+                            } else {
+                              handleStartRename(routine);
+                            }
+                          }}
                           className="p-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container cursor-pointer"
-                          title="Renombrar rutina"
+                          title="Editar rutina"
                         >
                           <span className="material-symbols-outlined text-base">edit</span>
                         </button>
@@ -254,15 +314,15 @@ export const ManageRoutinesModal: React.FC<ManageRoutinesModalProps> = ({
 
                     {/* Delete Confirmation Box */}
                     {deletingId === routine.id && (
-                      <div className="mt-2 p-3 rounded-lg bg-error/10 border border-error/30 flex items-center justify-between gap-2">
-                        <span className="text-error text-xs font-medium">
-                          ¿Confirmas que deseas eliminar permanentemente esta rutina?
+                      <div className="mt-2 p-3 rounded-lg bg-error-container/70 border border-error/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <span className="text-on-error-container text-xs font-medium">
+                          ¿Eliminar "{routine.name}"? Tu historial de entrenamientos pasados se conservará intacto.
                         </span>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
                             onClick={() => setDeletingId(null)}
-                            className="px-2.5 py-1 rounded bg-surface-container text-on-surface text-xs"
+                            className="px-2.5 py-1 rounded bg-surface-container-lowest text-on-surface text-xs cursor-pointer"
                           >
                             Cancelar
                           </button>
@@ -270,7 +330,7 @@ export const ManageRoutinesModal: React.FC<ManageRoutinesModalProps> = ({
                             type="button"
                             disabled={isLoading}
                             onClick={() => handleConfirmDelete(routine.id)}
-                            className="px-2.5 py-1 rounded bg-error text-on-error text-xs font-bold"
+                            className="px-2.5 py-1 rounded bg-error text-on-error text-xs font-bold cursor-pointer"
                           >
                             {isLoading ? 'Eliminando...' : 'Eliminar'}
                           </button>

@@ -1,4 +1,4 @@
-import { ExerciseItem, MuscleGroup, MovementPattern } from '../types/workout';
+import { EquipmentRequired, ExerciseItem, MuscleGroup, MovementPattern } from '../types/workout';
 
 export const EXERCISE_CATALOG: ExerciseItem[] = [
   // ========================================================
@@ -622,15 +622,71 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   },
 ];
 
+const CUSTOM_EXERCISES_STORAGE_KEY = 'vigor_custom_exercises';
+
+export const getCustomExercises = (): ExerciseItem[] => {
+  try {
+    const raw = localStorage.getItem(CUSTOM_EXERCISES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+export const saveCustomExercises = (items: ExerciseItem[]): void => {
+  try {
+    localStorage.setItem(CUSTOM_EXERCISES_STORAGE_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
+};
+
+export const createCustomCatalogExercise = (input: {
+  name: string;
+  muscleGroup: MuscleGroup;
+  equipment?: EquipmentRequired;
+  movementPattern?: MovementPattern;
+}): ExerciseItem => {
+  const cleanName = input.name.trim().slice(0, 120);
+  const slug = cleanName
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+
+  const id = `custom_${slug || 'ejercicio'}_${Date.now().toString(36)}`;
+  const newExercise: ExerciseItem = {
+    id,
+    name: cleanName,
+    muscleGroup: input.muscleGroup,
+    movementPattern: input.movementPattern || 'aislamiento',
+    equipment: input.equipment || 'maquina',
+    instructions: ['Ejecución controlada manteniendo tensión continua sobre el grupo muscular objetivo.'],
+    isCustom: true,
+  };
+
+  const existing = getCustomExercises();
+  saveCustomExercises([newExercise, ...existing]);
+  return newExercise;
+};
+
+export const getAllExercises = (): ExerciseItem[] => {
+  return [...getCustomExercises(), ...EXERCISE_CATALOG];
+};
+
 /**
  * Búsqueda y utilidades del catálogo
  */
 export const getExerciseById = (id: string): ExerciseItem | undefined => {
-  return EXERCISE_CATALOG.find(ex => ex.id === id);
+  return getAllExercises().find(ex => ex.id === id);
 };
 
 export const getExercisesByMuscleGroup = (group: MuscleGroup): ExerciseItem[] => {
-  return EXERCISE_CATALOG.filter(ex => ex.muscleGroup === group);
+  return getAllExercises().filter(ex => ex.muscleGroup === group);
 };
 
 export const searchExercises = (
@@ -639,7 +695,7 @@ export const searchExercises = (
   filterPattern?: MovementPattern | 'todos'
 ): ExerciseItem[] => {
   const q = query.trim().toLowerCase();
-  return EXERCISE_CATALOG.filter(ex => {
+  return getAllExercises().filter(ex => {
     const matchesQuery =
       !q ||
       ex.name.toLowerCase().includes(q) ||

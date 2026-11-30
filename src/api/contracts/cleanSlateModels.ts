@@ -21,6 +21,7 @@ export type UserDataEntityType =
   | 'MEAL_LOG'
   | 'RECIPE'
   | 'MEAL_PLAN'
+  | 'training_routine'
   | 'WORKOUT_ROUTINE'
   | 'EXECUTED_WORKOUT'
   | 'WORKOUT_SET'
@@ -286,18 +287,22 @@ export interface PlannedExerciseConfig {
   exerciseName: string;
   muscleGroup: MuscleGroup;
   equipment: EquipmentRequired;
+  orderIndex?: number;
   sets: number;
   repsMin: number;
   repsMax: number;
   targetRir: number;
   targetWeightKg: number;
   restSeconds: number;
+  tempo?: string;
+  notes?: string;
 }
 
 export interface RoutineDay {
   id: string;
   name: string;
   shortName: string;
+  dayOfWeek?: string;
   focusDescription: string;
   isRestDay?: boolean;
   exercises: PlannedExerciseConfig[];
@@ -320,7 +325,9 @@ export interface WorkoutRoutineRecord {
   description: string;
   goal: 'hipertrofia' | 'fuerza' | 'recomposicion' | 'resistencia';
   frequencyDays: number;
+  isActive?: boolean;
   isDefault: boolean;
+  sourceTemplateId?: string;
   isMesocycle?: boolean;
   mesocycleConfig?: {
     durationWeeks: MesocycleDurationWeeks;
@@ -330,6 +337,7 @@ export interface WorkoutRoutineRecord {
     weeks: MesocycleWeekPrescription[];
   };
   days: RoutineDay[];
+  createdAt?: string;
   updatedAt: string;
 }
 

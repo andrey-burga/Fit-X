@@ -313,9 +313,79 @@ export function validateMealPlanPayload(payload: Record<string, unknown>): void 
   assertPayloadSizeBudget(payload);
 }
 
+const VALID_ROUTINE_GOALS = new Set(['hipertrofia', 'fuerza', 'recomposicion', 'resistencia']);
+
 export function validateWorkoutRoutinePayload(payload: Record<string, unknown>): void {
   if (!isNonEmptyString(payload.name, 200)) {
     throw new DomainValidationError('INVALID_ROUTINE', 'Routine name is required.');
+  }
+  if (payload.description !== undefined && (typeof payload.description !== 'string' || payload.description.length > 2000)) {
+    throw new DomainValidationError('INVALID_ROUTINE', 'Routine description must be <= 2000 characters.');
+  }
+  if (payload.goal !== undefined && !VALID_ROUTINE_GOALS.has(String(payload.goal))) {
+    throw new DomainValidationError(
+      'INVALID_ROUTINE',
+      "Routine goal must be 'hipertrofia', 'fuerza', 'recomposicion', or 'resistencia'."
+    );
+  }
+  if (payload.frequencyDays !== undefined && !isFiniteNumber(payload.frequencyDays, 1, 14)) {
+    throw new DomainValidationError('INVALID_ROUTINE', 'frequencyDays must be in [1, 14].');
+  }
+  if (payload.isActive !== undefined && typeof payload.isActive !== 'boolean') {
+    throw new DomainValidationError('INVALID_ROUTINE', 'isActive must be a boolean.');
+  }
+  if (payload.isDefault !== undefined && typeof payload.isDefault !== 'boolean') {
+    throw new DomainValidationError('INVALID_ROUTINE', 'isDefault must be a boolean.');
+  }
+  if (payload.sourceTemplateId !== undefined && typeof payload.sourceTemplateId !== 'string') {
+    throw new DomainValidationError('INVALID_ROUTINE', 'sourceTemplateId must be a string.');
+  }
+  if (payload.days !== undefined) {
+    if (!Array.isArray(payload.days) || payload.days.length > 14) {
+      throw new DomainValidationError('INVALID_ROUTINE', 'Routine days must be an array of at most 14 days.');
+    }
+    for (const rawDay of payload.days) {
+      if (!rawDay || typeof rawDay !== 'object' || Array.isArray(rawDay)) {
+        throw new DomainValidationError('INVALID_ROUTINE', 'Each routine day must be an object.');
+      }
+      const day = rawDay as Record<string, unknown>;
+      if (!isNonEmptyString(day.id, 120) || !isNonEmptyString(day.name, 200)) {
+        throw new DomainValidationError('INVALID_ROUTINE', 'Each routine day requires id and name.');
+      }
+      if (day.isRestDay !== undefined && typeof day.isRestDay !== 'boolean') {
+        throw new DomainValidationError('INVALID_ROUTINE', 'day.isRestDay must be a boolean.');
+      }
+      if (!Array.isArray(day.exercises) || day.exercises.length > 40) {
+        throw new DomainValidationError('INVALID_ROUTINE', 'Each day exercises must be an array (<= 40).');
+      }
+      for (const rawEx of day.exercises) {
+        if (!rawEx || typeof rawEx !== 'object' || Array.isArray(rawEx)) {
+          throw new DomainValidationError('INVALID_ROUTINE', 'Each planned exercise must be an object.');
+        }
+        const ex = rawEx as Record<string, unknown>;
+        if (!isNonEmptyString(ex.exerciseId, 128)) {
+          throw new DomainValidationError('INVALID_ROUTINE', 'Each planned exercise requires exerciseId.');
+        }
+        if (!isFiniteNumber(ex.sets, 1, 30)) {
+          throw new DomainValidationError('INVALID_ROUTINE', 'Exercise sets must be in [1, 30].');
+        }
+        if (!isFiniteNumber(ex.repsMin, 1, 200) || !isFiniteNumber(ex.repsMax, 1, 200)) {
+          throw new DomainValidationError('INVALID_ROUTINE', 'Exercise repsMin and repsMax must be in [1, 200].');
+        }
+        if (Number(ex.repsMax) < Number(ex.repsMin)) {
+          throw new DomainValidationError('INVALID_ROUTINE', 'Exercise repsMax must be >= repsMin.');
+        }
+        if (!isFiniteNumber(ex.restSeconds, 0, 900)) {
+          throw new DomainValidationError('INVALID_ROUTINE', 'Exercise restSeconds must be in [0, 900].');
+        }
+        if (ex.targetRir !== undefined && !isFiniteNumber(ex.targetRir, 0, 10)) {
+          throw new DomainValidationError('INVALID_ROUTINE', 'Exercise targetRir must be in [0, 10].');
+        }
+        if (ex.targetWeightKg !== undefined && !isFiniteNumber(ex.targetWeightKg, 0, 1000)) {
+          throw new DomainValidationError('INVALID_ROUTINE', 'Exercise targetWeightKg must be in [0, 1000].');
+        }
+      }
+    }
   }
   assertPayloadSizeBudget(payload);
 }

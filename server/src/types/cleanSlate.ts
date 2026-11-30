@@ -33,6 +33,7 @@ export type UserDataEntityType =
   | 'MEAL_LOG'
   | 'RECIPE'
   | 'MEAL_PLAN'
+  | 'training_routine'
   | 'WORKOUT_ROUTINE'
   | 'EXECUTED_WORKOUT'
   | 'WORKOUT_SET'

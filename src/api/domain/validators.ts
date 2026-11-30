@@ -160,9 +160,70 @@ export function validateMealPlanInput(payload: Record<string, unknown>): void {
   assertPayloadSizeBudget(payload);
 }
 
+const VALID_ROUTINE_GOALS = new Set(['hipertrofia', 'fuerza', 'recomposicion', 'resistencia']);
+
 export function validateWorkoutRoutineInput(payload: Record<string, unknown>): void {
   if (!isNonEmptyString(payload.name, 200)) {
     throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'El nombre de la rutina es obligatorio.', 400);
+  }
+  if (payload.description !== undefined && (typeof payload.description !== 'string' || payload.description.length > 2000)) {
+    throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'La descripción no puede superar 2000 caracteres.', 400);
+  }
+  if (payload.goal !== undefined && !VALID_ROUTINE_GOALS.has(String(payload.goal))) {
+    throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'El objetivo de la rutina es inválido.', 400);
+  }
+  if (payload.frequencyDays !== undefined && !isFiniteNumber(payload.frequencyDays, 1, 14)) {
+    throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'La frecuencia semanal debe estar entre 1 y 14 días.', 400);
+  }
+  if (payload.isActive !== undefined && typeof payload.isActive !== 'boolean') {
+    throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'isActive debe ser booleano.', 400);
+  }
+  if (payload.isDefault !== undefined && typeof payload.isDefault !== 'boolean') {
+    throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'isDefault debe ser booleano.', 400);
+  }
+  if (payload.days !== undefined) {
+    if (!Array.isArray(payload.days) || payload.days.length > 14) {
+      throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'Los días de la rutina no pueden superar 14.', 400);
+    }
+    for (const rawDay of payload.days) {
+      if (!rawDay || typeof rawDay !== 'object' || Array.isArray(rawDay)) {
+        throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'Cada día de la rutina debe ser un objeto.', 400);
+      }
+      const day = rawDay as Record<string, unknown>;
+      if (!isNonEmptyString(day.id, 120) || !isNonEmptyString(day.name, 200)) {
+        throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'Cada día requiere id y nombre.', 400);
+      }
+      if (!Array.isArray(day.exercises) || day.exercises.length > 40) {
+        throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'Cada día admite hasta 40 ejercicios.', 400);
+      }
+      for (const rawEx of day.exercises) {
+        if (!rawEx || typeof rawEx !== 'object' || Array.isArray(rawEx)) {
+          throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'Cada ejercicio planificado debe ser un objeto.', 400);
+        }
+        const ex = rawEx as Record<string, unknown>;
+        if (!isNonEmptyString(ex.exerciseId, 128)) {
+          throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'Cada ejercicio requiere exerciseId.', 400);
+        }
+        if (!isFiniteNumber(ex.sets, 1, 30)) {
+          throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'Las series objetivo deben estar entre 1 y 30.', 400);
+        }
+        if (!isFiniteNumber(ex.repsMin, 1, 200) || !isFiniteNumber(ex.repsMax, 1, 200)) {
+          throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'El rango de repeticiones debe estar entre 1 y 200.', 400);
+        }
+        if (Number(ex.repsMax) < Number(ex.repsMin)) {
+          throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'repsMax debe ser mayor o igual que repsMin.', 400);
+        }
+        if (!isFiniteNumber(ex.restSeconds, 0, 900)) {
+          throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'El descanso debe estar entre 0 y 900 segundos.', 400);
+        }
+        if (ex.targetRir !== undefined && !isFiniteNumber(ex.targetRir, 0, 10)) {
+          throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'El RIR objetivo debe estar entre 0 y 10.', 400);
+        }
+        if (ex.targetWeightKg !== undefined && !isFiniteNumber(ex.targetWeightKg, 0, 1000)) {
+          throw new CleanSlateRepositoryError('INVALID_ROUTINE', 'La carga objetivo debe estar entre 0 y 1000 kg.', 400);
+        }
+      }
+    }
   }
   assertPayloadSizeBudget(payload);
 }

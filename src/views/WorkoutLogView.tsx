@@ -1,7 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
-import { WorkoutSetType, LiveExerciseSession, ExecutedWorkout } from '../types/workout';
+import { WorkoutSetType, LiveExerciseSession, ExecutedWorkout, MuscleGroup } from '../types/workout';
 import { calculateEpley1RM } from '../utils/workoutCalculations';
+import {
+  formatRoutineGoalLabel,
+  getLastExerciseLift,
+  MUSCLE_GROUP_LABELS,
+  resolvePlannedExerciseDisplay,
+} from '../utils/workoutHistoryHelpers';
 
 export const WorkoutLogView: React.FC = () => {
   const {
@@ -9,6 +15,7 @@ export const WorkoutLogView: React.FC = () => {
     navigate,
     activeLiveWorkout,
     executedWorkoutsHistory,
+    workoutHistory,
     commitLiveSet,
     addExtraLiveSet,
     finishLiveWorkout,
@@ -57,11 +64,67 @@ export const WorkoutLogView: React.FC = () => {
   const [calcWeight, setCalcWeight] = useState(75);
   const [calcReps, setCalcReps] = useState(7);
 
+  // Suggest the next training day based on the last completed session for activeRoutine
+  const suggestedDayId = useMemo(() => {
+    if (!activeRoutine || activeRoutine.days.length === 0) return null;
+    const nonRestDays = activeRoutine.days.filter(d => !d.isRestDay);
+    const lastForRoutine = executedWorkoutsHistory.find(
+      w => w.routineId === activeRoutine.id && w.status === 'completed'
+    );
+    if (lastForRoutine) {
+      const lastIdx = activeRoutine.days.findIndex(
+        d => d.id === lastForRoutine.routineDayId || d.name === lastForRoutine.routineDayName
+      );
+      if (lastIdx >= 0) {
+        for (let offset = 1; offset <= activeRoutine.days.length; offset++) {
+          const candidate = activeRoutine.days[(lastIdx + offset) % activeRoutine.days.length];
+          if (!candidate.isRestDay && candidate.exercises.length > 0) {
+            return candidate.id;
+          }
+        }
+      }
+    }
+    return (nonRestDays.find(d => d.exercises.length > 0) || nonRestDays[0] || activeRoutine.days[0]).id;
+  }, [activeRoutine, executedWorkoutsHistory]);
+
+  const [selectedDayId, setSelectedDayId] = useState<string | null>(suggestedDayId);
+
+  useEffect(() => {
+    if (!activeRoutine || activeRoutine.days.length === 0) {
+      setSelectedDayId(null);
+      return;
+    }
+    if (!selectedDayId || !activeRoutine.days.some(d => d.id === selectedDayId)) {
+      setSelectedDayId(suggestedDayId);
+    }
+  }, [activeRoutine, selectedDayId, suggestedDayId]);
+
+  const selectedRoutineDay = useMemo(() => {
+    if (!activeRoutine || activeRoutine.days.length === 0) return null;
+    return (
+      activeRoutine.days.find(d => d.id === selectedDayId) ||
+      activeRoutine.days.find(d => d.id === suggestedDayId) ||
+      activeRoutine.days[0]
+    );
+  }, [activeRoutine, selectedDayId, suggestedDayId]);
+
   // Dynamic active exercise
   const currentExercise: LiveExerciseSession | null = useMemo(() => {
     if (!activeLiveWorkout || activeLiveWorkout.exercisesSnapshot.length === 0) return null;
     return activeLiveWorkout.exercisesSnapshot[selectedExerciseIndex] || activeLiveWorkout.exercisesSnapshot[0];
   }, [activeLiveWorkout, selectedExerciseIndex]);
+
+  // Real last lifted weight & reps for the current active exercise
+  const liveLastLift = useMemo(() => {
+    if (!currentExercise) return null;
+    return getLastExerciseLift(
+      currentExercise.exerciseId,
+      currentExercise.exerciseName,
+      executedWorkoutsHistory,
+      workoutHistory,
+      activeLiveWorkout?.id
+    );
+  }, [currentExercise, executedWorkoutsHistory, workoutHistory, activeLiveWorkout?.id]);
 
   // Next incomplete set for current exercise
   const nextIncompleteSet = useMemo(() => {
@@ -74,16 +137,22 @@ export const WorkoutLogView: React.FC = () => {
     if (nextIncompleteSet) {
       if (nextIncompleteSet.weightKg > 0) {
         setCurrentWeight(nextIncompleteSet.weightKg);
+      } else if (liveLastLift && liveLastLift.weightKg > 0) {
+        setCurrentWeight(liveLastLift.weightKg);
+      } else {
+        setCurrentWeight(0);
       }
       if (nextIncompleteSet.reps > 0) {
         setCurrentReps(nextIncompleteSet.reps);
+      } else if (nextIncompleteSet.targetRepsMin) {
+        setCurrentReps(nextIncompleteSet.targetRepsMin);
       }
       if (nextIncompleteSet.targetRir !== undefined) {
         setSelectedRir(nextIncompleteSet.targetRir);
       }
       setSelectedSetType(nextIncompleteSet.type || 'effective');
     }
-  }, [nextIncompleteSet, selectedExerciseIndex]);
+  }, [nextIncompleteSet, selectedExerciseIndex, liveLastLift]);
 
   // Elapsed session timer loop
   useEffect(() => {
@@ -209,89 +278,262 @@ export const WorkoutLogView: React.FC = () => {
           </p>
         </div>
 
-        {/* Quick Launch Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-space-md mt-2">
-          {activeRoutine && activeRoutine.days.length > 0 && (
+        {/* Active Routine Launcher + Secondary Options */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-md mt-2 items-start">
+          {/* Active Routine Day Selector & Exercise Preview (8 Cols) */}
+          <div className="lg:col-span-8 bg-surface-container-lowest p-space-lg rounded-2xl shadow-xs border border-surface-container flex flex-col gap-space-md">
+            {activeRoutine && activeRoutine.days.length > 0 && selectedRoutineDay ? (
+              <>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-surface-container/60">
+                  <div className="flex flex-col gap-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2.5 py-0.5 rounded-md bg-primary/10 text-primary font-bold text-[11px] uppercase tracking-wider">
+                        Rutina Activa
+                      </span>
+                      <span className="text-xs text-secondary font-medium">
+                        {formatRoutineGoalLabel(activeRoutine.goal)} · {activeRoutine.frequencyDays} días/sem
+                      </span>
+                    </div>
+                    <h2 className="font-headline-md text-headline-md font-bold text-on-surface">
+                      {activeRoutine.name}
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate('rutina-de-entrenamiento')}
+                    className="px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container text-primary font-label-md text-xs font-bold border border-surface-container transition-colors flex items-center gap-1.5 self-start sm:self-auto cursor-pointer shrink-0"
+                  >
+                    <span className="material-symbols-outlined text-base">swap_horiz</span>
+                    <span>Cambiar / Editar Rutina</span>
+                  </button>
+                </div>
+
+                {/* Day Selector Tabs */}
+                <div className="flex flex-col gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-secondary">
+                    Selecciona el día de entrenamiento a ejecutar
+                  </span>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2">
+                    {activeRoutine.days.map(day => {
+                      const isSelected = day.id === selectedRoutineDay.id;
+                      const isSuggested = day.id === suggestedDayId && !day.isRestDay;
+                      return (
+                        <button
+                          key={day.id}
+                          type="button"
+                          onClick={() => setSelectedDayId(day.id)}
+                          className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-1 min-h-[56px] ${
+                            isSelected
+                              ? 'border-primary bg-primary/8 shadow-xs'
+                              : 'border-surface-container bg-surface-container-low/60 hover:bg-surface-container-low'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span
+                              className={`text-xs font-bold truncate ${
+                                isSelected ? 'text-primary' : 'text-on-surface'
+                              }`}
+                            >
+                              {day.shortName || day.name}
+                            </span>
+                            {isSuggested && (
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-primary">
+                                Siguiente
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-secondary truncate">
+                            {day.isRestDay
+                              ? 'Día de descanso'
+                              : `${day.exercises.length} ej. · ${day.exercises.reduce((acc, e) => acc + e.sets, 0)} series`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Selected Day Preview */}
+                <div className="bg-surface-container-low/60 rounded-xl border border-surface-container/70 p-space-md flex flex-col gap-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-headline-sm text-base font-bold text-on-surface">
+                        {selectedRoutineDay.name}
+                        {selectedRoutineDay.dayOfWeek ? ` (${selectedRoutineDay.dayOfWeek})` : ''}
+                      </h3>
+                      <p className="text-xs text-secondary">
+                        {selectedRoutineDay.focusDescription || 'Sesión estructurada según tu rutina activa'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 text-xs font-code-data tabular-nums text-secondary shrink-0">
+                      <span>{selectedRoutineDay.exercises.length} ejercicios</span>
+                      <span>·</span>
+                      <span>
+                        {selectedRoutineDay.exercises.reduce((acc, e) => acc + e.sets, 0)} series objetivo
+                      </span>
+                    </div>
+                  </div>
+
+                  {selectedRoutineDay.isRestDay || selectedRoutineDay.exercises.length === 0 ? (
+                    <div className="p-4 rounded-xl bg-surface-container-lowest border border-surface-container text-center flex flex-col items-center gap-1.5">
+                      <span className="material-symbols-outlined text-2xl text-secondary">self_improvement</span>
+                      <p className="text-sm font-semibold text-on-surface">
+                        {selectedRoutineDay.isRestDay
+                          ? 'Día de descanso programado'
+                          : 'Este día aún no tiene ejercicios asignados'}
+                      </p>
+                      <p className="text-xs text-secondary max-w-md">
+                        Elige otro día de tu rutina arriba, edita la rutina para añadir ejercicios o inicia una sesión libre.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-2 max-h-[340px] overflow-y-auto pr-1">
+                      {selectedRoutineDay.exercises.map((cfg, idx) => {
+                        const display = resolvePlannedExerciseDisplay(cfg);
+                        const lastLift = getLastExerciseLift(
+                          cfg.exerciseId,
+                          display.name,
+                          executedWorkoutsHistory,
+                          workoutHistory
+                        );
+                        return (
+                          <div
+                            key={cfg.id || idx}
+                            className="bg-surface-container-lowest rounded-xl p-3 border border-surface-container/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <span className="w-6 h-6 rounded-lg bg-primary/10 text-primary font-code-data text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
+                                {idx + 1}
+                              </span>
+                              <div className="flex flex-col min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-semibold text-sm text-on-surface truncate">
+                                    {display.name}
+                                  </span>
+                                  <span className="text-[11px] text-secondary font-medium">
+                                    · {MUSCLE_GROUP_LABELS[display.muscleGroup] || display.muscleGroup}
+                                  </span>
+                                  {display.isCustom && (
+                                    <span className="text-[10px] font-bold uppercase text-primary bg-primary/10 px-1.5 py-0.5 rounded">
+                                      Personalizado
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2 flex-wrap text-xs text-secondary font-code-data tabular-nums mt-0.5">
+                                  <span className="font-semibold text-on-surface">
+                                    {cfg.sets} × {cfg.repsMin}
+                                    {cfg.repsMax !== cfg.repsMin ? `-${cfg.repsMax}` : ''} reps
+                                  </span>
+                                  <span>· RIR {cfg.targetRir}</span>
+                                  {cfg.targetWeightKg && cfg.targetWeightKg > 0 ? (
+                                    <span className="text-primary font-semibold">· Meta {cfg.targetWeightKg} kg</span>
+                                  ) : null}
+                                  <span>· Desc. {cfg.restSeconds}s</span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 bg-surface-container-low px-2.5 py-1.5 rounded-lg border border-surface-container/60 shrink-0 self-start sm:self-center">
+                              <span className="material-symbols-outlined text-sm text-primary">history</span>
+                              <div className="flex flex-col leading-tight">
+                                <span className="text-[10px] uppercase tracking-wider text-secondary font-semibold">
+                                  Último registro
+                                </span>
+                                <span className="text-xs font-code-data font-bold text-on-surface tabular-nums">
+                                  {lastLift
+                                    ? `${lastLift.label}${lastLift.formattedDate ? ` (${lastLift.formattedDate})` : ''}`
+                                    : 'Sin historial previo'}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={selectedRoutineDay.exercises.length === 0}
+                  onClick={() => startLiveWorkout(activeRoutine, selectedRoutineDay)}
+                  className="w-full py-3.5 px-5 rounded-xl bg-primary hover:bg-primary-container disabled:opacity-50 disabled:cursor-not-allowed text-on-primary font-label-md text-sm font-bold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-lg">play_circle</span>
+                  <span>Iniciar Entrenamiento: {selectedRoutineDay.shortName || selectedRoutineDay.name}</span>
+                </button>
+              </>
+            ) : (
+              <div className="py-8 px-4 text-center flex flex-col items-center gap-3">
+                <span className="material-symbols-outlined text-4xl text-primary">event_note</span>
+                <h3 className="font-headline-md text-lg font-bold text-on-surface">
+                  No tienes una rutina activa seleccionada
+                </h3>
+                <p className="text-sm text-secondary max-w-md">
+                  Crea una rutina desde cero o clona una plantilla base en Mis Rutinas para cargar automáticamente tus días, ejercicios y objetivos aquí.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => navigate('rutina-de-entrenamiento')}
+                  className="px-5 py-2.5 rounded-xl bg-primary text-on-primary font-bold text-sm cursor-pointer flex items-center gap-2"
+                >
+                  <span className="material-symbols-outlined text-base">tune</span>
+                  <span>Ir a Mis Rutinas</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Right Column: Quick Free Workout + Routines Manager Shortcut (4 Cols) */}
+          <div className="lg:col-span-4 flex flex-col gap-space-md">
             <div className="bg-surface-container-lowest p-space-lg rounded-2xl shadow-xs border border-surface-container flex flex-col justify-between gap-space-md hover:border-primary/50 transition-all">
               <div className="flex flex-col gap-space-xs">
-                <span className="px-2.5 py-1 rounded-full bg-primary/10 text-primary font-bold text-xs uppercase w-max">
-                  {activeRoutine.name}
+                <span className="px-2.5 py-1 rounded-md bg-secondary-container text-on-secondary-container font-bold text-[11px] uppercase tracking-wider w-max">
+                  Entrenamiento Libre
                 </span>
                 <h3 className="font-headline-md text-headline-md font-bold text-on-surface mt-1">
-                  {activeRoutine.days[0].shortName || activeRoutine.days[0].name}
+                  Sesión Rápida de Gimnasio
                 </h3>
                 <p className="font-body-md text-sm text-secondary">
-                  {activeRoutine.days[0].focusDescription || 'Sesión periodizada de fuerza e hipertrofia'}
+                  Lanza una sesión sin plantilla previa con levantamientos básicos (Press Banca, Remo con Barra, Press Militar).
                 </p>
                 <div className="flex items-center gap-2 text-xs text-secondary mt-2 font-code-data">
-                  <span>{activeRoutine.days[0].exercises.length} Ejercicios</span>
-                  <span>•</span>
-                  <span>{activeRoutine.days[0].exercises.reduce((acc, e) => acc + e.sets, 0)} Series Efectivas</span>
+                  <span>3 Ejercicios Base</span>
+                  <span>·</span>
+                  <span>Registro táctil libre</span>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => startLiveWorkout(activeRoutine, activeRoutine.days[0])}
-                className="w-full py-3 px-4 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-label-md text-sm font-bold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
+                onClick={() => startQuickLiveWorkout('Entrenamiento Rápido')}
+                className="w-full py-3 px-4 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-label-md text-sm font-bold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
-                <span className="material-symbols-outlined text-lg">play_circle</span>
-                <span>Iniciar Sesión Día 1</span>
+                <span className="material-symbols-outlined text-lg">bolt</span>
+                <span>Iniciar Sesión Libre</span>
               </button>
             </div>
-          )}
 
-          <div className="bg-surface-container-lowest p-space-lg rounded-2xl shadow-xs border border-surface-container flex flex-col justify-between gap-space-md hover:border-primary/50 transition-all">
-            <div className="flex flex-col gap-space-xs">
-              <span className="px-2.5 py-1 rounded-full bg-secondary-container text-on-secondary-container font-bold text-xs uppercase w-max">
-                Entrenamiento Libre
-              </span>
-              <h3 className="font-headline-md text-headline-md font-bold text-on-surface mt-1">
-                Sesión Rápida de Gimnasio
-              </h3>
-              <p className="font-body-md text-sm text-secondary">
-                Lanza una sesión sin plantilla previa con los levantamientos básicos (Press Banca, Remo, Press Militar).
-              </p>
-              <div className="flex items-center gap-2 text-xs text-secondary mt-2 font-code-data">
-                <span>3 Ejercicios Base</span>
-                <span>•</span>
-                <span>Configuración táctil libre</span>
+            <div className="bg-surface-container-lowest p-space-lg rounded-2xl shadow-xs border border-surface-container flex flex-col justify-between gap-space-md hover:border-primary/50 transition-all">
+              <div className="flex flex-col gap-space-xs">
+                <span className="px-2.5 py-1 rounded-md bg-surface-container text-on-surface-variant font-bold text-[11px] uppercase tracking-wider w-max">
+                  Planificador
+                </span>
+                <h3 className="font-headline-md text-headline-md font-bold text-on-surface mt-1">
+                  Mis Rutinas Personalizadas
+                </h3>
+                <p className="font-body-md text-sm text-secondary">
+                  Crea rutinas desde cero, clona plantillas base y ajusta series, rangos de repeticiones, RIR y ejercicios propios.
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => navigate('rutina-de-entrenamiento')}
+                className="w-full py-3 px-4 rounded-xl bg-surface-container-low hover:bg-surface-container text-primary font-label-md text-sm font-bold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer border border-surface-container"
+              >
+                <span className="material-symbols-outlined text-lg">tune</span>
+                <span>Gestionar Mis Rutinas</span>
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => startQuickLiveWorkout('Entrenamiento Rápido')}
-              className="w-full py-3 px-4 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-label-md text-sm font-bold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-lg">bolt</span>
-              <span>Iniciar Sesión Libre</span>
-            </button>
-          </div>
-
-          <div className="bg-surface-container-lowest p-space-lg rounded-2xl shadow-xs border border-surface-container flex flex-col justify-between gap-space-md hover:border-primary/50 transition-all">
-            <div className="flex flex-col gap-space-xs">
-              <span className="px-2.5 py-1 rounded-full bg-surface-container text-on-surface-variant font-bold text-xs uppercase w-max">
-                Planificador
-              </span>
-              <h3 className="font-headline-md text-headline-md font-bold text-on-surface mt-1">
-                Estructurar Nueva Rutina
-              </h3>
-              <p className="font-body-md text-sm text-secondary">
-                Personaliza series, repeticiones, descansos y tempos en el programador de mesociclos antes de entrenar.
-              </p>
-              <div className="flex items-center gap-2 text-xs text-secondary mt-2 font-code-data">
-                <span>Catálogo de 22+ ejercicios</span>
-                <span>•</span>
-                <span>Plantillas maestras</span>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => navigate('rutina-de-entrenamiento')}
-              className="w-full py-3 px-4 rounded-xl bg-surface-container-low hover:bg-surface-container text-primary font-label-md text-sm font-bold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer border border-surface-container"
-            >
-              <span className="material-symbols-outlined text-lg">tune</span>
-              <span>Ir a Rutinas</span>
-            </button>
           </div>
         </div>
 
@@ -304,12 +546,12 @@ export const WorkoutLogView: React.FC = () => {
                 <h2 className="font-headline-md text-headline-md font-bold text-on-surface">
                   Historial de Sesiones Registradas
                 </h2>
-                <span className="px-2.5 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-code-data text-xs font-semibold">
+                <span className="px-2.5 py-0.5 rounded-md bg-surface-container text-on-surface-variant font-code-data text-xs font-semibold tabular-nums">
                   {executedWorkoutsHistory.length} registros
                 </span>
               </div>
               <p className="font-body-md text-xs text-secondary">
-                Historial inmutable sincronizado en Firestore: sesiones completadas, canceladas y telemetría de sobrecarga progresiva.
+                Historial inmutable sincronizado en Neon DB: sesiones completadas, canceladas y telemetría de sobrecarga progresiva.
               </p>
             </div>
 
@@ -514,7 +756,7 @@ export const WorkoutLogView: React.FC = () => {
               <div className="bg-surface-container px-space-lg py-2 flex items-center gap-2 text-xs text-secondary border-b border-surface-container/60">
                 <span className="material-symbols-outlined text-primary text-sm">lock</span>
                 <span>
-                  Registro histórico inmutable en Firestore. No modificable ni eliminable desde el cliente.
+                  Registro histórico inmutable en Neon DB. No modificable ni eliminable desde el cliente.
                 </span>
               </div>
 
@@ -906,10 +1148,10 @@ export const WorkoutLogView: React.FC = () => {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm pb-space-sm border-b border-surface-container/30">
                   <div className="flex flex-col">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary font-label-sm text-label-sm font-semibold uppercase">
-                        {currentExercise.muscleGroup}
+                      <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary font-label-sm text-label-sm font-semibold uppercase">
+                        {MUSCLE_GROUP_LABELS[currentExercise.muscleGroup as MuscleGroup] || currentExercise.muscleGroup}
                       </span>
-                      <span className="px-2 py-0.5 rounded-full bg-surface-container text-on-surface font-label-sm text-label-sm capitalize">
+                      <span className="px-2 py-0.5 rounded-md bg-surface-container text-on-surface font-label-sm text-label-sm capitalize">
                         {currentExercise.equipment}
                       </span>
                       {currentExercise.tempo && (
@@ -922,18 +1164,29 @@ export const WorkoutLogView: React.FC = () => {
                     <h2 className="font-headline-md text-headline-md text-on-surface font-bold tracking-tight mt-1">
                       {currentExercise.exerciseName}
                     </h2>
-                    <span className="font-body-md text-body-md text-secondary">
-                      Objetivo: {currentExercise.sets.length} series efectivas • RPE 8-9 (RIR 1-2)
-                    </span>
+                    {(() => {
+                      const refSet = nextIncompleteSet || currentExercise.sets[0];
+                      const rMin = refSet?.targetRepsMin ?? 8;
+                      const rMax = refSet?.targetRepsMax ?? rMin;
+                      const repRangeLabel = rMax !== rMin ? `${rMin}-${rMax}` : `${rMin}`;
+                      const targetRirLabel = refSet?.targetRir ?? 2;
+                      return (
+                        <span className="font-body-md text-body-md text-secondary tabular-nums">
+                          Objetivo: {currentExercise.sets.length} series · {repRangeLabel} reps · RIR objetivo {targetRirLabel} · Descanso {currentExercise.restSeconds}s
+                        </span>
+                      );
+                    })()}
                   </div>
 
                   <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
                     <div className="bg-surface-container-low p-space-sm rounded-xl flex items-center gap-2 border border-surface-container/40">
                       <span className="material-symbols-outlined text-primary text-lg">history</span>
                       <div className="flex flex-col">
-                        <span className="font-label-sm text-label-sm text-secondary">Récord / Anterior:</span>
-                        <span className="font-label-md text-label-md text-on-surface font-semibold tracking-tight">
-                          {currentExercise.historicalRecord || '80.0 kg × 8 reps'}
+                        <span className="font-label-sm text-label-sm text-secondary">Último Registro:</span>
+                        <span className="font-label-md text-label-md text-on-surface font-semibold tracking-tight tabular-nums">
+                          {liveLastLift
+                            ? `${liveLastLift.label}${liveLastLift.formattedDate ? ` (${liveLastLift.formattedDate})` : ''}`
+                            : currentExercise.historicalRecord || 'Sin historial previo'}
                         </span>
                       </div>
                     </div>
@@ -942,9 +1195,13 @@ export const WorkoutLogView: React.FC = () => {
                       <div className="bg-primary/5 p-space-sm rounded-xl flex items-center gap-2 border border-primary/20">
                         <span className="material-symbols-outlined text-primary text-lg">psychology</span>
                         <div className="flex flex-col">
-                          <span className="font-label-sm text-label-sm text-primary font-semibold">Prescripción Sugerida:</span>
-                          <span className="font-label-md text-label-md text-on-surface font-bold font-code-data tracking-tight">
-                            {nextIncompleteSet.weightKg} kg × {nextIncompleteSet.targetRepsMin || 8}-{nextIncompleteSet.targetRepsMax || 10} reps
+                          <span className="font-label-sm text-label-sm text-primary font-semibold">Objetivo de Hoy:</span>
+                          <span className="font-label-md text-label-md text-on-surface font-bold font-code-data tracking-tight tabular-nums">
+                            {nextIncompleteSet.weightKg} kg × {nextIncompleteSet.targetRepsMin || 8}
+                            {nextIncompleteSet.targetRepsMax && nextIncompleteSet.targetRepsMax !== nextIncompleteSet.targetRepsMin
+                              ? `-${nextIncompleteSet.targetRepsMax}`
+                              : ''}{' '}
+                            reps · RIR {nextIncompleteSet.targetRir ?? 2}
                           </span>
                         </div>
                       </div>
@@ -1222,13 +1479,14 @@ export const WorkoutLogView: React.FC = () => {
                           </span>
                           <span className="text-xs">Serie {set.setNumber}</span>
                         </div>
-                        <div className="col-span-3 sm:col-span-3 text-center">
+                        <div className="col-span-3 sm:col-span-3 text-center tabular-nums">
                           {set.weightKg > 0 ? `${set.weightKg} kg` : '—'}
                         </div>
-                        <div className="col-span-2 sm:col-span-2 text-center">
-                          {set.targetRepsMin || 8} reps
+                        <div className="col-span-2 sm:col-span-2 text-center tabular-nums">
+                          {set.targetRepsMin || 8}
+                          {set.targetRepsMax && set.targetRepsMax !== set.targetRepsMin ? `-${set.targetRepsMax}` : ''} reps
                         </div>
-                        <div className="col-span-2 sm:col-span-2 text-center text-xs">
+                        <div className="col-span-2 sm:col-span-2 text-center text-xs tabular-nums">
                           RIR {set.targetRir ?? 2}
                         </div>
                         <div className="col-span-2 sm:col-span-3 text-right text-xs">
@@ -1473,11 +1731,11 @@ export const WorkoutLogView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Firestore Telemetry Badge */}
+              {/* Neon DB Telemetry Badge */}
               <div className="p-space-sm rounded-xl bg-surface-container-low/70 flex items-center gap-space-sm text-secondary font-label-sm text-label-sm border border-surface-container/30">
                 <span className="material-symbols-outlined text-primary text-base shrink-0">database</span>
                 <span>
-                  Cada serie confirmada se sincroniza en tiempo real con Cloud Firestore en <code className="font-code-data text-on-surface font-semibold">users/{'{uid}'}/workoutSessions</code>.
+                  Cada serie confirmada se sincroniza en tiempo real con Neon DB PostgreSQL (<code className="font-code-data text-on-surface font-semibold">/api/v1/athlete/workouts</code>).
                 </span>
               </div>
             </aside>

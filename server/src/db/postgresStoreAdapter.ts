@@ -1007,4 +1007,92 @@ export class PostgresStoreAdapter implements ICleanSlateNoSQLAdapter {
       nextStartKey: hasMore ? String(offset + limit) : undefined,
     };
   }
+
+  /**
+   * Atomically marks a single training routine as active (`isActive: true, isDefault: true`)
+   * and deactivates all other `ROUTINE#*` entries for `uid` within one PostgreSQL transaction.
+   */
+  async setActiveTrainingRoutine(
+    uid: string,
+    routineId: string
+  ): Promise<{ activeRoutine: Record<string, any> | null; routines: Array<Record<string, any>> }> {
+    const cleanUid = uid.trim();
+    const cleanRoutineId = routineId.trim();
+    if (!cleanUid || !cleanRoutineId) {
+      throw new Error('INVALID_ROUTINE_ACTIVATION_ARGS: uid and routineId are required.');
+    }
+    const pk = `USER#${cleanUid}`;
+    const nowIso = new Date().toISOString();
+
+    return withTransaction(async client => {
+      const res = await client.query<{
+        sk: string;
+        payload: Record<string, any>;
+      }>(
+        `SELECT sk, payload
+         FROM user_entities
+         WHERE pk = $1 AND uid = $2 AND sk LIKE 'ROUTINE!#%' ESCAPE '!'
+         ORDER BY sk ASC
+         FOR UPDATE`,
+        [pk, cleanUid]
+      );
+
+      const targetSk = `ROUTINE#${cleanRoutineId}`;
+      if (!res.rows.some(row => row.sk === targetSk)) {
+        return { activeRoutine: null, routines: [] };
+      }
+
+      let activeRoutine: Record<string, any> | null = null;
+      const routines: Array<Record<string, any>> = [];
+
+      for (const row of res.rows) {
+        const isTarget = row.sk === targetSk;
+        const entityId = row.sk.slice('ROUTINE#'.length);
+        const existingPayload = row.payload && typeof row.payload === 'object' ? row.payload : {};
+        const currentPayload =
+          existingPayload.payload && typeof existingPayload.payload === 'object'
+            ? existingPayload.payload
+            : existingPayload;
+
+        const nextPayload = {
+          ...currentPayload,
+          id: entityId,
+          isActive: isTarget,
+          isDefault: isTarget,
+          updatedAt: nowIso,
+        };
+
+        const nextItem = {
+          ...existingPayload,
+          pk,
+          sk: row.sk,
+          uid: cleanUid,
+          entityType: 'training_routine',
+          entityId,
+          entityDateKey: `training_routine#${nowIso}#${entityId}`,
+          payload: nextPayload,
+          createdAt: existingPayload.createdAt || currentPayload.createdAt || nowIso,
+          updatedAt: nowIso,
+          version: Number(existingPayload.version ?? 1) + 1,
+        };
+
+        await client.query(
+          `UPDATE user_entities
+           SET entity_type = 'training_routine',
+               entity_date = $4,
+               payload = $5::jsonb,
+               updated_at = $6::timestamptz
+           WHERE pk = $1 AND sk = $2 AND uid = $3`,
+          [pk, row.sk, cleanUid, nowIso.slice(0, 10), JSON.stringify(nextItem), nowIso]
+        );
+
+        routines.push(nextPayload);
+        if (isTarget) {
+          activeRoutine = nextPayload;
+        }
+      }
+
+      return { activeRoutine, routines };
+    });
+  }
 }

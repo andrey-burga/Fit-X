@@ -398,7 +398,7 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
     _actorUid: string,
     options: { limit?: number; startKey?: string } = {}
   ): Promise<{ items: WorkoutRoutineRecord[]; nextStartKey?: string }> {
-    const res = await this.transport.request<{ items?: unknown[]; nextStartKey?: string }>({
+    const res = await this.transport.request<{ items?: unknown[]; routines?: unknown[]; nextStartKey?: string }>({
       method: 'GET',
       path: '/api/v1/athlete/routines',
       query: {
@@ -406,10 +406,41 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
         startKey: options.startKey,
       },
     });
+    const rawList = res.data?.items ?? res.data?.routines;
+    const normalized = unwrapItemList<WorkoutRoutineRecord>(rawList).map(r => {
+      const activeFlag = Boolean(r.isActive ?? r.isDefault);
+      return { ...r, isActive: activeFlag, isDefault: activeFlag };
+    });
     return {
-      items: unwrapItemList<WorkoutRoutineRecord>(res.data?.items),
+      items: normalized,
       nextStartKey: res.data?.nextStartKey,
     };
+  }
+
+  async createWorkoutRoutine(
+    _actorUid: string,
+    routine: Omit<WorkoutRoutineRecord, 'id' | 'updatedAt'> & { id?: string; updatedAt?: string }
+  ): Promise<WorkoutRoutineRecord> {
+    validateWorkoutRoutineInput(routine as unknown as Record<string, unknown>);
+    if (routine.id !== undefined) {
+      assertSafeIdentifier(routine.id, 'routine.id');
+    }
+    const res = await this.transport.request<{ item?: unknown; routine?: WorkoutRoutineRecord }>({
+      method: 'POST',
+      path: '/api/v1/athlete/routines',
+      body: routine,
+    });
+    const unwrapped = res.data?.routine ?? unwrapSinglePayload<WorkoutRoutineRecord>(res.data?.item);
+    if (!unwrapped) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_ROUTINE_RESPONSE',
+        'POST /api/v1/athlete/routines no devolvió la rutina creada.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+    const activeFlag = Boolean(unwrapped.isActive ?? unwrapped.isDefault);
+    return { ...unwrapped, isActive: activeFlag, isDefault: activeFlag };
   }
 
   async saveWorkoutRoutine(
@@ -423,7 +454,9 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
       path: `/api/v1/athlete/routines/${encodeURIComponent(routineId)}`,
       body: routine,
     });
-    return res.data?.routine ?? unwrapSinglePayload<WorkoutRoutineRecord>(res.data?.item) ?? routine;
+    const unwrapped = res.data?.routine ?? unwrapSinglePayload<WorkoutRoutineRecord>(res.data?.item) ?? routine;
+    const activeFlag = Boolean(unwrapped.isActive ?? unwrapped.isDefault);
+    return { ...unwrapped, isActive: activeFlag, isDefault: activeFlag };
   }
 
   async deleteWorkoutRoutine(_actorUid: string, routineId: string): Promise<void> {
@@ -432,6 +465,40 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
       method: 'DELETE',
       path: `/api/v1/athlete/routines/${encodeURIComponent(safeId)}`,
     });
+  }
+
+  async activateWorkoutRoutine(
+    _actorUid: string,
+    routineId: string
+  ): Promise<{ routine: WorkoutRoutineRecord; routines: WorkoutRoutineRecord[] }> {
+    const safeId = assertSafeIdentifier(routineId, 'routineId');
+    const res = await this.transport.request<{ routine?: unknown; routines?: unknown[] }>({
+      method: 'PATCH',
+      path: `/api/v1/athlete/routines/${encodeURIComponent(safeId)}/activate`,
+      body: {},
+    });
+    const routines = unwrapItemList<WorkoutRoutineRecord>(res.data?.routines).map(r => {
+      const activeFlag = Boolean(r.isActive ?? r.isDefault);
+      return { ...r, isActive: activeFlag, isDefault: activeFlag };
+    });
+    const activeRaw = unwrapSinglePayload<WorkoutRoutineRecord>(res.data?.routine);
+    const routine =
+      activeRaw ??
+      routines.find(r => r.id === safeId) ??
+      routines.find(r => r.isActive || r.isDefault);
+    if (!routine) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_ROUTINE_RESPONSE',
+        `PATCH /api/v1/athlete/routines/${safeId}/activate no devolvió la rutina activada.`,
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+    const activeFlag = Boolean(routine.isActive ?? routine.isDefault);
+    return {
+      routine: { ...routine, isActive: activeFlag, isDefault: activeFlag },
+      routines,
+    };
   }
 
   async listExecutedWorkouts(
@@ -739,14 +806,9 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
     };
   }
 
-  async setDefaultRoutine(_actorUid: string, routineId: string): Promise<WorkoutRoutineRecord[]> {
-    const safeId = assertSafeIdentifier(routineId, 'routineId');
-    const res = await this.transport.request<{ routines?: unknown[] }>({
-      method: 'POST',
-      path: `/api/v1/athlete/routines/${encodeURIComponent(safeId)}/default`,
-      body: {},
-    });
-    return unwrapItemList<WorkoutRoutineRecord>(res.data?.routines);
+  async setDefaultRoutine(actorUid: string, routineId: string): Promise<WorkoutRoutineRecord[]> {
+    const res = await this.activateWorkoutRoutine(actorUid, routineId);
+    return res.routines;
   }
 
   async listCardioSessions(

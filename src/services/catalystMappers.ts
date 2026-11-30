@@ -593,22 +593,26 @@ function toCleanRoutineDays(days: RoutineDay[]): WorkoutRoutineRecord['days'] {
     id: day.id,
     name: day.name,
     shortName: day.shortName,
+    ...(day.dayOfWeek ? { dayOfWeek: day.dayOfWeek } : {}),
     focusDescription: day.focusDescription || '',
     ...(day.isRestDay !== undefined ? { isRestDay: Boolean(day.isRestDay) } : {}),
-    exercises: (day.exercises || []).map(cfg => {
+    exercises: (day.exercises || []).map((cfg, idx) => {
       const catItem = getExerciseById(cfg.exerciseId);
       return {
         id: cfg.id,
         exerciseId: cfg.exerciseId,
-        exerciseName: catItem?.name || cfg.exerciseId,
-        muscleGroup: toCleanMuscleGroup(catItem?.muscleGroup),
-        equipment: toCleanEquipment(catItem?.equipment),
+        exerciseName: catItem?.name || cfg.exerciseName || cfg.exerciseId,
+        muscleGroup: toCleanMuscleGroup(catItem?.muscleGroup || cfg.muscleGroup),
+        equipment: toCleanEquipment(catItem?.equipment || cfg.equipment),
+        orderIndex: typeof cfg.orderIndex === 'number' ? cfg.orderIndex : idx + 1,
         sets: Math.max(1, Number(cfg.sets) || 3),
         repsMin: Math.max(1, Number(cfg.repsMin) || 8),
         repsMax: Math.max(1, Number(cfg.repsMax) || 12),
         targetRir: Math.max(0, Math.min(10, Number(cfg.targetRir ?? 2))),
         targetWeightKg: Math.max(0, Number(cfg.targetWeightKg ?? 0)),
-        restSeconds: Math.max(15, Number(cfg.restSeconds) || 90),
+        restSeconds: Math.max(0, Number(cfg.restSeconds ?? 90)),
+        ...(cfg.tempo ? { tempo: cfg.tempo } : {}),
+        ...(cfg.notes ? { notes: cfg.notes } : {}),
       };
     }),
   }));
@@ -625,6 +629,9 @@ function fromCleanRoutineDays(days: WorkoutRoutineRecord['days']): RoutineDay[] 
     exercises: (day.exercises || []).map((cfg: any, idx: number): PlannedExerciseConfig => ({
       id: cfg.id,
       exerciseId: cfg.exerciseId,
+      ...(cfg.exerciseName ? { exerciseName: cfg.exerciseName } : {}),
+      ...(cfg.muscleGroup ? { muscleGroup: cfg.muscleGroup } : {}),
+      ...(cfg.equipment ? { equipment: cfg.equipment } : {}),
       orderIndex: typeof cfg.orderIndex === 'number' ? cfg.orderIndex : idx + 1,
       sets: cfg.sets ?? 3,
       repsMin: cfg.repsMin ?? 8,
@@ -642,6 +649,7 @@ export function toCleanWorkoutRoutine(routine: WorkoutRoutine | MesocycleRoutine
   const meso = routine as Partial<MesocycleRoutine>;
   const durationWeeksRaw = meso.mesocycleConfig?.durationWeeks;
   const durationWeeks: 4 | 6 | 8 = durationWeeksRaw === 6 || durationWeeksRaw === 8 ? durationWeeksRaw : 4;
+  const activeFlag = Boolean(routine.isActive ?? routine.isDefault);
 
   const base: WorkoutRoutineRecord = {
     id: routine.id,
@@ -649,8 +657,11 @@ export function toCleanWorkoutRoutine(routine: WorkoutRoutine | MesocycleRoutine
     description: routine.description || '',
     goal: routine.goal || 'hipertrofia',
     frequencyDays: Math.max(1, Number(routine.frequencyDays) || 4),
-    isDefault: Boolean(routine.isDefault),
+    isActive: activeFlag,
+    isDefault: activeFlag,
+    ...(routine.sourceTemplateId ? { sourceTemplateId: routine.sourceTemplateId } : {}),
     days: toCleanRoutineDays(routine.days),
+    ...(routine.createdAt ? { createdAt: routine.createdAt } : {}),
     updatedAt: routine.updatedAt || new Date().toISOString(),
   };
 
@@ -679,6 +690,7 @@ export function fromCleanWorkoutRoutine(
   rec: WorkoutRoutineRecord & Record<string, any>,
   userId: string
 ): WorkoutRoutine | MesocycleRoutine {
+  const activeFlag = Boolean(rec.isActive ?? rec.isDefault);
   const base: WorkoutRoutine = {
     id: rec.id,
     userId,
@@ -687,7 +699,8 @@ export function fromCleanWorkoutRoutine(
     goal: rec.goal || 'hipertrofia',
     frequencyDays: rec.frequencyDays || 4,
     days: fromCleanRoutineDays(rec.days || []),
-    isDefault: Boolean(rec.isDefault),
+    isActive: activeFlag,
+    isDefault: activeFlag,
     sourceTemplateId: rec.sourceTemplateId,
     createdAt: rec.createdAt || rec.updatedAt || new Date().toISOString(),
     updatedAt: rec.updatedAt || new Date().toISOString(),

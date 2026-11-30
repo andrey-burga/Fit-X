@@ -748,6 +748,7 @@ export const instantiateRoutineFromTemplate = (
     goal: template.goal,
     frequencyDays: template.frequencyDays,
     days: clonedDays,
+    isActive: true,
     isDefault: true,
     sourceTemplateId: template.id,
     createdAt: now,

@@ -1113,8 +1113,16 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
     ...specById('athlete.routines.setDefault'),
     handler: async ctx => {
       const actor = await authenticateForSpec(ctx);
-      const routines = await ctx.athleteService.setDefaultRoutine(actor, ctx.params.routineId);
-      return { status: 200, headers: ctx.corsHeaders, body: { success: true, routines } };
+      const res = await ctx.athleteService.activateWorkoutRoutine(actor, ctx.params.routineId);
+      return { status: 200, headers: ctx.corsHeaders, body: { success: true, routine: res.routine, routines: res.routines } };
+    },
+  },
+  {
+    ...specById('athlete.routines.activate'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const res = await ctx.athleteService.activateWorkoutRoutine(actor, ctx.params.routineId);
+      return { status: 200, headers: ctx.corsHeaders, body: { success: true, routine: res.routine, routines: res.routines } };
     },
   },
   {
@@ -1226,6 +1234,19 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
           routines: page.items.map(i => i.payload),
           nextStartKey: page.nextStartKey,
         },
+      };
+    },
+  },
+  {
+    ...specById('athlete.routines.create'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const item = await ctx.athleteService.createWorkoutRoutine(actor, body);
+      return {
+        status: 201,
+        headers: ctx.corsHeaders,
+        body: { success: true, routine: item.payload, item },
       };
     },
   },
