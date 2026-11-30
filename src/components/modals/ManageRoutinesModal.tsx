@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { WorkoutRoutine } from '../../types/workout';
 import { MASTER_WORKOUT_TEMPLATES } from '../../data/workoutTemplates';
 import { formatRoutineGoalLabel } from '../../utils/workoutHistoryHelpers';
+import { exportRoutineToPdf } from '../../utils/routinePdfExporter';
 
 interface ManageRoutinesModalProps {
   isOpen: boolean;
@@ -15,6 +16,7 @@ interface ManageRoutinesModalProps {
   onEditRoutine?: (routine: WorkoutRoutine) => void;
   onRenameRoutine: (id: string, newName: string) => Promise<void>;
   onDeleteRoutine: (id: string) => Promise<void>;
+  onExportRoutinePdf?: (routine: WorkoutRoutine) => void;
 }
 
 export const ManageRoutinesModal: React.FC<ManageRoutinesModalProps> = ({
@@ -29,11 +31,13 @@ export const ManageRoutinesModal: React.FC<ManageRoutinesModalProps> = ({
   onEditRoutine,
   onRenameRoutine,
   onDeleteRoutine,
+  onExportRoutinePdf,
 }) => {
   const [activeTab, setActiveTab] = useState<'mis_rutinas' | 'plantillas'>(initialTab);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [exportingId, setExportingId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
@@ -286,6 +290,29 @@ export const ManageRoutinesModal: React.FC<ManageRoutinesModalProps> = ({
                             Activar
                           </button>
                         )}
+                        <button
+                          type="button"
+                          disabled={exportingId === routine.id}
+                          onClick={() => {
+                            setExportingId(routine.id);
+                            try {
+                              if (onExportRoutinePdf) {
+                                onExportRoutinePdf(routine);
+                              } else {
+                                exportRoutineToPdf(routine);
+                              }
+                            } finally {
+                              window.setTimeout(() => setExportingId(null), 500);
+                            }
+                          }}
+                          className="p-1.5 rounded-lg text-primary hover:bg-primary/10 cursor-pointer disabled:opacity-50"
+                          title="Descargar PDF de rutina"
+                          aria-label={`Descargar PDF de ${routine.name}`}
+                        >
+                          <span className="material-symbols-outlined text-base">
+                            {exportingId === routine.id ? 'sync' : 'picture_as_pdf'}
+                          </span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => {

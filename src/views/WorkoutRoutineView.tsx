@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
-import { getExerciseById } from '../data/exerciseCatalog';
+import { getAllExercises, getExerciseById } from '../data/exerciseCatalog';
 import { PlannedExerciseConfig, RoutineDay, WorkoutRoutine } from '../types/workout';
 import { AddExerciseToRoutineModal } from '../components/modals/AddExerciseToRoutineModal';
 import { EditRoutineExerciseModal } from '../components/modals/EditRoutineExerciseModal';
@@ -14,6 +14,7 @@ import {
   MUSCLE_GROUP_LABELS,
   resolvePlannedExerciseDisplay,
 } from '../utils/workoutHistoryHelpers';
+import { exportRoutineToPdf } from '../utils/routinePdfExporter';
 import {
   generateDayRecommendations,
   ExerciseRecommendation,
@@ -54,6 +55,7 @@ export const WorkoutRoutineView: React.FC = () => {
   const [activatingRoutineId, setActivatingRoutineId] = useState<string | null>(null);
   const [deletingRoutineId, setDeletingRoutineId] = useState<string | null>(null);
   const [isDeletingRoutine, setIsDeletingRoutine] = useState(false);
+  const [exportingRoutineId, setExportingRoutineId] = useState<string | null>(null);
 
   // Builder & Modals State
   const [builderState, setBuilderState] = useState<{
@@ -214,10 +216,23 @@ export const WorkoutRoutineView: React.FC = () => {
     }
   };
 
-  const handleExportSummary = () => {
-    if (!activeRoutine) return;
-    window.print();
-    showToast('Vista de exportación PDF lista para imprimir', 'info');
+  const handleExportSummary = (targetRoutine?: WorkoutRoutine) => {
+    const routineToExport = targetRoutine || activeRoutine;
+    if (!routineToExport) return;
+    setExportingRoutineId(routineToExport.id);
+    try {
+      const filename = exportRoutineToPdf(routineToExport, {
+        exercisesCatalog: getAllExercises(),
+        executedWorkoutsHistory,
+        workoutHistory,
+      });
+      showToast(`PDF descargado: ${filename}`, 'success');
+    } catch (err) {
+      console.error('Error al generar PDF de rutina:', err);
+      showToast('No se pudo generar el PDF de la rutina', 'warning');
+    } finally {
+      window.setTimeout(() => setExportingRoutineId(null), 500);
+    }
   };
 
   const myRoutinesSection = (
@@ -437,6 +452,18 @@ export const WorkoutRoutineView: React.FC = () => {
                     )}
                     <button
                       type="button"
+                      onClick={() => handleExportSummary(routine)}
+                      disabled={exportingRoutineId === routine.id}
+                      title="Descargar rutina en PDF"
+                      aria-label={`Descargar PDF de ${routine.name}`}
+                      className="p-2 rounded-lg bg-surface-container-lowest hover:bg-surface-container border border-surface-container text-primary hover:text-primary-container cursor-pointer disabled:opacity-50"
+                    >
+                      <span className="material-symbols-outlined text-base">
+                        {exportingRoutineId === routine.id ? 'sync' : 'picture_as_pdf'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setBuilderState({ isOpen: true, mode: 'edit', routine })}
                       className="py-2 px-3 rounded-lg bg-surface-container-lowest hover:bg-surface-container border border-surface-container text-on-surface text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                     >
@@ -521,12 +548,15 @@ export const WorkoutRoutineView: React.FC = () => {
             <span>Asistente de Descarga</span>
           </button>
           <button
-            onClick={handleExportSummary}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-container-lowest hover:bg-surface-container text-on-surface font-label-md text-label-md shadow-xs transition-colors cursor-pointer border border-surface-container whitespace-nowrap"
+            onClick={() => handleExportSummary(activeRoutine)}
+            disabled={exportingRoutineId === activeRoutine.id}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-container-lowest hover:bg-surface-container text-on-surface font-label-md text-label-md shadow-xs transition-colors cursor-pointer border border-surface-container whitespace-nowrap disabled:opacity-60"
             type="button"
           >
-            <span className="material-symbols-outlined text-base text-secondary">picture_as_pdf</span>
-            <span>Exportar PDF</span>
+            <span className="material-symbols-outlined text-base text-primary">
+              {exportingRoutineId === activeRoutine.id ? 'sync' : 'picture_as_pdf'}
+            </span>
+            <span>{exportingRoutineId === activeRoutine.id ? 'Generando PDF...' : 'Descargar PDF'}</span>
           </button>
           <button
             onClick={() => navigate('planificador-mesociclo')}
@@ -1220,6 +1250,7 @@ export const WorkoutRoutineView: React.FC = () => {
         onEditRoutine={routine => setBuilderState({ isOpen: true, mode: 'edit', routine })}
         onRenameRoutine={(id, newName) => updateWorkoutRoutine(id, { name: newName })}
         onDeleteRoutine={id => deleteWorkoutRoutine(id)}
+        onExportRoutinePdf={routine => handleExportSummary(routine)}
       />
 
       <RoutineBuilderModal
