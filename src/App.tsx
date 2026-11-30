@@ -67,8 +67,11 @@ const AppContent: React.FC = () => {
     typeof window !== 'undefined' &&
     window.location.pathname.replace(/\/+$/, '') === '/auth/callback';
 
-  // 2. Initializing state on /auth/callback or protected/auth routes: ProtectedRoute displays the secure branded loader (Zero data leakage)
-  if (authStatus === 'initializing' && (isAuthCallbackPathname || currentPath !== 'landing')) {
+  // 2. Initializing state on /auth/callback or protected routes: ProtectedRoute displays the secure branded loader
+  if (
+    authStatus === 'initializing' &&
+    (isAuthCallbackPathname || (currentPath !== 'landing' && currentPath !== 'login'))
+  ) {
     return (
       <ProtectedRoute>
         <div />

@@ -263,11 +263,17 @@ export function buildPathWithPreservedMode(
   return qs ? `${basePath}?${qs}` : basePath;
 }
 
+let isDispatchingRouteChange = false;
+
 export function navigateBrowserPath(
   targetPath: string,
-  options: { replace?: boolean } = {}
+  options: { replace?: boolean; silent?: boolean } = {}
 ): void {
   if (typeof window === 'undefined' || typeof window.history === 'undefined') {
+    return;
+  }
+  const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (currentUrl === targetPath) {
     return;
   }
   if (options.replace) {
@@ -275,5 +281,12 @@ export function navigateBrowserPath(
   } else {
     window.history.pushState({}, '', targetPath);
   }
-  window.dispatchEvent(new Event(ROUTE_CHANGE_EVENT));
+  if (!options.silent && !isDispatchingRouteChange) {
+    isDispatchingRouteChange = true;
+    try {
+      window.dispatchEvent(new Event(ROUTE_CHANGE_EVENT));
+    } finally {
+      isDispatchingRouteChange = false;
+    }
+  }
 }

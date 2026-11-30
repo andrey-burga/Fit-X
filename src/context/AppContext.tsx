@@ -75,7 +75,6 @@ import {
   authRepo,
   athleteRepo,
   parseAppRoute,
-  navigateBrowserPath,
   CleanSlateRepositoryError,
   ROUTE_CHANGE_EVENT,
   type ParsedAppRoute,
@@ -609,8 +608,8 @@ function resolveEffectiveAuthRoute(): ParsedAppRoute {
       search: hashSearch,
       origin: window.location.origin,
     });
+    // Never classify `#/login` hash as `/auth/login` pathname redirect; `#/login` is already canonical.
     if (
-      hashRoute.routeId === 'auth-login' ||
       hashRoute.routeId === 'auth-callback' ||
       hashRoute.routeId === 'accept-invitation'
     ) {
@@ -655,6 +654,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const [currentPath, setCurrentPath] = useState<NavigationPath>(getInitialPath);
+  const currentPathRef = useRef<NavigationPath>(currentPath);
+  currentPathRef.current = currentPath;
+  const isSyncingRouteRef = useRef<boolean>(false);
   const [redirectPath, setRedirectPath] = useState<NavigationPath | null>(null);
   const callbackAttemptedRef = useRef<string | null>(null);
 
@@ -983,109 +985,152 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }, 3000);
   }, []);
 
+  const setPathIfChanged = useCallback((targetPath: NavigationPath) => {
+    setCurrentPath(prev => (prev === targetPath ? prev : targetPath));
+  }, []);
+
+  const setHashIfChanged = useCallback((targetPath: NavigationPath) => {
+    if (typeof window === 'undefined') return;
+    const desiredHash = targetPath === 'landing' ? '#/' : `#/${targetPath}`;
+    if (window.location.hash !== desiredHash) {
+      window.location.hash = desiredHash;
+    }
+  }, []);
+
+  const syncToRootWithHash = useCallback(
+    (targetPath: NavigationPath) => {
+      if (typeof window === 'undefined') return;
+      const desiredHash = targetPath === 'landing' ? '#/' : `#/${targetPath}`;
+      if (window.location.pathname !== '/' || window.location.search !== '') {
+        window.history.replaceState({}, '', `/${desiredHash}`);
+      } else if (window.location.hash !== desiredHash) {
+        window.location.hash = desiredHash;
+      }
+    },
+    []
+  );
+
   const navigate = useCallback(
     (path: NavigationPath) => {
       if (isPrivatePath(path) && authStatus !== 'authenticated') {
-        setRedirectPath(path);
-        setCurrentPath('login');
-        if (typeof window !== 'undefined') {
-          window.location.hash = '#/login';
+        setRedirectPath(prev => (prev === path ? prev : path));
+        if (currentPathRef.current !== 'login') {
+          setPathIfChanged('login');
         }
+        setHashIfChanged('login');
         setIsMobileSidebarOpen(false);
         return;
       }
 
       if (authStatus === 'authenticated' && currentUser?.onboardingCompleted === false && path !== 'onboarding') {
-        setCurrentPath('onboarding');
-        if (typeof window !== 'undefined') {
-          window.location.hash = '#/onboarding';
+        if (currentPathRef.current !== 'onboarding') {
+          setPathIfChanged('onboarding');
+          showToast('Por favor completa la configuración inicial para ingresar a tu dashboard personalizado.', 'info');
         }
+        setHashIfChanged('onboarding');
         setIsMobileSidebarOpen(false);
-        showToast('Por favor completa la configuración inicial para ingresar a tu dashboard personalizado.', 'info');
         return;
       }
 
-      setCurrentPath(path);
-      if (typeof window !== 'undefined') {
-        window.location.hash = path === 'landing' ? '#/' : `#/${path}`;
+      const desiredHash = path === 'landing' ? '#/' : `#/${path}`;
+      if (
+        currentPathRef.current === path &&
+        (typeof window === 'undefined' || window.location.hash === desiredHash)
+      ) {
+        setIsMobileSidebarOpen(false);
+        return;
       }
+
+      setPathIfChanged(path);
+      setHashIfChanged(path);
       setIsMobileSidebarOpen(false);
       if (typeof window !== 'undefined') {
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     },
-    [authStatus, currentUser?.onboardingCompleted, showToast]
+    [authStatus, currentUser?.onboardingCompleted, setHashIfChanged, setPathIfChanged, showToast]
   );
 
   useEffect(() => {
     const handleHashChange = () => {
-      const effectiveAuthRoute = resolveEffectiveAuthRoute();
-      if (effectiveAuthRoute.routeId === 'accept-invitation') {
-        setCurrentPath('aceptar-invitacion');
-        return;
-      }
-      if (effectiveAuthRoute.routeId === 'auth-login') {
-        if (authStatus === 'authenticated') {
-          const target: NavigationPath =
-            currentUser?.onboardingCompleted === false ? 'onboarding' : 'dashboard-nutricional';
-          navigateBrowserPath('/', { replace: true });
-          window.location.hash = `#/${target}`;
-          setCurrentPath(target);
-        } else {
-          setCurrentPath('login');
-        }
-        return;
-      }
-
-      if (effectiveAuthRoute.routeId === 'auth-callback') {
-        setCurrentPath(resolveTargetPathFromSafeNext(effectiveAuthRoute.safeNextPath));
-        return;
-      }
-
-      const rawHash = window.location.hash.replace(/^#\/?/, '').split('?')[0];
-      if (!rawHash) {
-        setCurrentPath('landing');
-        return;
-      }
-      const hash = rawHash as NavigationPath;
-
-      if (isPrivatePath(hash)) {
-        if (authStatus === 'unauthenticated') {
-          setRedirectPath(hash);
-          setCurrentPath('login');
-          window.location.hash = '#/login';
+      if (isSyncingRouteRef.current) return;
+      isSyncingRouteRef.current = true;
+      try {
+        const effectiveAuthRoute = resolveEffectiveAuthRoute();
+        if (effectiveAuthRoute.routeId === 'accept-invitation') {
+          setPathIfChanged('aceptar-invitacion');
           return;
         }
-        if (currentUser?.onboardingCompleted === false && hash !== 'onboarding') {
-          setCurrentPath('onboarding');
-          window.location.hash = '#/onboarding';
+        if (effectiveAuthRoute.routeId === 'auth-login') {
+          if (authStatus === 'authenticated') {
+            const target: NavigationPath =
+              currentUser?.onboardingCompleted === false ? 'onboarding' : 'dashboard-nutricional';
+            syncToRootWithHash(target);
+            setPathIfChanged(target);
+          } else {
+            syncToRootWithHash('login');
+            setPathIfChanged('login');
+          }
           return;
         }
-      }
 
-      if (isPrivatePath(hash) || PUBLIC_NAVIGATION_PATHS.includes(hash as any)) {
-        setCurrentPath(hash);
+        if (effectiveAuthRoute.routeId === 'auth-callback') {
+          setPathIfChanged(resolveTargetPathFromSafeNext(effectiveAuthRoute.safeNextPath));
+          return;
+        }
+
+        const rawHash = window.location.hash.replace(/^#\/?/, '').split('?')[0];
+        if (!rawHash) {
+          setPathIfChanged('landing');
+          return;
+        }
+        const hash = rawHash as NavigationPath;
+
+        if (isPrivatePath(hash)) {
+          if (authStatus === 'unauthenticated') {
+            setRedirectPath(prev => (prev === hash ? prev : hash));
+            setPathIfChanged('login');
+            setHashIfChanged('login');
+            return;
+          }
+          if (currentUser?.onboardingCompleted === false && hash !== 'onboarding') {
+            setPathIfChanged('onboarding');
+            setHashIfChanged('onboarding');
+            return;
+          }
+        }
+
+        if (isPrivatePath(hash) || PUBLIC_NAVIGATION_PATHS.includes(hash as any)) {
+          setPathIfChanged(hash);
+        }
+      } finally {
+        isSyncingRouteRef.current = false;
       }
     };
 
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
-  }, [authStatus, currentUser?.onboardingCompleted]);
+  }, [authStatus, currentUser?.onboardingCompleted, setHashIfChanged, setPathIfChanged, syncToRootWithHash]);
 
   useEffect(() => {
+    if (authStatus === 'initializing') {
+      return;
+    }
+
     if (authStatus === 'unauthenticated') {
+      if (currentPath === 'login' || currentPath === 'landing' || currentPath === 'aceptar-invitacion') {
+        return;
+      }
       if (isPrivatePath(currentPath)) {
-        setRedirectPath(currentPath);
-        setCurrentPath('login');
-        if (typeof window !== 'undefined') {
-          window.location.hash = '#/login';
-        }
+        setRedirectPath(prev => (prev === currentPath ? prev : currentPath));
+        setPathIfChanged('login');
+        setHashIfChanged('login');
       }
     } else if (authStatus === 'authenticated') {
       if (currentUser?.onboardingCompleted === false) {
-        setCurrentPath('onboarding');
-        if (typeof window !== 'undefined') {
-          window.location.hash = '#/onboarding';
+        if (currentPath !== 'onboarding') {
+          setPathIfChanged('onboarding');
+          setHashIfChanged('onboarding');
         }
       } else if (
         currentPath === 'login' ||
@@ -1097,14 +1142,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           redirectPath && isPrivatePath(redirectPath) && redirectPath !== 'onboarding'
             ? redirectPath
             : 'dashboard-nutricional';
-        setRedirectPath(null);
-        setCurrentPath(target);
-        if (typeof window !== 'undefined') {
-          window.location.hash = `#/${target}`;
+        if (currentPath === target) {
+          return;
         }
+        setRedirectPath(null);
+        setPathIfChanged(target);
+        setHashIfChanged(target);
       }
     }
-  }, [authStatus, currentUser?.onboardingCompleted, currentPath, redirectPath]);
+  }, [
+    authStatus,
+    currentUser?.onboardingCompleted,
+    currentPath,
+    redirectPath,
+    setHashIfChanged,
+    setPathIfChanged,
+  ]);
 
   const hydrateRemoteWorkspace = useCallback(async (uid: string, actorFallback?: Record<string, unknown>) => {
     const snap = await athleteRepo.hydrateWorkspace(uid);
@@ -1254,12 +1307,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             ? 'onboarding'
             : resolveTargetPathFromSafeNext(route.safeNextPath);
 
-        navigateBrowserPath('/', { replace: true });
-        if (typeof window !== 'undefined') {
-          window.location.hash = `#/${targetPath}`;
-        }
+        syncToRootWithHash(targetPath);
         setRedirectPath(null);
-        setCurrentPath(targetPath);
+        setPathIfChanged(targetPath);
       } catch {
         if (!isStillMounted()) return;
         setSessionUid(null);
@@ -1267,14 +1317,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setCurrentUserRole('athlete');
         setAuthStatus('unauthenticated');
         setAuthError(null);
-        navigateBrowserPath('/', { replace: true });
-        if (typeof window !== 'undefined') {
-          window.location.hash = '#/login';
-        }
-        setCurrentPath('login');
+        syncToRootWithHash('login');
+        setPathIfChanged('login');
       }
     },
-    [hydrateRemoteWorkspace]
+    [hydrateRemoteWorkspace, setPathIfChanged, syncToRootWithHash]
   );
 
   // Initial Auth Session Hydration (HTTP HMAC Session Cookie)
@@ -1321,15 +1368,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const profile = await hydrateRemoteWorkspace(uid, me.actor);
         if (!isMounted) return;
         if (route?.routeId === 'accept-invitation') {
-          setCurrentPath('aceptar-invitacion');
+          setPathIfChanged('aceptar-invitacion');
         } else if (route?.routeId === 'auth-login') {
           const targetPath: NavigationPath =
             profile.onboardingCompleted === false
               ? 'onboarding'
               : resolveTargetPathFromSafeNext(route.safeNextPath);
-          navigateBrowserPath('/', { replace: true });
-          window.location.hash = `#/${targetPath}`;
-          setCurrentPath(targetPath);
+          syncToRootWithHash(targetPath);
+          setPathIfChanged(targetPath);
         }
       } catch (err) {
         if (!isMounted) return;
@@ -1355,11 +1401,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setAuthStatus('unauthenticated');
         setAuthError(null);
         if (route?.routeId === 'accept-invitation') {
-          setCurrentPath('aceptar-invitacion');
+          setPathIfChanged('aceptar-invitacion');
         } else if (route?.routeId === 'auth-login') {
-          navigateBrowserPath('/', { replace: true });
-          window.location.hash = '#/login';
-          setCurrentPath('login');
+          syncToRootWithHash('login');
+          setPathIfChanged('login');
         }
       }
     };
@@ -1367,30 +1412,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     void initAuthSession();
 
     const handleRuntimeAuthNavigation = () => {
-      if (!isMounted) return;
-      const route = resolveEffectiveAuthRoute();
-      if (route.routeId === 'accept-invitation') {
-        setCurrentPath('aceptar-invitacion');
-      } else if (route.routeId === 'auth-callback') {
-        void handleHostedCallbackRoute(route, isStillMounted);
-      } else if (route.routeId === 'auth-login') {
-        navigateBrowserPath('/', { replace: true });
-        window.location.hash = '#/login';
-        setCurrentPath('login');
+      if (!isMounted || isSyncingRouteRef.current) return;
+      isSyncingRouteRef.current = true;
+      try {
+        const route = resolveEffectiveAuthRoute();
+        if (route.routeId === 'accept-invitation') {
+          setPathIfChanged('aceptar-invitacion');
+        } else if (route.routeId === 'auth-callback') {
+          void handleHostedCallbackRoute(route, isStillMounted);
+        } else if (route.routeId === 'auth-login' && window.location.pathname !== '/') {
+          syncToRootWithHash('login');
+          setPathIfChanged('login');
+        }
+      } finally {
+        isSyncingRouteRef.current = false;
       }
     };
 
     window.addEventListener('popstate', handleRuntimeAuthNavigation);
-    window.addEventListener('hashchange', handleRuntimeAuthNavigation);
     window.addEventListener(ROUTE_CHANGE_EVENT, handleRuntimeAuthNavigation);
 
     return () => {
       isMounted = false;
       window.removeEventListener('popstate', handleRuntimeAuthNavigation);
-      window.removeEventListener('hashchange', handleRuntimeAuthNavigation);
       window.removeEventListener(ROUTE_CHANGE_EVENT, handleRuntimeAuthNavigation);
     };
-  }, [handleHostedCallbackRoute, hydrateRemoteWorkspace]);
+  }, [handleHostedCallbackRoute, hydrateRemoteWorkspace, setPathIfChanged, syncToRootWithHash]);
 
   // Synchronize local state backup for offline demo resilience and user isolation
   useEffect(() => {
@@ -1497,10 +1544,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           : 'dashboard-nutricional';
 
       setRedirectPath(null);
-      setCurrentPath(targetPath);
-      if (typeof window !== 'undefined') {
-        window.location.hash = `#/${targetPath}`;
-      }
+      syncToRootWithHash(targetPath);
+      setPathIfChanged(targetPath);
       showToast('¡Sesión verificada en VigorCore!', 'success');
       return { success: true };
     } catch (err: any) {
@@ -1519,7 +1564,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setAuthError(message);
       return { success: false, error: message };
     }
-  }, [hydrateRemoteWorkspace, redirectPath, showToast]);
+  }, [hydrateRemoteWorkspace, redirectPath, setPathIfChanged, showToast, syncToRootWithHash]);
 
   const loginWithGoogle = async (): Promise<{ success: boolean; error?: string }> => {
     return {
@@ -1556,11 +1601,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           : 'dashboard-nutricional';
 
       setRedirectPath(null);
-      setCurrentPath(targetPath);
-      if (typeof window !== 'undefined') {
-        navigateBrowserPath('/', { replace: true });
-        window.location.hash = `#/${targetPath}`;
-      }
+      syncToRootWithHash(targetPath);
+      setPathIfChanged(targetPath);
       showToast('¡Sesión iniciada correctamente!', 'success');
       return { success: true, verificationRequired: false };
     } catch (err: any) {
@@ -1618,11 +1660,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             : 'dashboard-nutricional';
 
       setRedirectPath(null);
-      setCurrentPath(targetPath);
-      if (typeof window !== 'undefined') {
-        navigateBrowserPath('/', { replace: true });
-        window.location.hash = `#/${targetPath}`;
-      }
+      syncToRootWithHash(targetPath);
+      setPathIfChanged(targetPath);
       showToast(`¡Cuenta activada con rol [${assignedRole}]!`, 'success');
       return { success: true, assignedRole };
     } catch (err: any) {
@@ -1804,10 +1843,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setHasBiometricsConfigured(false);
 
       setRedirectPath(null);
-      setCurrentPath('login');
-      if (typeof window !== 'undefined') {
-        window.location.hash = '#/login';
-      }
+      syncToRootWithHash('login');
+      setPathIfChanged('login');
 
       showToast('Sesión cerrada correctamente', 'info');
       return { success: true };

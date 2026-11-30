@@ -87,6 +87,8 @@ export interface HttpResponseEnvelope<TData> {
 
 const MUTATING_METHODS: ReadonlySet<HttpMethod> = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const PRE_SESSION_EXCHANGE_PATHS: ReadonlySet<string> = new Set([
+  '/api/v1/auth/login',
+  '/api/v1/auth/register-invite',
   '/api/v1/auth/session/bootstrap-profile',
   '/api/v1/auth/session/exchange',
 ]);
@@ -256,7 +258,7 @@ export class CatalystHttpTransport {
         if (options.method !== 'POST' || !PRE_SESSION_EXCHANGE_PATHS.has(options.path)) {
           throw new CleanSlateRepositoryError(
             'PRE_SESSION_EXCHANGE_NOT_ALLOWED',
-            `preSessionExchange solo está permitido para /api/v1/auth/session/bootstrap-profile y /exchange. Recibido: ${options.method} ${options.path}.`,
+            `preSessionExchange solo está permitido para /api/v1/auth/login, /api/v1/auth/register-invite, /api/v1/auth/session/bootstrap-profile y /api/v1/auth/session/exchange. Recibido: ${options.method} ${options.path}.`,
             403,
             { origin: 'client_synthetic' }
           );

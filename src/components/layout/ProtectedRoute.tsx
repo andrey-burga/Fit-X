@@ -18,9 +18,9 @@ interface ProtectedRouteProps {
 }
 
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
-  const { authStatus, authError, isAuthenticated, logout, isLoggingOut, navigate } = useApp();
+  const { currentPath, authStatus, isAuthenticated, authError, logout, isLoggingOut, navigate } = useApp();
 
-  // 1. Initializing state: Do not reveal ANY private content while checking session
+  // 1. Initializing / checking state: Do not reveal ANY private content or trigger redirects while checking session
   if (authStatus === 'initializing') {
     return (
       <div className="min-h-screen bg-surface flex flex-col items-center justify-center p-6 text-on-surface antialiased">
@@ -94,7 +94,9 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
                 <button
                   type="button"
                   onClick={() => {
-                    navigate('login');
+                    if (currentPath !== 'login') {
+                      navigate('login');
+                    }
                     window.location.reload();
                   }}
                   className="w-full py-2 px-4 bg-surface-container-high text-on-surface text-xs font-semibold rounded-lg hover:bg-surface-container-highest transition-colors"
