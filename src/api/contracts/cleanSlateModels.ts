@@ -26,7 +26,8 @@ export type UserDataEntityType =
   | 'EXECUTED_WORKOUT'
   | 'WORKOUT_SET'
   | 'CARDIO_SESSION'
-  | 'NOTIFICATION';
+  | 'NOTIFICATION'
+  | 'DAILY_LOG';
 
 export const CATALYST_BUDGET_LIMITS = {
   MAX_ITEM_BYTES: 400 * 1024,
@@ -78,6 +79,7 @@ export interface UserAccountModel {
   location?: string;
   suspensionReason?: string;
   suspendedAt?: string;
+  accepted_terms_at?: string;
   createdAt: string;
   updatedAt: string;
   lastSignInAt: string;
@@ -88,6 +90,7 @@ export interface BiometricsPayload {
   heightCm: number;
   bodyFatPct: number;
   age: number;
+  sex?: 'male' | 'female';
   palFactor: number;
   targetDeltaKcal: number;
   proteinPerKg: number;
@@ -154,6 +157,15 @@ export interface MealLogRecord {
   source: 'Manual' | 'Receta' | 'Plan';
   foodId?: string;
   grams?: number;
+}
+
+export interface DailyLogRecord {
+  id?: string;
+  date: string; // YYYY-MM-DD
+  waterLiters: number;
+  fastingDeclared?: boolean;
+  notes?: string;
+  updatedAt?: string;
 }
 
 export type FoodCategory =

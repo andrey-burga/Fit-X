@@ -421,7 +421,6 @@ async function runAuthSecurityAndOfflineQueueTests() {
   console.log('\n[PRUEBA 12] Exhaustividad de Rutas (12 Privadas, 3 Públicas):');
   const expectedPrivate = [
     'dashboard-nutricional',
-    'configuracion-nutricional',
     'menu-semanal',
     'registro-de-comidas',
     'registro-diario',

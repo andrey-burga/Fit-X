@@ -270,6 +270,21 @@ export function shiftWeek(referenceDateStr: string, deltaWeeks: number): string 
   return `${y}-${m}-${dayStr}`;
 }
 
+/**
+ * Desplaza una fecha YYYY-MM-DD por un número entero de días (+1 mañana, -1 ayer).
+ */
+export function shiftDate(referenceDateStr: string, deltaDays: number): string {
+  const base = getLocalDateString(referenceDateStr) || getTodayLocalDateString();
+  const [year, month, day] = base.split('-').map(Number);
+  const d = new Date(year, month - 1, day, 12, 0, 0);
+  d.setDate(d.getDate() + deltaDays);
+
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const dayStr = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${dayStr}`;
+}
+
 export interface WeekDayItem {
   dateStr: string;   // 'YYYY-MM-DD'
   dayShort: string;  // 'Lun'

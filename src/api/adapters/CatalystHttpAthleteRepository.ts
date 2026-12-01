@@ -16,6 +16,7 @@ import {
   CATALYST_BUDGET_LIMITS,
   type BiometricsPayload,
   type CardioSessionRecord,
+  type DailyLogRecord,
   type ExecutedWorkoutRecord,
   type GroceryItemRecord,
   type MealLogRecord,
@@ -37,6 +38,7 @@ import {
 import {
   validateBiometricsInput,
   validateCardioInput,
+  validateDailyLogInput,
   validateGroceryInput,
   validateMealLogInput,
   validateMealPlanInput,
@@ -89,7 +91,7 @@ function assertSafeIdentifier(id: string, fieldName: string): string {
 }
 
 export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepository {
-  readonly modeLabel = 'Adaptador HTTP Clean-Slate (contrato Catalyst Advanced I/O — paridad 53 rutas)';
+  readonly modeLabel = 'Adaptador HTTP Clean-Slate (contrato Catalyst Advanced I/O — paridad 56 rutas)';
   readonly isLocalDevMock = false;
 
   private readonly transport: CatalystHttpTransport;
@@ -131,6 +133,7 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
       workoutSets: unwrapItemList<WorkoutSetRecord>(raw.workoutSets),
       cardioSessions: unwrapItemList<CardioSessionRecord>(raw.cardioSessions),
       notifications: unwrapItemList<NotificationRecord>(raw.notifications),
+      dailyLogs: unwrapItemList<DailyLogRecord>(raw.dailyLogs),
     };
   }
 
@@ -228,6 +231,71 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
       );
     }
     return unwrapped;
+  }
+
+  async updateMeal(
+    _actorUid: string,
+    mealId: string,
+    meal: Omit<MealLogRecord, 'id'> & { id?: string }
+  ): Promise<MealLogRecord> {
+    const safeId = assertSafeIdentifier(mealId, 'mealId');
+    validateMealLogInput(meal as unknown as Record<string, unknown>);
+    const res = await this.transport.request<{ item?: unknown; meal?: MealLogRecord }>({
+      method: 'PUT',
+      path: `/api/v1/athlete/meals/${encodeURIComponent(safeId)}`,
+      body: { ...meal, id: safeId },
+    });
+    const unwrapped = res.data?.meal ?? unwrapSinglePayload<MealLogRecord>(res.data?.item);
+    if (!unwrapped) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_MEAL_RESPONSE',
+        'PUT /api/v1/athlete/meals/:mealId no devolvió el registro actualizado.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+    return unwrapped;
+  }
+
+  async listDailyLogs(
+    _actorUid: string,
+    options: { startDate?: string; endDate?: string; limit?: number; startKey?: string } = {}
+  ): Promise<{ items: DailyLogRecord[]; nextStartKey?: string }> {
+    const res = await this.transport.request<{ items?: unknown[]; dailyLogs?: unknown[]; nextStartKey?: string }>({
+      method: 'GET',
+      path: '/api/v1/athlete/daily-logs',
+      query: {
+        startDate: options.startDate,
+        endDate: options.endDate,
+        limit: Math.min(CATALYST_BUDGET_LIMITS.MAX_QUERY_READ_ITEMS, options.limit ?? 100),
+        startKey: options.startKey,
+      },
+    });
+    const rawList = res.data?.items ?? res.data?.dailyLogs;
+    return {
+      items: unwrapItemList<DailyLogRecord>(rawList),
+      nextStartKey: res.data?.nextStartKey,
+    };
+  }
+
+  async saveDailyLog(
+    _actorUid: string,
+    date: string,
+    log: DailyLogRecord
+  ): Promise<DailyLogRecord> {
+    const safeDate = assertSafeIdentifier(date, 'date');
+    const normalizedPayload: DailyLogRecord = {
+      ...log,
+      id: safeDate,
+      date: safeDate,
+    };
+    validateDailyLogInput(normalizedPayload as unknown as Record<string, unknown>);
+    const res = await this.transport.request<{ item?: unknown; dailyLog?: DailyLogRecord }>({
+      method: 'PUT',
+      path: `/api/v1/athlete/daily-logs/${encodeURIComponent(safeDate)}`,
+      body: normalizedPayload,
+    });
+    return res.data?.dailyLog ?? unwrapSinglePayload<DailyLogRecord>(res.data?.item) ?? normalizedPayload;
   }
 
   async listRecipes(

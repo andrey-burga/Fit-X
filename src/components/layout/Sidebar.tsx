@@ -12,13 +12,12 @@ interface NavItem {
 
 const nutritionNav: NavItem[] = [
   { id: 'dashboard-nutricional', label: 'Dashboard Nutricional', icon: 'analytics' },
-  { id: 'configuracion-nutricional', label: 'Configuración', icon: 'tune' },
   { id: 'menu-semanal', label: 'Menú Semanal', icon: 'calendar_view_week' },
   { id: 'registro-de-comidas', label: 'Registro de Comidas', icon: 'restaurant' },
   { id: 'registro-diario', label: 'Registro Diario', icon: 'edit_calendar' },
   { id: 'lista-de-compras', label: 'Lista de Compras', icon: 'shopping_cart' },
   { id: 'sustituciones', label: 'Sustituciones', icon: 'swap_horiz' },
-  { id: 'guia-y-ajustes', label: 'Guía y Ajustes', icon: 'menu_book' },
+  { id: 'guia-y-ajustes', label: 'Protocolo Nutricional', icon: 'tune' },
 ];
 
 const workoutNav: NavItem[] = [

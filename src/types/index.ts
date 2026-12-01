@@ -8,7 +8,6 @@ export type NavigationPath =
   | 'onboarding'
   | 'perfil-atleta'
   | 'dashboard-nutricional'
-  | 'configuracion-nutricional'
   | 'menu-semanal'
   | 'registro-de-comidas'
   | 'registro-diario'
@@ -20,13 +19,16 @@ export type NavigationPath =
   | 'cardio-y-hiit'
   | 'progreso-del-entrenamiento'
   | 'admin-usuarios'
-  | 'aceptar-invitacion';
+  | 'aceptar-invitacion'
+  | 'legal'
+  | 'privacidad'
+  | 'terminos'
+  | 'cookies';
 
 export const PRIVATE_NAVIGATION_PATHS: NavigationPath[] = [
   'onboarding',
   'perfil-atleta',
   'dashboard-nutricional',
-  'configuracion-nutricional',
   'menu-semanal',
   'registro-de-comidas',
   'registro-diario',
@@ -40,16 +42,31 @@ export const PRIVATE_NAVIGATION_PATHS: NavigationPath[] = [
   'admin-usuarios',
 ];
 
+export const LEGAL_NAVIGATION_PATHS: NavigationPath[] = [
+  'legal',
+  'privacidad',
+  'terminos',
+  'cookies',
+];
+
 export const PUBLIC_NAVIGATION_PATHS: NavigationPath[] = [
   'landing',
   'login',
   'registro',
   'recuperar-password',
   'aceptar-invitacion',
+  'legal',
+  'privacidad',
+  'terminos',
+  'cookies',
 ];
 
 export function isPrivatePath(path: string): path is NavigationPath {
   return PRIVATE_NAVIGATION_PATHS.includes(path as NavigationPath);
+}
+
+export function isLegalPath(path: string): path is NavigationPath {
+  return LEGAL_NAVIGATION_PATHS.includes(path as NavigationPath);
 }
 
 export type GroceryDepartment = 'carnes' | 'huevos' | 'verduras' | 'carbohidratos' | 'grasas';
@@ -96,11 +113,20 @@ export interface MealLogItem {
   fiber?: number;
 }
 
+export interface DailyLogEntry {
+  date: string; // YYYY-MM-DD
+  waterLiters: number;
+  fastingDeclared?: boolean;
+  notes?: string;
+  updatedAt?: string;
+}
+
 export interface BiometricConfig {
   weightKg: number; // 74.5
   heightCm: number; // 178
   bodyFatPct: number; // 15.2
   age: number; // 30
+  sex?: 'male' | 'female';
   palFactor: number; // 1.55
   targetDeltaKcal: number; // -400 (deficit)
   proteinPerKg: number; // 2.0

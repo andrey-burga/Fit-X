@@ -1484,6 +1484,95 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
       };
     },
   },
+  {
+    ...specById('athlete.meals.update'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const mealId = ctx.params.mealId;
+      if (body.id !== undefined && String(body.id).trim() !== mealId) {
+        throw new DomainValidationError(
+          'RESOURCE_ID_MISMATCH',
+          'body.id does not match :mealId path parameter.',
+          400
+        );
+      }
+      const item = await ctx.athleteService.updateMealLog(actor, mealId, body);
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: { success: true, meal: item.payload, item },
+      };
+    },
+  },
+  {
+    ...specById('athlete.dailyLogs.list'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const startDate = queryStringParam(ctx.req.query, 'startDate');
+      const endDate = queryStringParam(ctx.req.query, 'endDate');
+      const limit = queryIntParam(ctx.req.query, 'limit', 1, 100);
+      const startKey = queryStringParam(ctx.req.query, 'startKey');
+      if ((startDate && !endDate) || (!startDate && endDate)) {
+        throw new DomainValidationError(
+          'INVALID_QUERY_PARAMETER',
+          'startDate and endDate must both be provided together.',
+          400
+        );
+      }
+      if (
+        startDate &&
+        endDate &&
+        (!YYYY_MM_DD_RE.test(startDate) || !YYYY_MM_DD_RE.test(endDate) || startDate > endDate)
+      ) {
+        throw new DomainValidationError(
+          'INVALID_QUERY_PARAMETER',
+          'Valid startDate and endDate (startDate <= endDate) matching YYYY-MM-DD are required.',
+          400
+        );
+      }
+      const page = await ctx.athleteService.listDailyLogs(actor, {
+        startDate,
+        endDate,
+        limit,
+        startKey,
+      });
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          items: page.items,
+          dailyLogs: page.items.map(i => i.payload),
+          nextStartKey: page.nextStartKey,
+        },
+      };
+    },
+  },
+  {
+    ...specById('athlete.dailyLogs.put'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const date = ctx.params.date;
+      if (!YYYY_MM_DD_RE.test(date)) {
+        throw new DomainValidationError('INVALID_PATH_PARAMETER', 'date must match YYYY-MM-DD.', 400);
+      }
+      if (body.date !== undefined && String(body.date).trim() !== date) {
+        throw new DomainValidationError(
+          'RESOURCE_ID_MISMATCH',
+          'body.date does not match :date path parameter.',
+          400
+        );
+      }
+      const item = await ctx.athleteService.upsertDailyLog(actor, date, body);
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: { success: true, dailyLog: item.payload, item },
+      };
+    },
+  },
 ];
 
 interface CompiledRouteEntry {

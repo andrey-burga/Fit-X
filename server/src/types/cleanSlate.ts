@@ -31,6 +31,7 @@ export type UserDataEntityType =
   | 'PREFERENCES'
   | 'GROCERY'
   | 'MEAL_LOG'
+  | 'DAILY_LOG'
   | 'RECIPE'
   | 'MEAL_PLAN'
   | 'training_routine'
@@ -241,6 +242,7 @@ export const KeyBuilders = {
   grocerySk: (groceryId: string) => `GROCERY#${assertNonEmptyId(groceryId, 'groceryId')}`,
   mealSk: (dateTimeIso: string, mealLogId: string) =>
     `MEAL#${assertNonEmptyId(dateTimeIso, 'dateTimeIso')}#${assertNonEmptyId(mealLogId, 'mealLogId')}`,
+  dailyLogSk: (dateIso: string) => `DAILY_LOG#${assertNonEmptyId(dateIso, 'dateIso')}`,
   recipeSk: (recipeId: string) => `RECIPE#${assertNonEmptyId(recipeId, 'recipeId')}`,
   mealPlanSk: (weekStartIso: string) => `PLAN#${assertNonEmptyId(weekStartIso, 'weekStartIso')}`,
   routineSk: (routineId: string) => `ROUTINE#${assertNonEmptyId(routineId, 'routineId')}`,
@@ -365,6 +367,7 @@ export interface UserAccountItem {
   suspensionReason?: string;
   suspendedAt?: string;
   suspendedBy?: string;
+  accepted_terms_at?: string;
   createdAt: string;
   updatedAt: string;
   lastSignInAt: string;

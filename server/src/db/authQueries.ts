@@ -202,6 +202,7 @@ export async function registerOrActivateInvitedUserInPg(params: {
   tokenHashExpected: string;
   passwordHash: string;
   displayName?: string;
+  acceptedTermsAt?: string;
   nowMs?: number;
 }): Promise<{
   user: UserAccountItem;
@@ -212,6 +213,7 @@ export async function registerOrActivateInvitedUserInPg(params: {
   const nowMs = params.nowMs ?? Date.now();
   const nowSec = Math.floor(nowMs / 1000);
   const nowIso = new Date(nowMs).toISOString();
+  const acceptedTermsAt = params.acceptedTermsAt ?? nowIso;
 
   return withTransaction(async client => {
     const invRes = await client.query<{ payload: AdminInvitationItem }>(
@@ -313,6 +315,7 @@ export async function registerOrActivateInvitedUserInPg(params: {
         emailVerified: true,
         accountStatus: 'active',
         authProvider: 'password',
+        accepted_terms_at: acceptedTermsAt,
         updatedAt: nowIso,
         lastSignInAt: nowIso,
       };
@@ -361,6 +364,7 @@ export async function registerOrActivateInvitedUserInPg(params: {
         directorySegment: KeyBuilders.directorySegment(uid),
         onboardingCompleted: false,
         onboardingStep: 1,
+        accepted_terms_at: acceptedTermsAt,
         createdAt: nowIso,
         updatedAt: nowIso,
         lastSignInAt: nowIso,

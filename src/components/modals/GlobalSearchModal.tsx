@@ -51,18 +51,6 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         },
       },
       {
-        id: 'v-2',
-        category: 'vista',
-        title: 'Configuración Nutricional',
-        subtitle: 'BMR, TDEE, déficit calórico, fórmulas Mifflin-St Jeor y reparto',
-        badge: 'Vista',
-        icon: 'tune',
-        action: () => {
-          navigate('configuracion-nutricional');
-          onClose();
-        },
-      },
-      {
         id: 'v-3',
         category: 'vista',
         title: 'Menú Semanal Planificado',
@@ -125,10 +113,10 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
       {
         id: 'v-8',
         category: 'vista',
-        title: 'Guía y Ajustes del Protocolo',
-        subtitle: 'Objetivo nutricional, macros diarios, hidratación y guía práctica',
+        title: 'Protocolo Nutricional (Guía y Ajustes)',
+        subtitle: 'Biometría, TMB, GET/TDEE, factor PAL, macros diarios, hidratación y guía práctica',
         badge: 'Vista',
-        icon: 'menu_book',
+        icon: 'tune',
         action: () => {
           navigate('guia-y-ajustes');
           onClose();

@@ -685,7 +685,7 @@ export class MockCatalystAuthRuntime implements ICatalystAuthRuntime {
 
 export class AuthGuardError extends Error {
   constructor(
-    public readonly statusCode: 401 | 403 | 404 | 409 | 503,
+    public readonly statusCode: 400 | 401 | 403 | 404 | 409 | 503,
     public readonly code: string,
     message: string,
     public readonly clearCookieHeader?: string
@@ -2008,6 +2008,7 @@ export class CleanSlateAuthGuard {
       typeof body.displayName === 'string' && body.displayName.trim()
         ? body.displayName.trim()
         : undefined;
+    const acceptedTerms = body.acceptedTerms === true;
 
     if (!inviteId || !/^[A-Za-z0-9_-]{3,128}$/.test(inviteId) || !token) {
       throw new AuthGuardError(
@@ -2023,9 +2024,18 @@ export class CleanSlateAuthGuard {
         'La contraseña debe tener entre 8 y 256 caracteres.'
       );
     }
+    if (!acceptedTerms) {
+      throw new AuthGuardError(
+        400,
+        'TERMS_NOT_ACCEPTED',
+        'Debes aceptar los Términos y Condiciones y autorizar el tratamiento de datos personales (Habeas Data).'
+      );
+    }
 
     const tokenHashExpected = crypto.createHash('sha256').update(token, 'utf8').digest('hex');
     const passwordHash = hashPasswordScrypt(password);
+    const nowMs = this.sessionTokens.getNowSec() * 1000;
+    const acceptedTermsAt = new Date(nowMs).toISOString();
 
     let regResult: Awaited<ReturnType<typeof registerOrActivateInvitedUserInPg>>;
     try {
@@ -2034,7 +2044,8 @@ export class CleanSlateAuthGuard {
         tokenHashExpected,
         passwordHash,
         displayName,
-        nowMs: this.sessionTokens.getNowSec() * 1000,
+        acceptedTermsAt,
+        nowMs,
       });
     } catch (err) {
       const errObj = err as { statusCode?: unknown; code?: unknown; message?: unknown };

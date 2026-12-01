@@ -957,6 +957,7 @@ export const LandingView: React.FC = () => {
       <PublicFooter
         onNavigateSection={scrollToSection}
         onSignInAction={handleSignInAction}
+        onNavigateLegal={navigate}
         isAuthenticated={isAuthenticated}
       />
     </div>

@@ -126,6 +126,34 @@ export function validateMealLogInput(payload: Record<string, unknown>): void {
   if (!isFiniteNumber(payload.protein, 0, 1000) || !isFiniteNumber(payload.carbs, 0, 1500) || !isFiniteNumber(payload.fat, 0, 1000)) {
     throw new CleanSlateRepositoryError('INVALID_MEAL_LOG', 'Los macronutrientes están fuera de los límites permitidos.', 400);
   }
+  if (payload.grams !== undefined && !isFiniteNumber(payload.grams, 0, 10000)) {
+    throw new CleanSlateRepositoryError('INVALID_MEAL_LOG', 'Los gramos deben estar entre 0 y 10,000 g.', 400);
+  }
+  if (payload.fiber !== undefined && !isFiniteNumber(payload.fiber, 0, 500)) {
+    throw new CleanSlateRepositoryError('INVALID_MEAL_LOG', 'La fibra debe estar entre 0 y 500 g.', 400);
+  }
+  if (payload.portion !== undefined && (typeof payload.portion !== 'string' || payload.portion.length > 200)) {
+    throw new CleanSlateRepositoryError('INVALID_MEAL_LOG', 'La porción no puede superar 200 caracteres.', 400);
+  }
+  if (payload.description !== undefined && (typeof payload.description !== 'string' || payload.description.length > 1000)) {
+    throw new CleanSlateRepositoryError('INVALID_MEAL_LOG', 'La descripción no puede superar 1000 caracteres.', 400);
+  }
+}
+
+export function validateDailyLogInput(payload: Record<string, unknown>): void {
+  if (!isNonEmptyString(payload.date, 20) || !/^\d{4}-\d{2}-\d{2}$/.test(String(payload.date))) {
+    throw new CleanSlateRepositoryError('INVALID_DAILY_LOG', 'La fecha debe cumplir el formato YYYY-MM-DD.', 400);
+  }
+  if (!isFiniteNumber(payload.waterLiters, 0, 20)) {
+    throw new CleanSlateRepositoryError('INVALID_DAILY_LOG', 'La hidratación debe estar entre 0 y 20 litros.', 400);
+  }
+  if (payload.fastingDeclared !== undefined && typeof payload.fastingDeclared !== 'boolean') {
+    throw new CleanSlateRepositoryError('INVALID_DAILY_LOG', 'fastingDeclared debe ser booleano.', 400);
+  }
+  if (payload.notes !== undefined && (typeof payload.notes !== 'string' || payload.notes.length > 1000)) {
+    throw new CleanSlateRepositoryError('INVALID_DAILY_LOG', 'La nota diaria no puede superar 1000 caracteres.', 400);
+  }
+  assertPayloadSizeBudget(payload);
 }
 
 export function validateGroceryInput(payload: Record<string, unknown>): void {

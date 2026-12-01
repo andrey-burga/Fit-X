@@ -46,6 +46,7 @@ export const AcceptInvitationView: React.FC = () => {
   const [password, setPassword] = useState<string>('');
   const [confirmPassword, setConfirmPassword] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
+  const [acceptedTerms, setAcceptedTerms] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [redeemedRole, setRedeemedRole] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -86,6 +87,12 @@ export const AcceptInvitationView: React.FC = () => {
       setErrorMessage('Las contraseñas no coinciden.');
       return;
     }
+    if (!acceptedTerms) {
+      setErrorMessage(
+        'Debes aceptar los Términos y Condiciones y autorizar el tratamiento de datos personales (Habeas Data).'
+      );
+      return;
+    }
 
     setLoading(true);
     try {
@@ -94,6 +101,7 @@ export const AcceptInvitationView: React.FC = () => {
         token: safeToken,
         password,
         displayName: displayName.trim() || undefined,
+        acceptedTerms: true,
       });
       if (!result.success) {
         setErrorMessage(result.error || 'No se pudo activar la invitación.');
@@ -366,6 +374,44 @@ export const AcceptInvitationView: React.FC = () => {
                 className="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-surface-container text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary"
               />
             </div>
+
+            <label
+              htmlFor="accept-terms-checkbox"
+              className="flex items-start gap-2.5 p-3 rounded-xl bg-surface-container-low border border-surface-container text-xs text-on-surface-variant leading-relaxed cursor-pointer select-none"
+            >
+              <input
+                id="accept-terms-checkbox"
+                type="checkbox"
+                required
+                checked={acceptedTerms}
+                onChange={e => setAcceptedTerms(e.target.checked)}
+                disabled={loading}
+                className="mt-0.5 h-4 w-4 rounded border-outline-variant text-primary focus:ring-2 focus:ring-primary/40 shrink-0 cursor-pointer"
+              />
+              <span>
+                Acepto los{' '}
+                <a
+                  href="/terminos"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={e => e.stopPropagation()}
+                  className="font-semibold text-primary hover:underline"
+                >
+                  Términos y Condiciones
+                </a>{' '}
+                y autorizo el tratamiento de mis datos personales conforme a la{' '}
+                <a
+                  href="/privacidad"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={e => e.stopPropagation()}
+                  className="font-semibold text-primary hover:underline"
+                >
+                  Política de Privacidad (Habeas Data)
+                </a>
+                .
+              </span>
+            </label>
 
             <button
               type="submit"

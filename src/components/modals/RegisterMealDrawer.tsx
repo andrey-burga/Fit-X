@@ -102,7 +102,7 @@ export const RegisterMealDrawer: React.FC = () => {
     setUnit('g');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
 
@@ -111,8 +111,8 @@ export const RegisterMealDrawer: React.FC = () => {
     const fdcMeta = selectedFood ? ` [USDA FDC ${selectedFood.source.fdcId}]` : '';
     const description = `${quantity}${unit} - ${title}${stateLabel}${fdcMeta}`;
 
-    setTimeout(() => {
-      addMealLog({
+    try {
+      const created = await addMealLog({
         dateTime,
         moment,
         title,
@@ -129,9 +129,12 @@ export const RegisterMealDrawer: React.FC = () => {
         grams: unit === 'g' ? quantity : undefined,
         fiber: macros.fiber,
       });
+      if (created !== null) {
+        closeMealDrawer();
+      }
+    } finally {
       setIsSaving(false);
-      closeMealDrawer();
-    }, 400);
+    }
   };
 
   return (
@@ -532,7 +535,7 @@ export const RegisterMealDrawer: React.FC = () => {
           <div className="p-3 bg-surface-container-high/60 rounded-lg flex items-start gap-2.5">
             <span className="material-symbols-outlined text-primary text-lg shrink-0 mt-0.5">info</span>
             <p className="font-label-sm text-label-sm text-on-surface-variant">
-              Los macronutrientes se calculan directamente a partir de las especificaciones analíticas de USDA FoodData Central y se sincronizan en <strong>Cloud Firestore</strong>.
+              Los macronutrientes se calculan directamente a partir de las especificaciones analíticas de USDA FoodData Central y se sincronizan en tu historial diario.
             </p>
           </div>
 

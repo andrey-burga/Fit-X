@@ -9,6 +9,7 @@
 import type {
   BiometricsPayload,
   CardioSessionRecord,
+  DailyLogRecord,
   EquipmentRequired as CleanEquipmentRequired,
   ExecutedWorkoutRecord,
   GroceryItemRecord,
@@ -26,6 +27,7 @@ import type {
 import type {
   BiometricConfig,
   CardioSession,
+  DailyLogEntry,
   GroceryDepartment,
   GroceryItem,
   MealLogItem,
@@ -184,6 +186,7 @@ export function fromCleanBiometrics(payload: BiometricsPayload): BiometricConfig
     heightCm: payload.heightCm,
     bodyFatPct: payload.bodyFatPct,
     age: payload.age,
+    ...(payload.sex === 'male' || payload.sex === 'female' ? { sex: payload.sex } : {}),
     palFactor: payload.palFactor,
     targetDeltaKcal: payload.targetDeltaKcal,
     proteinPerKg: payload.proteinPerKg,
@@ -204,6 +207,7 @@ export function toCleanBiometrics(bio: BiometricConfig): BiometricsPayload {
     heightCm: Math.max(90, Math.min(260, Number(bio.heightCm) || 178)),
     bodyFatPct: Math.max(2, Math.min(70, Number(bio.bodyFatPct) || 15.2)),
     age: Math.max(12, Math.min(120, Math.round(Number(bio.age) || 30))),
+    ...(bio.sex === 'male' || bio.sex === 'female' ? { sex: bio.sex } : {}),
     palFactor: Math.max(1.0, Math.min(2.5, Number(bio.palFactor) || 1.55)),
     targetDeltaKcal: Math.max(-2000, Math.min(2000, Math.round(Number(bio.targetDeltaKcal) || 0))),
     proteinPerKg: Math.max(0.5, Math.min(4.5, Number(bio.proteinPerKg) || 2.0)),
@@ -374,6 +378,36 @@ export function fromCleanMealLog(rec: MealLogRecord & { title?: string; calories
     foodId: rec.foodId,
     grams: rec.grams,
     fiber: rec.fiber,
+  };
+}
+
+export function toCleanDailyLog(entry: DailyLogEntry): DailyLogRecord {
+  const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(entry.date || '')
+    ? entry.date
+    : getTodayLocalDateString();
+  return {
+    id: safeDate,
+    date: safeDate,
+    waterLiters: Math.max(0, Math.min(20, Math.round((Number(entry.waterLiters) || 0) * 100) / 100)),
+    ...(entry.fastingDeclared !== undefined ? { fastingDeclared: Boolean(entry.fastingDeclared) } : {}),
+    ...(typeof entry.notes === 'string' && entry.notes.trim()
+      ? { notes: entry.notes.trim().slice(0, 1000) }
+      : typeof entry.notes === 'string'
+        ? { notes: '' }
+        : {}),
+    updatedAt: entry.updatedAt || new Date().toISOString(),
+  };
+}
+
+export function fromCleanDailyLog(rec: DailyLogRecord & Record<string, any>): DailyLogEntry {
+  const safeDate = String(rec.date || rec.id || '').slice(0, 10) || getTodayLocalDateString();
+  const parsedWater = Number(rec.waterLiters);
+  return {
+    date: safeDate,
+    waterLiters: Number.isFinite(parsedWater) ? Math.max(0, Math.min(20, Math.round(parsedWater * 100) / 100)) : 0,
+    ...(typeof rec.fastingDeclared === 'boolean' ? { fastingDeclared: rec.fastingDeclared } : {}),
+    ...(typeof rec.notes === 'string' ? { notes: rec.notes } : {}),
+    ...(typeof rec.updatedAt === 'string' ? { updatedAt: rec.updatedAt } : {}),
   };
 }
 
@@ -1071,7 +1105,6 @@ const VIEW_TO_NAV: Partial<Record<ViewId, NavigationPath>> = {
 const NAV_TO_VIEW: Partial<Record<NavigationPath, ViewId>> = {
   'dashboard-nutricional': 'dashboard',
   'perfil-atleta': 'profile-biometrics',
-  'configuracion-nutricional': 'profile-biometrics',
   'registro-de-comidas': 'nutrition-log',
   'registro-diario': 'nutrition-log',
   'menu-semanal': 'meal-plan',

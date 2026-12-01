@@ -27,6 +27,7 @@ import {
   normalizeMealLogInput,
   validateBiometricsPayload,
   validateCardioPayload,
+  validateDailyLogPayload,
   validateExecutedWorkoutCreate,
   validateGroceryPayload,
   validateGroceryStatusPatch,
@@ -50,6 +51,7 @@ export interface HydratedDashboardSnapshot {
   preferences: Record<string, unknown> | null;
   groceries: UserDataItem[];
   mealLogs: UserDataItem[];
+  dailyLogs: UserDataItem[];
   recipes: UserDataItem[];
   mealPlans: UserDataItem[];
   workoutRoutines: UserDataItem[];
@@ -235,6 +237,7 @@ export class AthleteDataService {
       preferences: byType('PREFERENCES')[0]?.payload ?? null,
       groceries: byType('GROCERY'),
       mealLogs: byType('MEAL_LOG'),
+      dailyLogs: byType('DAILY_LOG'),
       recipes: byType('RECIPE'),
       mealPlans: byType('MEAL_PLAN'),
       workoutRoutines: routineItems,
@@ -410,6 +413,160 @@ export class AthleteDataService {
       version: 1,
     };
 
+    await this.db.insertItem('UserData', item);
+    return item;
+  }
+
+  async updateMealLog(
+    actor: AuthoritativeActor,
+    mealId: string,
+    payload: Record<string, unknown>
+  ): Promise<UserDataItem> {
+    const safeId = validateSafeIdentifier(mealId, 'mealId');
+    validateMealLogPayload(payload);
+    const normalized = normalizeMealLogInput(payload);
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const all = await this.queryAllBySortPrefix(pk, 'MEAL#');
+    const existing = all.find(item => item.entityId === safeId);
+
+    if (!existing) {
+      throw new DomainValidationError('MEAL_NOT_FOUND', `Meal log '${safeId}' not found.`, 404);
+    }
+
+    const nowIso = new Date().toISOString();
+    const dateTimeIso = String(payload.dateTime);
+    const nextSk = KeyBuilders.mealSk(dateTimeIso, safeId);
+    const normalizedPayload: Record<string, unknown> = {
+      ...existing.payload,
+      ...payload,
+      id: safeId,
+      dateTime: dateTimeIso,
+      name: String(normalized.name).trim(),
+      kcal: Number(normalized.kcal),
+      protein: Number(normalized.protein),
+      carbs: Number(normalized.carbs),
+      fat: Number(normalized.fat),
+    };
+
+    const updatedItem: UserDataItem = {
+      pk,
+      sk: nextSk,
+      uid: actor.catalystUserId,
+      entityType: 'MEAL_LOG',
+      entityId: safeId,
+      entityDateKey: `MEAL_LOG#${dateTimeIso}#${safeId}`,
+      payload: normalizedPayload,
+      createdAt: existing.createdAt,
+      updatedAt: nowIso,
+      version: existing.version + 1,
+    };
+
+    if (nextSk !== existing.sk) {
+      await this.db.insertItem('UserData', updatedItem);
+      await this.db.deleteItem('UserData', { pk, sk: existing.sk });
+      return updatedItem;
+    }
+
+    const res = await this.db.updateItem<UserDataItem>(
+      'UserData',
+      { pk, sk: existing.sk },
+      {
+        entityDateKey: updatedItem.entityDateKey,
+        payload: updatedItem.payload,
+        updatedAt: nowIso,
+        version: existing.version + 1,
+      },
+      { type: 'equals', attr: 'version', value: existing.version }
+    );
+    const updateStatus = res.response.update?.[0]?.status ?? res.status;
+    if (res.httpStatus !== 200 || updateStatus !== 'Success' || !res.updated || !res.item) {
+      throw new DomainValidationError('MEAL_CONCURRENCY_CONFLICT', 'Concurrent update conflict on meal log.', 409);
+    }
+    return res.item;
+  }
+
+  async listDailyLogs(
+    actor: AuthoritativeActor,
+    options: { startDate?: string; endDate?: string; limit?: number; startKey?: string } = {}
+  ): Promise<QueryPageResult<UserDataItem>> {
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const safeLimit = clampQueryLimit(options.limit);
+    if (options.startDate || options.endDate) {
+      if (!options.startDate || !options.endDate || options.startDate > options.endDate) {
+        throw new DomainValidationError(
+          'INVALID_DAILY_LOG_QUERY',
+          'Valid startDate and endDate (startDate <= endDate) are required.',
+          400
+        );
+      }
+      return this.db.queryTable<UserDataItem>('UserData', {
+        partitionKeyValue: pk,
+        sortKeyBetween: [`DAILY_LOG#${options.startDate}`, `DAILY_LOG#${options.endDate}\uffff`],
+        scanDescending: true,
+        limit: safeLimit,
+        startKey: options.startKey,
+        consistent_read: true,
+      });
+    }
+    return this.db.queryTable<UserDataItem>('UserData', {
+      partitionKeyValue: pk,
+      sortKeyPrefix: 'DAILY_LOG#',
+      scanDescending: true,
+      limit: safeLimit,
+      startKey: options.startKey,
+      consistent_read: true,
+    });
+  }
+
+  async upsertDailyLog(
+    actor: AuthoritativeActor,
+    dateIso: string,
+    payload: Record<string, unknown>
+  ): Promise<UserDataItem> {
+    const safeDate = validateSafeIdentifier(dateIso, 'date');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(safeDate)) {
+      throw new DomainValidationError('INVALID_PATH_PARAMETER', 'date must match YYYY-MM-DD.', 400);
+    }
+    validateDailyLogPayload({ ...payload, date: safeDate });
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const sk = KeyBuilders.dailyLogSk(safeDate);
+    const existing = await this.db.fetchItem<UserDataItem>('UserData', { pk, sk }, { consistent_read: true });
+    const nowIso = new Date().toISOString();
+
+    const prevPayload = existing?.payload ?? {};
+    const rawWater = payload.waterLiters !== undefined ? Number(payload.waterLiters) : Number(prevPayload.waterLiters ?? 0);
+    const waterLiters = Math.max(0, Math.min(20, Math.round(rawWater * 100) / 100));
+    const fastingDeclared =
+      payload.fastingDeclared !== undefined
+        ? Boolean(payload.fastingDeclared)
+        : Boolean(prevPayload.fastingDeclared ?? false);
+    const notes =
+      payload.notes !== undefined
+        ? String(payload.notes).trim()
+        : typeof prevPayload.notes === 'string'
+          ? prevPayload.notes
+          : '';
+
+    const item: UserDataItem = {
+      pk,
+      sk,
+      uid: actor.catalystUserId,
+      entityType: 'DAILY_LOG',
+      entityId: safeDate,
+      entityDateKey: `DAILY_LOG#${safeDate}#${safeDate}`,
+      payload: {
+        ...prevPayload,
+        id: safeDate,
+        date: safeDate,
+        waterLiters,
+        fastingDeclared,
+        notes,
+        updatedAt: nowIso,
+      },
+      createdAt: existing?.createdAt ?? nowIso,
+      updatedAt: nowIso,
+      version: (existing?.version ?? 0) + 1,
+    };
     await this.db.insertItem('UserData', item);
     return item;
   }

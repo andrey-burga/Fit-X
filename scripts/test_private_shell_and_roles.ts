@@ -93,11 +93,6 @@ test('Private views remove misleading fabricated device, Supabase, Excel, and En
   assert.ok(!cardioSrc.includes('Max Effort'));
   assert.ok(cardioSrc.includes('Registro manual'));
 
-  const configSrc = readSrc('src/views/NutritionalConfigView.tsx');
-  assert.ok(!configSrc.includes('Restablecer Excel'));
-  assert.ok(!configSrc.includes('Mapeo Excel &amp; Supabase'));
-  assert.ok(!configSrc.includes('Config_Nutricion_Master.xlsx'));
-
   const mealLogSrc = readSrc('src/views/MealLogView.tsx');
   assert.ok(!mealLogSrc.includes('924 registros almacenados'));
   assert.ok(!mealLogSrc.includes('simulada: 12 filas'));

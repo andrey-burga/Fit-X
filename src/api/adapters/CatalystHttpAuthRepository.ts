@@ -222,6 +222,7 @@ export class CatalystHttpAuthRepository {
     token: string;
     password: string;
     displayName?: string;
+    acceptedTerms: boolean;
   }): Promise<
     HttpAuthSessionResult & {
       assignedRole: string;
@@ -255,6 +256,14 @@ export class CatalystHttpAuthRepository {
         { origin: 'client_synthetic' }
       );
     }
+    if (input.acceptedTerms !== true) {
+      throw new CleanSlateRepositoryError(
+        'TERMS_NOT_ACCEPTED',
+        'Debes aceptar los Términos y Condiciones y la Política de Privacidad (Habeas Data).',
+        400,
+        { origin: 'client_synthetic' }
+      );
+    }
 
     const res = await this.transport.request<Record<string, unknown>>({
       method: 'POST',
@@ -264,6 +273,7 @@ export class CatalystHttpAuthRepository {
         inviteId: safeInviteId,
         token: safeToken,
         password: input.password,
+        acceptedTerms: true,
         ...(input.displayName?.trim() ? { displayName: input.displayName.trim() } : {}),
       },
     });

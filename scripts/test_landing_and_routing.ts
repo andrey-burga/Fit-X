@@ -41,7 +41,6 @@ function runLandingAndRoutingTests() {
     'onboarding',
     'perfil-atleta',
     'dashboard-nutricional',
-    'configuracion-nutricional',
     'menu-semanal',
     'registro-de-comidas',
     'registro-diario',
@@ -67,7 +66,7 @@ function runLandingAndRoutingTests() {
       `Private route "${p}" must never appear in PUBLIC_NAVIGATION_PATHS.`
     );
   }
-  console.log('[PASS] 1. Public/private route partition preserved (landing is public; 15 private paths enforced).');
+  console.log('[PASS] 1. Public/private route partition preserved (landing is public; 14 private paths enforced).');
 
   // 2. AppContext default route & listener guards
   const appContextSrc = readProjectFile('src/context/AppContext.tsx');

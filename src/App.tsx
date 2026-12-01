@@ -8,12 +8,14 @@ import { AppProvider, useApp } from './context/AppContext';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { ProtectedRoute } from './components/layout/ProtectedRoute';
+import { LegalLinksFooter } from './components/layout/LegalLinksFooter';
+import { isLegalPath } from './types';
 import { LoginView } from './views/LoginView';
 import { LandingView } from './views/LandingView';
+import { LegalView } from './views/LegalView';
 
 // Views
 import { NutritionalDashboardView } from './views/NutritionalDashboardView';
-import { NutritionalConfigView } from './views/NutritionalConfigView';
 import { WeeklyMenuView } from './views/WeeklyMenuView';
 import { MealLogView } from './views/MealLogView';
 import { DailyLogView } from './views/DailyLogView';
@@ -69,7 +71,8 @@ const AppContent: React.FC = () => {
   // 2. Initializing state on /auth/callback or protected routes: ProtectedRoute displays the secure branded loader
   if (
     authStatus === 'initializing' &&
-    (isAuthCallbackPathname || (currentPath !== 'landing' && currentPath !== 'login'))
+    (isAuthCallbackPathname ||
+      (currentPath !== 'landing' && currentPath !== 'login' && !isLegalPath(currentPath)))
   ) {
     return (
       <ProtectedRoute>
@@ -78,7 +81,17 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 3. Public Landing Page: Accessible immediately without an authenticated session
+  // 3. Public Legal Pages (/legal, /privacidad, /terminos, /cookies): Accessible without authentication
+  if (isLegalPath(currentPath)) {
+    return (
+      <>
+        <LegalView />
+        <ToastNotification />
+      </>
+    );
+  }
+
+  // 4. Public Landing Page: Accessible immediately without an authenticated session
   if (currentPath === 'landing') {
     return (
       <>
@@ -131,8 +144,6 @@ const AppContent: React.FC = () => {
         return <AthleteProfileView />;
       case 'dashboard-nutricional':
         return <NutritionalDashboardView />;
-      case 'configuracion-nutricional':
-        return <NutritionalConfigView />;
       case 'menu-semanal':
         return <WeeklyMenuView />;
       case 'registro-de-comidas':
@@ -187,6 +198,9 @@ const AppContent: React.FC = () => {
           <main className="flex-1 pt-16">
             {renderActiveView()}
           </main>
+
+          {/* Discreet Legal & Contact Footer */}
+          <LegalLinksFooter />
         </div>
 
         {/* Global Modals & Drawers */}

@@ -774,7 +774,7 @@ export const NutritionalDashboardView: React.FC = () => {
               </>
             ) : (
               <button
-                onClick={() => navigate('configuracion-nutricional')}
+                onClick={() => navigate('guia-y-ajustes')}
                 className="text-primary font-medium hover:underline text-xs"
               >
                 Configurar objetivo calórico
@@ -1212,10 +1212,10 @@ export const NutritionalDashboardView: React.FC = () => {
                 </span>
               </div>
               <button
-                onClick={() => navigate('configuracion-nutricional')}
+                onClick={() => navigate('guia-y-ajustes')}
                 className="p-1 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface cursor-pointer"
                 type="button"
-                title="Ajustar repartos"
+                title="Ajustar protocolo nutricional"
               >
                 <span className="material-symbols-outlined text-lg">tune</span>
               </button>

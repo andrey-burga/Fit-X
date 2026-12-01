@@ -234,9 +234,45 @@ export const LoginView: React.FC = () => {
         </div>
 
         {/* Footer */}
-        <div className="mt-5 text-center text-[11px] text-on-surface-variant/85">
-          © 2026 AWD S.A.S. — VigorCore Performance Platform.
-        </div>
+        <footer className="mt-6 pt-4 border-t border-outline-variant/40 text-center space-y-2 text-[11px] text-on-surface-variant/90">
+          <nav aria-label="Enlaces legales" className="flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1 font-medium">
+            <button
+              type="button"
+              onClick={() => navigate('privacidad')}
+              className="hover:text-on-surface hover:underline underline-offset-4 cursor-pointer"
+            >
+              Privacidad (Habeas Data)
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('terminos')}
+              className="hover:text-on-surface hover:underline underline-offset-4 cursor-pointer"
+            >
+              Términos y Condiciones
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('cookies')}
+              className="hover:text-on-surface hover:underline underline-offset-4 cursor-pointer"
+            >
+              Cookies
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('legal')}
+              className="hover:text-on-surface hover:underline underline-offset-4 cursor-pointer"
+            >
+              Aviso Legal
+            </button>
+            <a
+              href="mailto:soporte@vigorcore.lat"
+              className="text-primary hover:underline underline-offset-4"
+            >
+              Contacto
+            </a>
+          </nav>
+          <p>© 2026 AWD S.A.S. — VigorCore (app.vigorcore.lat)</p>
+        </footer>
       </div>
     </div>
   );

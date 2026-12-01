@@ -129,6 +129,9 @@ export function validateBiometricsPayload(payload: Record<string, unknown>): voi
   if (!isFiniteNumber(payload.palFactor, 1.0, 2.5)) {
     throw new DomainValidationError('INVALID_BIOMETRICS', 'palFactor must be in [1.0, 2.5].');
   }
+  if (payload.sex !== undefined && payload.sex !== 'male' && payload.sex !== 'female') {
+    throw new DomainValidationError('INVALID_BIOMETRICS', "sex must be 'male' or 'female'.");
+  }
   if (payload.targetDeltaKcal !== undefined && !isFiniteNumber(payload.targetDeltaKcal, -2000, 2000)) {
     throw new DomainValidationError('INVALID_BIOMETRICS', 'targetDeltaKcal must be in [-2000, 2000].');
   }
@@ -235,6 +238,8 @@ export function normalizeMealLogInput(payload: Record<string, unknown>): {
   };
 }
 
+const VALID_MEAL_MOMENTS = new Set(['desayuno', 'almuerzo', 'merienda', 'cena', 'snack']);
+
 export function validateMealLogPayload(payload: Record<string, unknown>): void {
   if (!isNonEmptyString(payload.dateTime, 40) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(payload.dateTime)) {
     throw new DomainValidationError('INVALID_MEAL_LOG', 'dateTime must match YYYY-MM-DDTHH:mm format.');
@@ -253,6 +258,41 @@ export function validateMealLogPayload(payload: Record<string, unknown>): void {
   ) {
     throw new DomainValidationError('INVALID_MEAL_LOG', 'Macronutrients out of valid bounds.');
   }
+  if (payload.moment !== undefined && !VALID_MEAL_MOMENTS.has(String(payload.moment))) {
+    throw new DomainValidationError('INVALID_MEAL_LOG', 'Invalid meal moment.');
+  }
+  if (payload.portion !== undefined && (typeof payload.portion !== 'string' || payload.portion.length > 120)) {
+    throw new DomainValidationError('INVALID_MEAL_LOG', 'portion must be <= 120 characters.');
+  }
+  if (payload.description !== undefined && (typeof payload.description !== 'string' || payload.description.length > 1000)) {
+    throw new DomainValidationError('INVALID_MEAL_LOG', 'description must be <= 1000 characters.');
+  }
+  if (payload.grams !== undefined && !isFiniteNumber(payload.grams, 0, 10000)) {
+    throw new DomainValidationError('INVALID_MEAL_LOG', 'grams must be in [0, 10000].');
+  }
+  if (payload.fiber !== undefined && !isFiniteNumber(payload.fiber, 0, 500)) {
+    throw new DomainValidationError('INVALID_MEAL_LOG', 'fiber must be in [0, 500].');
+  }
+  if (payload.foodId !== undefined && (typeof payload.foodId !== 'string' || payload.foodId.length > 128)) {
+    throw new DomainValidationError('INVALID_MEAL_LOG', 'foodId must be <= 128 characters.');
+  }
+  assertPayloadSizeBudget(payload);
+}
+
+export function validateDailyLogPayload(payload: Record<string, unknown>): void {
+  if (payload.date !== undefined && (!isNonEmptyString(payload.date, 20) || !/^\d{4}-\d{2}-\d{2}$/.test(payload.date))) {
+    throw new DomainValidationError('INVALID_DAILY_LOG', 'date must match YYYY-MM-DD.');
+  }
+  if (payload.waterLiters !== undefined && !isFiniteNumber(payload.waterLiters, 0, 20)) {
+    throw new DomainValidationError('INVALID_DAILY_LOG', 'waterLiters must be in [0, 20].');
+  }
+  if (payload.fastingDeclared !== undefined && typeof payload.fastingDeclared !== 'boolean') {
+    throw new DomainValidationError('INVALID_DAILY_LOG', 'fastingDeclared must be a boolean.');
+  }
+  if (payload.notes !== undefined && (typeof payload.notes !== 'string' || payload.notes.length > 1000)) {
+    throw new DomainValidationError('INVALID_DAILY_LOG', 'notes must be <= 1000 characters.');
+  }
+  assertPayloadSizeBudget(payload);
 }
 
 export function validateCardioPayload(payload: Record<string, unknown>): void {

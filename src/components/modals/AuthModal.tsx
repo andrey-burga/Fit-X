@@ -151,12 +151,12 @@ export const AuthModal: React.FC = () => {
                       type="button"
                       onClick={() => {
                         closeAuthModal();
-                        navigate('configuracion-nutricional');
+                        navigate('guia-y-ajustes');
                       }}
                       className="w-full py-2.5 px-4 bg-surface-container-low hover:bg-surface-container text-on-surface rounded-xl font-medium text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <span className="material-symbols-outlined text-base">tune</span>
-                      Ver Ajustes Nutricionales
+                      Protocolo Nutricional
                     </button>
                     <button
                       type="button"

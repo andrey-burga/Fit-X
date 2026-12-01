@@ -13,7 +13,7 @@ import { CleanSlateRepositoryError } from '../contracts/repositories';
 
 export const DEFAULT_POST_LOGIN_FALLBACK_PATH = '/dashboard-nutricional';
 
-export type AppRouteId = 'workspace' | 'auth-login' | 'auth-callback' | 'accept-invitation';
+export type AppRouteId = 'workspace' | 'auth-login' | 'auth-callback' | 'accept-invitation' | 'legal';
 
 export interface ParsedAppRoute {
   routeId: AppRouteId;
@@ -152,11 +152,20 @@ function normalizePathname(rawPathname: string): string {
 }
 
 export function resolveRouteIdFromPathname(rawPathname: string): AppRouteId {
-  const pathname = normalizePathname(rawPathname);
+  const pathname = normalizePathname(rawPathname).toLowerCase();
   if (pathname === '/auth/login' || pathname === '/login') return 'auth-login';
   if (pathname === '/auth/callback') return 'auth-callback';
   if (pathname === '/accept-invitation' || pathname === '/aceptar-invitacion') {
     return 'accept-invitation';
+  }
+  if (
+    pathname === '/legal' ||
+    pathname === '/aviso-legal' ||
+    pathname === '/privacidad' ||
+    pathname === '/terminos' ||
+    pathname === '/cookies'
+  ) {
+    return 'legal';
   }
   return 'workspace';
 }

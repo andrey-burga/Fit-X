@@ -3,9 +3,11 @@ import {
   NavigationPath,
   AuthStatus,
   isPrivatePath,
+  isLegalPath,
   PUBLIC_NAVIGATION_PATHS,
   GroceryItem,
   MealLogItem,
+  DailyLogEntry,
   BiometricConfig,
   MealMomentPartition,
   WorkoutExercise,
@@ -35,6 +37,7 @@ import {
   getTodayLocalDateString,
   formatSpanishDate,
   getWeekStartEnd,
+  shiftDate,
 } from '../services/dateUtils';
 import {
   WorkoutRoutine,
@@ -97,6 +100,7 @@ import {
   buildProfileSelfPatch,
   fromCleanBiometrics,
   fromCleanCardioSession,
+  fromCleanDailyLog,
   fromCleanExecutedWorkout,
   fromCleanGrocery,
   fromCleanMealLog,
@@ -111,6 +115,7 @@ import {
   toCleanActionView,
   toCleanBiometrics,
   toCleanCardioSession,
+  toCleanDailyLog,
   toCleanExercisesSnapshot,
   toCleanGrocery,
   toCleanMealLog,
@@ -144,6 +149,7 @@ interface AppContextType {
     token: string;
     password: string;
     displayName?: string;
+    acceptedTerms: boolean;
   }) => Promise<{ success: boolean; assignedRole?: UserRole; error?: string }>;
   registerWithEmail: (email: string, password: string, fullName: string, role?: 'Atleta Pro' | 'Coach' | 'Nutricionista') => Promise<{ success: boolean; error?: string }>;
   resetPassword: (email: string) => Promise<{ success: boolean; error?: string }>;
@@ -202,11 +208,20 @@ interface AppContextType {
   clearCompletedGroceries: () => void;
   regenerateFromMenu: () => void;
 
-  // Meal Logging
+  // Meal Logging & Daily Hydration / Notes
   mealLogs: MealLogItem[];
-  addMealLog: (item: Omit<MealLogItem, 'id'>) => void;
-  deleteMealLog: (id: string) => void;
-  duplicateMealLog: (id: string) => void;
+  addMealLog: (item: Omit<MealLogItem, 'id'>) => Promise<MealLogItem | null>;
+  updateMealLog: (id: string, updates: Partial<Omit<MealLogItem, 'id'>>) => Promise<boolean>;
+  deleteMealLog: (id: string) => Promise<boolean>;
+  duplicateMealLog: (id: string, targetDate?: string) => Promise<MealLogItem | null>;
+  copyMealsFromPreviousDay: (targetDate: string) => Promise<number>;
+  dailyLogsByDate: Record<string, DailyLogEntry>;
+  setDayWaterLiters: (date: string, liters: number) => Promise<boolean>;
+  adjustWaterLiters: (date: string, deltaLiters: number) => Promise<boolean>;
+  updateDailyLogMeta: (
+    date: string,
+    patch: { waterLiters?: number; fastingDeclared?: boolean; notes?: string }
+  ) => Promise<boolean>;
   selectedDate: string;
   setSelectedDate: (date: string) => void;
   selectedDateFormatted: string;
@@ -217,6 +232,8 @@ interface AppContextType {
     fats: number;
     waterLiters: number;
     mealCount: number;
+    fastingDeclared?: boolean;
+    notes?: string;
   };
   todaySummary: {
     calories: number;
@@ -225,6 +242,8 @@ interface AppContextType {
     fats: number;
     waterLiters: number;
     mealCount?: number;
+    fastingDeclared?: boolean;
+    notes?: string;
   };
   hasBiometricsConfigured: boolean;
 
@@ -633,7 +652,8 @@ function resolveEffectiveAuthRoute(): ParsedAppRoute {
   if (
     directRoute.routeId === 'auth-login' ||
     directRoute.routeId === 'auth-callback' ||
-    directRoute.routeId === 'accept-invitation'
+    directRoute.routeId === 'accept-invitation' ||
+    directRoute.routeId === 'legal'
   ) {
     return directRoute;
   }
@@ -664,7 +684,17 @@ function resolveEffectiveAuthRoute(): ParsedAppRoute {
 const LEGACY_NAVIGATION_REDIRECTS: Record<string, NavigationPath> = {
   'planificador-mesociclo': 'rutina-de-entrenamiento',
   planificador: 'rutina-de-entrenamiento',
+  'configuracion-nutricional': 'guia-y-ajustes',
+  'aviso-legal': 'legal',
 };
+
+function resolveLegalPathFromPathname(rawPathname: string): Extract<NavigationPath, 'legal' | 'privacidad' | 'terminos' | 'cookies'> {
+  const clean = (rawPathname || '').split('?')[0].replace(/^#?\/+/, '').toLowerCase().trim();
+  if (clean === 'privacidad') return 'privacidad';
+  if (clean === 'terminos') return 'terminos';
+  if (clean === 'cookies') return 'cookies';
+  return 'legal';
+}
 
 function normalizeNavigationCandidate(rawPath: string): string {
   const clean = (rawPath || '').split('?')[0].replace(/^#?\/+/, '').trim();
@@ -687,6 +717,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const parsed = resolveEffectiveAuthRoute();
       if (parsed.routeId === 'accept-invitation') return 'aceptar-invitacion';
       if (parsed.routeId === 'auth-login') return 'login';
+      if (parsed.routeId === 'legal') return resolveLegalPathFromPathname(parsed.pathname);
       if (parsed.routeId === 'auth-callback') {
         return resolveTargetPathFromSafeNext(parsed.safeNextPath);
       }
@@ -811,6 +842,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const [mealLogs, setMealLogs] = useState<MealLogItem[]>(() => {
     const isDemo = localStorage.getItem('vigor_is_demo') === 'true';
+    if (!isDemo) return [];
     const savedUser = localStorage.getItem('vigor_auth_user');
     let uid = 'demo-user-athlete';
     if (savedUser) {
@@ -819,7 +851,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (parsed?.id) uid = parsed.id;
       } catch {}
     }
-    const scopedKey = isDemo ? `vigor_meal_logs_${uid}` : 'vigor_meal_logs';
+    const scopedKey = `vigor_meal_logs_${uid}`;
     const saved = localStorage.getItem(scopedKey) || localStorage.getItem('vigor_meal_logs');
     if (saved) {
       try {
@@ -827,6 +859,26 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       } catch {}
     }
     return templateMealLogs;
+  });
+
+  const [dailyLogsByDate, setDailyLogsByDate] = useState<Record<string, DailyLogEntry>>(() => {
+    const isDemo = localStorage.getItem('vigor_is_demo') === 'true';
+    if (!isDemo) return {};
+    const savedUser = localStorage.getItem('vigor_auth_user');
+    let uid = 'demo_camilo';
+    if (savedUser) {
+      try {
+        const parsed = JSON.parse(savedUser);
+        if (parsed?.id) uid = parsed.id;
+      } catch {}
+    }
+    try {
+      const saved = localStorage.getItem(`vigor_daily_logs_${uid}`);
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return {
+      '2024-10-24': { date: '2024-10-24', waterLiters: 2.0, fastingDeclared: false, notes: '' },
+    };
   });
 
   // Workout
@@ -1112,7 +1164,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return;
       }
 
-      if (authStatus === 'authenticated' && currentUser?.onboardingCompleted === false && path !== 'onboarding') {
+      if (
+        authStatus === 'authenticated' &&
+        currentUser?.onboardingCompleted === false &&
+        path !== 'onboarding' &&
+        !isLegalPath(path)
+      ) {
         if (currentPathRef.current !== 'onboarding') {
           setPathIfChanged('onboarding');
           showToast('Por favor completa la configuración inicial para ingresar a tu dashboard personalizado.', 'info');
@@ -1171,6 +1228,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
         const rawHash = window.location.hash.replace(/^#\/?/, '').split('?')[0];
         if (!rawHash) {
+          if (effectiveAuthRoute.routeId === 'legal') {
+            setPathIfChanged(resolveLegalPathFromPathname(effectiveAuthRoute.pathname));
+            return;
+          }
           setPathIfChanged('landing');
           return;
         }
@@ -1212,7 +1273,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     if (authStatus === 'unauthenticated') {
-      if (currentPath === 'login' || currentPath === 'landing' || currentPath === 'aceptar-invitacion') {
+      if (
+        currentPath === 'login' ||
+        currentPath === 'landing' ||
+        currentPath === 'aceptar-invitacion' ||
+        isLegalPath(currentPath)
+      ) {
         return;
       }
       if (isPrivatePath(currentPath)) {
@@ -1221,6 +1287,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setHashIfChanged('login');
       }
     } else if (authStatus === 'authenticated') {
+      if (isLegalPath(currentPath)) {
+        return;
+      }
       if (currentUser?.onboardingCompleted === false) {
         if (currentPath !== 'onboarding') {
           setPathIfChanged('onboarding');
@@ -1317,6 +1386,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     setGroceries(snap.groceries.map(fromCleanGrocery));
     setMealLogs(snap.mealLogs.map(fromCleanMealLog));
+
+    const mappedDailyLogs: Record<string, DailyLogEntry> = {};
+    for (const dl of snap.dailyLogs || []) {
+      const entry = fromCleanDailyLog(dl);
+      mappedDailyLogs[entry.date] = entry;
+    }
+    setDailyLogsByDate(mappedDailyLogs);
+    setSelectedDate(prev => (prev === '2024-10-24' ? getTodayLocalDateString() : prev));
+    setActiveWeekStart(prev =>
+      prev === '2024-10-21' ? getWeekStartEnd(getTodayLocalDateString()).weekStart : prev
+    );
 
     const mappedRecipes = snap.recipes.length > 0 ? snap.recipes.map(r => fromCleanRecipe(r, uid)) : TEMPLATE_RECIPES;
     setRecipes(mappedRecipes);
@@ -1510,6 +1590,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const route = resolveEffectiveAuthRoute();
         if (route.routeId === 'accept-invitation') {
           setPathIfChanged('aceptar-invitacion');
+        } else if (route.routeId === 'legal') {
+          setPathIfChanged(resolveLegalPathFromPathname(route.pathname));
         } else if (route.routeId === 'auth-callback') {
           void handleHostedCallbackRoute(route, isStillMounted);
         } else if (route.routeId === 'auth-login' && window.location.pathname !== '/') {
@@ -1665,9 +1747,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           templateGroceries.map(g => toCleanGrocery({ ...g, origin: 'manual' })),
           { replaceExisting: false }
         );
+        const targetDate = selectedDate || getTodayLocalDateString();
         const createdLogs: MealLogItem[] = [];
         for (const log of templateMealLogs) {
-          const saved = await athleteRepo.logMeal(sessionUid, toCleanMealLog(log));
+          const timePart = log.dateTime.includes('T') ? log.dateTime.split('T')[1].slice(0, 5) : '12:00';
+          const shiftedLog: Omit<MealLogItem, 'id'> = {
+            ...log,
+            dateTime: `${targetDate}T${timePart}`,
+          };
+          const saved = await athleteRepo.logMeal(sessionUid, toCleanMealLog(shiftedLog));
           createdLogs.push(fromCleanMealLog(saved));
         }
         setGroceries(prev => {
@@ -1797,6 +1885,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     token: string;
     password: string;
     displayName?: string;
+    acceptedTerms: boolean;
   }): Promise<{ success: boolean; assignedRole?: UserRole; error?: string }> => {
     try {
       setIsDemoMode(false);
@@ -1918,6 +2007,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const savedMealLogs = localStorage.getItem(`vigor_meal_logs_${demoId}`);
     setMealLogs(savedMealLogs ? JSON.parse(savedMealLogs) : templateMealLogs);
 
+    const savedDailyLogs = localStorage.getItem(`vigor_daily_logs_${demoId}`);
+    if (savedDailyLogs) {
+      try {
+        setDailyLogsByDate(JSON.parse(savedDailyLogs));
+      } catch {
+        setDailyLogsByDate({
+          '2024-10-24': { date: '2024-10-24', waterLiters: 2.0, fastingDeclared: false, notes: '' },
+        });
+      }
+    } else {
+      setDailyLogsByDate({
+        '2024-10-24': { date: '2024-10-24', waterLiters: 2.0, fastingDeclared: false, notes: '' },
+      });
+    }
+
     const savedCardio = localStorage.getItem(`vigor_cardio_sessions_${demoId}`);
     setCardioSessions(savedCardio ? JSON.parse(savedCardio) : initialCardioSessions);
 
@@ -2002,6 +2106,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
       setGroceries([]);
       setMealLogs([]);
+      setDailyLogsByDate({});
+      setSelectedDate(getTodayLocalDateString());
       setCardioSessions([]);
       setWorkoutHistory([]);
       setWorkoutRoutines([]);
@@ -2168,7 +2274,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     options?: { silent?: boolean }
   ): Promise<{ success: boolean; error?: string }> => {
     const merged = { ...biometrics, ...updates };
-    const bmr = Math.round(10 * merged.weightKg + 6.25 * merged.heightCm - 5 * merged.age + 5);
+    const sexOffset = merged.sex === 'female' ? -161 : 5;
+    const bmr = Math.round(10 * merged.weightKg + 6.25 * merged.heightCm - 5 * merged.age + sexOffset);
     const tdee = Math.round(bmr * merged.palFactor);
     const targetCalories = Math.max(800, Math.round(updates.targetCalories ?? tdee + merged.targetDeltaKcal));
     const targetProteinG = Math.max(0, Math.round(updates.targetProteinG ?? merged.weightKg * merged.proteinPerKg));
@@ -2615,75 +2722,253 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     await syncMealPlanToGroceries(currentMealPlan);
   };
 
+  // Persist demo meal logs & daily logs cleanly in localStorage
+  useEffect(() => {
+    if (!isDemoMode || !currentUser?.id) return;
+    try {
+      localStorage.setItem(`vigor_meal_logs_${currentUser.id}`, JSON.stringify(mealLogs));
+    } catch {}
+  }, [isDemoMode, currentUser?.id, mealLogs]);
+
+  useEffect(() => {
+    if (!isDemoMode || !currentUser?.id) return;
+    try {
+      localStorage.setItem(`vigor_daily_logs_${currentUser.id}`, JSON.stringify(dailyLogsByDate));
+    } catch {}
+  }, [isDemoMode, currentUser?.id, dailyLogsByDate]);
+
   // Meal Logs CRUD
-  const addMealLog = async (itemData: Omit<MealLogItem, 'id'>) => {
-    const tempId = `log-${Date.now()}`;
+  const addMealLog = async (itemData: Omit<MealLogItem, 'id'>): Promise<MealLogItem | null> => {
+    const tempId = `meal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const newLog: MealLogItem = {
       ...itemData,
       id: tempId,
     };
     setMealLogs(prev => [newLog, ...prev]);
-    showToast('¡Comida registrada exitosamente!');
 
+    if (sessionUid && !isDemoMode) {
+      try {
+        const saved = await athleteRepo.logMeal(sessionUid, toCleanMealLog(newLog));
+        const mapped = fromCleanMealLog(saved);
+        setMealLogs(prev => prev.map(m => (m.id === tempId ? mapped : m)));
+        showToast('¡Comida registrada y guardada en tu historial!');
+        sendPushAlert(
+          'Comida registrada exitosamente',
+          `${mapped.title} (${mapped.calories} kcal) añadida al Registro Diario.`,
+          'nutricion'
+        );
+        return mapped;
+      } catch (err: any) {
+        console.warn('Error guardando comida en Neon DB:', err);
+        setMealLogs(prev => prev.filter(m => m.id !== tempId));
+        showToast(err?.message || 'No se pudo guardar la comida en el servidor.', 'warning');
+        return null;
+      }
+    }
+
+    showToast('¡Comida registrada exitosamente!');
     sendPushAlert(
       'Comida registrada exitosamente',
       `${newLog.title} (${newLog.calories} kcal) añadida al Registro Diario.`,
       'nutricion'
     );
+    return newLog;
+  };
+
+  const updateMealLog = async (
+    id: string,
+    updates: Partial<Omit<MealLogItem, 'id'>>
+  ): Promise<boolean> => {
+    const existing = mealLogs.find(m => m.id === id);
+    if (!existing) return false;
+    const updatedItem: MealLogItem = {
+      ...existing,
+      ...updates,
+      id,
+    };
+
+    setMealLogs(prev => prev.map(m => (m.id === id ? updatedItem : m)));
 
     if (sessionUid && !isDemoMode) {
       try {
-        const saved = await athleteRepo.logMeal(sessionUid, toCleanMealLog(newLog));
-        if (saved.id && saved.id !== tempId) {
-          const mapped = fromCleanMealLog(saved);
-          setMealLogs(prev => prev.map(m => (m.id === tempId ? mapped : m)));
-        }
-      } catch (err) {
-        console.warn('Error guardando comida en Catalyst:', err);
+        const saved = await athleteRepo.updateMeal(sessionUid, id, toCleanMealLog(updatedItem));
+        const mapped = fromCleanMealLog(saved);
+        setMealLogs(prev => prev.map(m => (m.id === id ? mapped : m)));
+        showToast('Registro actualizado en Neon DB');
+        return true;
+      } catch (err: any) {
+        console.warn('Error actualizando comida en Neon DB:', err);
+        setMealLogs(prev => prev.map(m => (m.id === id ? existing : m)));
+        showToast(err?.message || 'No se pudo actualizar el registro en el servidor.', 'warning');
+        return false;
       }
     }
+
+    showToast('Registro actualizado');
+    return true;
   };
 
-  const deleteMealLog = async (id: string) => {
+  const deleteMealLog = async (id: string): Promise<boolean> => {
+    const existing = mealLogs.find(item => item.id === id);
     setMealLogs(prev => prev.filter(item => item.id !== id));
-    showToast('Registro de comida eliminado');
 
     if (sessionUid && !isDemoMode) {
       try {
         await athleteRepo.deleteMeal(sessionUid, id);
-      } catch (err) {
-        console.warn('Error eliminando comida en Catalyst:', err);
+        showToast('Registro de comida eliminado');
+        return true;
+      } catch (err: any) {
+        console.warn('Error eliminando comida en Neon DB:', err);
+        if (existing) {
+          setMealLogs(prev => [existing, ...prev]);
+        }
+        showToast(err?.message || 'No se pudo eliminar el registro del servidor.', 'warning');
+        return false;
       }
     }
+
+    showToast('Registro de comida eliminado');
+    return true;
   };
 
-  const duplicateMealLog = async (id: string) => {
+  const duplicateMealLog = async (id: string, targetDate?: string): Promise<MealLogItem | null> => {
     const item = mealLogs.find(m => m.id === id);
-    if (!item) return;
+    if (!item) return null;
     const now = new Date();
-    const dateTime = now.toISOString().slice(0, 16);
-    const tempId = `log-${Date.now()}`;
-    const duplicated: MealLogItem = {
-      ...item,
-      id: tempId,
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const dayStr = targetDate || selectedDate || getTodayLocalDateString();
+    const dateTime = `${dayStr}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const created = await addMealLog({
       dateTime,
+      moment: item.moment,
       title: `${item.title} (Copia)`,
+      description: item.description,
+      portion: item.portion,
+      calories: item.calories,
+      protein: item.protein,
+      carbs: item.carbs,
+      fats: item.fats,
       source: 'Manual',
+      verified: item.verified,
+      foodId: item.foodId,
+      foodFdcId: item.foodFdcId,
+      grams: item.grams,
+      fiber: item.fiber,
+    });
+    return created;
+  };
+
+  const copyMealsFromPreviousDay = async (targetDate: string): Promise<number> => {
+    const prevDate = shiftDate(targetDate, -1);
+    const sourceMeals = mealLogs.filter(m => getLocalDateString(m.dateTime) === prevDate);
+    if (sourceMeals.length === 0) {
+      showToast(`No hay comidas registradas el día anterior (${prevDate}).`, 'info');
+      return 0;
+    }
+
+    const copiedItems: MealLogItem[] = [];
+    for (const src of sourceMeals) {
+      const timePart = src.dateTime.includes('T') ? src.dateTime.split('T')[1].slice(0, 5) : '12:00';
+      const payload: Omit<MealLogItem, 'id'> = {
+        dateTime: `${targetDate}T${timePart}`,
+        moment: src.moment,
+        title: src.title,
+        description: src.description,
+        portion: src.portion,
+        calories: src.calories,
+        protein: src.protein,
+        carbs: src.carbs,
+        fats: src.fats,
+        source: src.source,
+        verified: src.verified,
+        foodId: src.foodId,
+        foodFdcId: src.foodFdcId,
+        grams: src.grams,
+        fiber: src.fiber,
+      };
+      if (sessionUid && !isDemoMode) {
+        try {
+          const tempId = `meal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          const saved = await athleteRepo.logMeal(sessionUid, toCleanMealLog({ ...payload, id: tempId }));
+          copiedItems.push(fromCleanMealLog(saved));
+        } catch (err: any) {
+          console.warn('Error copiando comida del día anterior:', err);
+          showToast(err?.message || 'Ocurrió un error al copiar algunas comidas.', 'warning');
+          break;
+        }
+      } else {
+        copiedItems.push({
+          ...payload,
+          id: `meal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        });
+      }
+    }
+
+    if (copiedItems.length > 0) {
+      setMealLogs(prev => [...copiedItems, ...prev]);
+      showToast(`${copiedItems.length} comida(s) copiada(s) de ${prevDate}`, 'success');
+    }
+    return copiedItems.length;
+  };
+
+  const updateDailyLogMeta = async (
+    date: string,
+    patch: { waterLiters?: number; fastingDeclared?: boolean; notes?: string }
+  ): Promise<boolean> => {
+    const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : getTodayLocalDateString();
+    const previous = dailyLogsByDate[safeDate];
+    const nextWater =
+      patch.waterLiters !== undefined
+        ? Math.max(0, Math.min(20, Math.round(patch.waterLiters * 100) / 100))
+        : previous?.waterLiters ?? 0;
+
+    const nextEntry: DailyLogEntry = {
+      date: safeDate,
+      waterLiters: nextWater,
+      fastingDeclared:
+        patch.fastingDeclared !== undefined
+          ? patch.fastingDeclared
+          : previous?.fastingDeclared ?? false,
+      notes: patch.notes !== undefined ? patch.notes : previous?.notes ?? '',
+      updatedAt: new Date().toISOString(),
     };
-    setMealLogs(prev => [duplicated, ...prev]);
-    showToast('Comida duplicada al día actual');
+
+    setDailyLogsByDate(prev => ({ ...prev, [safeDate]: nextEntry }));
 
     if (sessionUid && !isDemoMode) {
       try {
-        const saved = await athleteRepo.logMeal(sessionUid, toCleanMealLog(duplicated));
-        if (saved.id && saved.id !== tempId) {
-          const mapped = fromCleanMealLog(saved);
-          setMealLogs(prev => prev.map(m => (m.id === tempId ? mapped : m)));
-        }
-      } catch (err) {
-        console.warn('Error duplicando comida en Catalyst:', err);
+        const saved = await athleteRepo.saveDailyLog(sessionUid, safeDate, toCleanDailyLog(nextEntry));
+        const mapped = fromCleanDailyLog(saved);
+        setDailyLogsByDate(prev => ({ ...prev, [safeDate]: mapped }));
+        return true;
+      } catch (err: any) {
+        console.warn('Error guardando registro diario en Neon DB:', err);
+        setDailyLogsByDate(prev => {
+          const restored = { ...prev };
+          if (previous) {
+            restored[safeDate] = previous;
+          } else {
+            delete restored[safeDate];
+          }
+          return restored;
+        });
+        showToast(err?.message || 'No se pudo guardar el registro diario en el servidor.', 'warning');
+        return false;
       }
     }
+
+    return true;
+  };
+
+  const setDayWaterLiters = async (date: string, liters: number): Promise<boolean> => {
+    return updateDailyLogMeta(date, { waterLiters: liters });
+  };
+
+  const adjustWaterLiters = async (date: string, deltaLiters: number): Promise<boolean> => {
+    const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : getTodayLocalDateString();
+    const current = dailyLogsByDate[safeDate]?.waterLiters ?? 0;
+    const next = Math.max(0, Math.min(20, Math.round((current + deltaLiters) * 100) / 100));
+    return updateDailyLogMeta(safeDate, { waterLiters: next });
   };
 
   const selectedDaySummary = (() => {
@@ -2698,13 +2983,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       carbs += item.carbs || 0;
       fats += item.fats || 0;
     });
+    const currentDailyEntry = dailyLogsByDate[selectedDate];
     return {
       calories: Math.round(calories),
       protein: Math.round(protein * 10) / 10,
       carbs: Math.round(carbs * 10) / 10,
       fats: Math.round(fats * 10) / 10,
-      waterLiters: 0,
+      waterLiters: currentDailyEntry?.waterLiters ?? 0,
       mealCount: dayLogs.length,
+      fastingDeclared: Boolean(currentDailyEntry?.fastingDeclared),
+      notes: currentDailyEntry?.notes ?? '',
     };
   })();
 
@@ -4353,8 +4641,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
         mealLogs,
         addMealLog,
+        updateMealLog,
         deleteMealLog,
         duplicateMealLog,
+        copyMealsFromPreviousDay,
+        dailyLogsByDate,
+        setDayWaterLiters,
+        adjustWaterLiters,
+        updateDailyLogMeta,
         selectedDate,
         setSelectedDate,
         selectedDateFormatted,

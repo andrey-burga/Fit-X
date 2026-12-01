@@ -14,6 +14,7 @@ import type {
   AuditLogModel,
   BiometricsPayload,
   CardioSessionRecord,
+  DailyLogRecord,
   ExecutedWorkoutRecord,
   GroceryItemRecord,
   MealLogRecord,
@@ -110,6 +111,7 @@ export interface CleanSlateWorkspaceSnapshot {
   workoutSets: WorkoutSetRecord[];
   cardioSessions: CardioSessionRecord[];
   notifications: NotificationRecord[];
+  dailyLogs?: DailyLogRecord[];
 }
 
 export interface OnboardingCompletionInput {
@@ -136,7 +138,18 @@ export interface IAthleteWorkspaceRepository {
   savePreferences(actorUid: string, payload: PreferencesPayload): Promise<PreferencesPayload>;
 
   logMeal(actorUid: string, meal: Omit<MealLogRecord, 'id'> & { id?: string }): Promise<MealLogRecord>;
+  updateMeal(
+    actorUid: string,
+    mealId: string,
+    meal: Omit<MealLogRecord, 'id'> & { id?: string }
+  ): Promise<MealLogRecord>;
   deleteMeal(actorUid: string, mealId: string): Promise<void>;
+
+  listDailyLogs(
+    actorUid: string,
+    options?: { startDate?: string; endDate?: string; limit?: number; startKey?: string }
+  ): Promise<{ items: DailyLogRecord[]; nextStartKey?: string }>;
+  saveDailyLog(actorUid: string, date: string, log: DailyLogRecord): Promise<DailyLogRecord>;
 
   listRecipes(actorUid: string, options?: { limit?: number; startKey?: string }): Promise<{ items: RecipeRecord[]; nextStartKey?: string }>;
   saveRecipe(actorUid: string, recipe: RecipeRecord): Promise<RecipeRecord>;
