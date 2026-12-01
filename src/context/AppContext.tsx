@@ -80,10 +80,18 @@ import {
 } from '../types/auth';
 import { MesocycleRoutine } from '../types/mesocycle';
 import {
+  sanitizeDurationSeconds,
+  sanitizeNumber,
+} from '../utils/numberInput';
+import {
   enqueueOfflineSet,
-  syncOfflineSetsForUser,
+  enqueueOfflineWorkout,
   getOfflinePendingSets,
+  getOfflinePendingWorkouts,
   migrateLegacyPendingSets,
+  removeOfflinePendingSet,
+  syncOfflineSetsForUser,
+  syncOfflineWorkoutsForUser,
 } from '../services/workoutSyncQueue';
 import { UserRole } from '../types/admin';
 import {
@@ -305,13 +313,23 @@ interface AppContextType {
   startQuickLiveWorkout: (name?: string) => Promise<string>;
   commitLiveSet: (exerciseIndex: number, weightKg: number, reps: number, rir: number, setType: WorkoutSetType) => Promise<void>;
   addExtraLiveSet: (exerciseIndex: number, type?: WorkoutSetType) => void;
-  finishLiveWorkout: (notes?: string, sessionRpe?: number, finalDurationSeconds?: number) => Promise<{ success: boolean; error?: string }>;
+  finishLiveWorkout: (
+    notes?: string,
+    sessionRpe?: number,
+    finalDurationSeconds?: number
+  ) => Promise<{ success: boolean; error?: string; statusCode?: number }>;
+  saveCompletedWorkoutOffline: (
+    notes?: string,
+    sessionRpe?: number,
+    finalDurationSeconds?: number
+  ) => { success: boolean; error?: string };
   abandonLiveWorkout: () => Promise<void>;
   resumeRecoveredLiveSession: () => void;
   discardRecoveredLiveSession: () => void;
   toggleLiveSessionPause: () => void;
   updateLiveSessionDuration: (seconds: number) => void;
   pendingOfflineSetsCount: number;
+  pendingOfflineWorkoutsCount: number;
   syncPendingOfflineSets: () => Promise<void>;
 
   // Recipe Library & Weekly Plans (Increment 4)
@@ -754,6 +772,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [pendingOfflineSetsCount, setPendingOfflineSetsCount] = useState<number>(0);
+  const [pendingOfflineWorkoutsCount, setPendingOfflineWorkoutsCount] = useState<number>(0);
 
   useEffect(() => {
     migrateLegacyPendingSets();
@@ -1419,9 +1438,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const mappedExecuted = snap.executedWorkouts.map(w =>
       fromCleanExecutedWorkout(w, snap.workoutSets, uid)
     );
-    setExecutedWorkoutsHistory(mappedExecuted);
+    const offlinePendingWorkouts = getOfflinePendingWorkouts(uid, false);
+    const pendingWorkoutMap = new Map(offlinePendingWorkouts.map(p => [p.id, p.workout]));
+    const mergedExecuted = [
+      ...offlinePendingWorkouts.map(p => p.workout),
+      ...mappedExecuted.filter(w => !pendingWorkoutMap.has(w.id)),
+    ];
+    setExecutedWorkoutsHistory(mergedExecuted);
+    setPendingOfflineWorkoutsCount(offlinePendingWorkouts.length);
+    setPendingOfflineSetsCount(getOfflinePendingSets(uid, false).length);
 
-    const remoteInProgress = mappedExecuted.find(w => w.status === 'in_progress');
+    const remoteInProgress = mappedExecuted.find(
+      w => w.status === 'in_progress' && !pendingWorkoutMap.has(w.id)
+    );
     if (remoteInProgress) {
       setActiveLiveWorkout(prev => prev ?? remoteInProgress);
       setHasRecoveredLiveSession(true);
@@ -4144,6 +4173,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const targetEx = activeLiveWorkout.exercisesSnapshot[exerciseIndex];
     if (!targetEx) return;
 
+    const safeWeightKg = sanitizeNumber(weightKg, 0, { min: 0, max: 1000, roundTo: 2 });
+    const safeReps = sanitizeNumber(reps, 0, { min: 0, max: 1000, integer: true });
+    const safeRir = sanitizeNumber(rir, 2, { min: 0, max: 10, roundTo: 1 });
+
     const targetSetIndex = targetEx.sets.findIndex(s => !s.completed);
     let isNewSet = false;
     let targetSet: LiveWorkoutSet;
@@ -4155,9 +4188,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         id: `set_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
         setNumber: nextNum,
         type: setType,
-        weightKg,
-        reps,
-        rir,
+        weightKg: safeWeightKg,
+        reps: safeReps,
+        rir: safeRir,
         completed: false,
         estimated1RM: 0,
       };
@@ -4165,13 +4198,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       targetSet = targetEx.sets[targetSetIndex];
     }
 
-    const epley = calculateEpley1RM(weightKg, reps);
+    const setId =
+      targetSet.id && /^[A-Za-z0-9._:-]{1,128}$/.test(targetSet.id)
+        ? targetSet.id
+        : `set_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    const epley = calculateEpley1RM(safeWeightKg, safeReps);
     const completedAt = new Date().toISOString();
     const updatedSet: LiveWorkoutSet = {
       ...targetSet,
-      weightKg,
-      reps,
-      rir,
+      id: setId,
+      weightKg: safeWeightKg,
+      reps: safeReps,
+      rir: safeRir,
       type: setType,
       completed: true,
       estimated1RM: epley.value,
@@ -4207,16 +4245,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     startRestTimer(targetEx.restSeconds || 120);
 
-    const setId = `set_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const sessionRecord: WorkoutSessionRecord = {
       id: setId,
       userId: sessionUid || currentUser?.id || 'demo_camilo',
       exerciseId: targetEx.exerciseId,
       exerciseName: targetEx.exerciseName,
       date: completedAt,
-      weightKg,
-      reps,
-      rir,
+      weightKg: safeWeightKg,
+      reps: safeReps,
+      rir: safeRir,
       estimated1RM: epley.value,
       completed: true,
       createdAt: completedAt,
@@ -4237,9 +4274,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           muscleGroup: toCleanMuscleGroup(targetEx.muscleGroup),
           setNumber: updatedSet.setNumber,
           type: setType,
-          weightKg,
-          reps,
-          rir,
+          weightKg: safeWeightKg,
+          reps: safeReps,
+          rir: safeRir,
           completed: true,
         });
       } catch (err) {
@@ -4257,14 +4294,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (epley.value >= 100) {
       sendPushAlert(
         '¡Hito de Sobrecarga Progresiva!',
-        `${targetEx.exerciseName}: ${weightKg} kg × ${reps} reps (1RM estimado: ${epley.value} kg).`,
+        `${targetEx.exerciseName}: ${safeWeightKg} kg × ${safeReps} reps (1RM estimado: ${epley.value} kg).`,
         'entrenamiento'
       );
     }
 
     const typeLabel = setType === 'warmup' ? 'Aproximación' : `Serie ${updatedSet.setNumber}`;
     showToast(
-      `${typeLabel} registrada: ${weightKg} kg × ${reps} reps (1RM: ${epley.value} kg) • Descanso ${targetEx.restSeconds || 120}s`,
+      `${typeLabel} registrada: ${safeWeightKg} kg × ${safeReps} reps (1RM: ${epley.value} kg) • Descanso ${targetEx.restSeconds || 120}s`,
       'success'
     );
   };
@@ -4304,35 +4341,118 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast(`Serie extra (${type === 'dropset' ? 'Drop set' : 'Back-off'}) añadida`, 'info');
   };
 
-  const finishLiveWorkout = async (
+  const formatCloudWorkoutError = (err: unknown): { detail: string; statusCode?: number } => {
+    if (err instanceof CleanSlateRepositoryError) {
+      const status = err.httpStatusReceived ?? err.statusCode;
+      if (err.origin === 'client_synthetic' && (err.code === 'NETWORK_ERROR' || err.code === 'REQUEST_TIMEOUT')) {
+        return {
+          statusCode: status,
+          detail: `Sin conexión con el servidor (${err.code}): ${err.message}`,
+        };
+      }
+      return {
+        statusCode: status,
+        detail: `${status ? `HTTP ${status} ` : ''}(${err.code}): ${err.message}`,
+      };
+    }
+    if (err instanceof Error) {
+      return { detail: err.message || 'Error al persistir en la nube' };
+    }
+    return { detail: 'Sin conexión con el servidor' };
+  };
+
+  const ensureExecutedWorkoutAndSetsPersisted = async (
+    uid: string,
+    workout: ExecutedWorkout
+  ): Promise<void> => {
+    const startHeader = () =>
+      athleteRepo.startExecutedWorkout(uid, {
+        id: workout.id,
+        routineId: workout.routineId,
+        routineName: workout.routineName,
+        routineDayId: workout.routineDayId,
+        routineDayName: workout.routineDayName,
+        exercisesSnapshot: toCleanExercisesSnapshot(workout.exercisesSnapshot),
+        startedAt: workout.startedAt,
+      });
+
+    try {
+      await startHeader();
+    } catch (startErr) {
+      const isAlreadyExists =
+        startErr instanceof CleanSlateRepositoryError && startErr.code === 'WORKOUT_ALREADY_EXISTS';
+      const isOtherActive =
+        startErr instanceof CleanSlateRepositoryError && startErr.code === 'ACTIVE_WORKOUT_ALREADY_OPEN';
+
+      if (isOtherActive) {
+        const openList = await athleteRepo.listExecutedWorkouts(uid, { status: 'in_progress', limit: 20 });
+        for (const stale of openList.items) {
+          if (stale.id !== workout.id) {
+            await athleteRepo.completeExecutedWorkout(uid, stale.id, 'abandoned', {
+              durationSeconds: sanitizeDurationSeconds(stale.durationSeconds || 1, 1, 86400),
+              startedAt: stale.startedAt,
+            });
+          }
+        }
+        try {
+          await startHeader();
+        } catch (retryStartErr) {
+          const existsAfterRetry =
+            retryStartErr instanceof CleanSlateRepositoryError &&
+            retryStartErr.code === 'WORKOUT_ALREADY_EXISTS';
+          if (!existsAfterRetry) throw retryStartErr;
+        }
+      } else if (!isAlreadyExists) {
+        throw startErr;
+      }
+    }
+
+    for (const ex of workout.exercisesSnapshot) {
+      for (const s of ex.sets) {
+        if (!s.completed) continue;
+        await athleteRepo.logWorkoutSet(uid, {
+          id: s.id,
+          executedWorkoutId: workout.id,
+          exerciseId: ex.exerciseId,
+          exerciseName: ex.exerciseName,
+          muscleGroup: toCleanMuscleGroup(ex.muscleGroup),
+          setNumber: sanitizeNumber(s.setNumber, 1, { min: 1, max: 200, integer: true }),
+          type: s.type || 'effective',
+          weightKg: sanitizeNumber(s.weightKg, 0, { min: 0, max: 1000, roundTo: 2 }),
+          reps: sanitizeNumber(s.reps, 0, { min: 0, max: 1000, integer: true }),
+          rir: sanitizeNumber(s.rir, 2, { min: 0, max: 10, roundTo: 1 }),
+          completed: true,
+        });
+        removeOfflinePendingSet(uid, s.id, false);
+      }
+    }
+  };
+
+  const buildCompletedWorkoutSnapshot = (
+    liveWorkout: ExecutedWorkout,
     notes?: string,
     sessionRpe?: number,
     finalDurationSeconds?: number
-  ): Promise<{ success: boolean; error?: string }> => {
-    if (!activeLiveWorkout) return { success: false, error: 'No active session' };
+  ): { completedWorkout: ExecutedWorkout; duration: number; safeRpe: number; safeNotes: string } => {
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
-    const computedDuration = computeSessionElapsedSeconds(activeLiveWorkout, nowMs);
-    const duration = Math.max(
-      0,
-      Math.min(
-        86400,
-        activeLiveWorkout.sessionStartedAt || activeLiveWorkout.startedAt
-          ? computedDuration
-          : finalDurationSeconds !== undefined
-          ? finalDurationSeconds
-          : activeLiveWorkout.durationSeconds
-      )
-    );
+    const computedDuration = computeSessionElapsedSeconds(liveWorkout, nowMs);
+    const rawDuration =
+      liveWorkout.sessionStartedAt || liveWorkout.startedAt
+        ? Math.max(computedDuration, finalDurationSeconds ?? 0)
+        : finalDurationSeconds ?? liveWorkout.durationSeconds;
+    const duration = sanitizeDurationSeconds(rawDuration, 1, 86400);
+    const safeRpe = sanitizeNumber(sessionRpe, 8.5, { min: 1, max: 10, roundTo: 1 });
+    const safeNotes = typeof notes === 'string' ? notes.slice(0, 2000) : '';
 
-    const allCompletedSets = activeLiveWorkout.exercisesSnapshot.flatMap(ex => ex.sets.filter(s => s.completed));
+    const allCompletedSets = liveWorkout.exercisesSnapshot.flatMap(ex => ex.sets.filter(s => s.completed));
     const totalTonnageKg = calculateSessionTonnage(allCompletedSets);
     const totalCompletedSets = allCompletedSets.length;
-    const totalReps = allCompletedSets.reduce((sum, s) => sum + s.reps, 0);
+    const totalReps = allCompletedSets.reduce((sum, s) => sum + sanitizeNumber(s.reps, 0, { min: 0, max: 1000, integer: true }), 0);
     const averageRir = calculateAverageRir(allCompletedSets);
 
     const completedWorkout: ExecutedWorkout = {
-      ...activeLiveWorkout,
+      ...liveWorkout,
       status: 'completed',
       completedAt: nowIso,
       durationSeconds: duration,
@@ -4340,30 +4460,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       totalCompletedSets,
       totalReps,
       averageRir,
-      sessionRpe: sessionRpe ?? 8.5,
-      notes: notes ?? '',
+      sessionRpe: safeRpe,
+      notes: safeNotes,
     };
 
-    if (sessionUid && !isDemoMode) {
-      try {
-        await athleteRepo.completeExecutedWorkout(sessionUid, completedWorkout.id, 'completed', {
-          durationSeconds: duration,
-          sessionRpe: Math.max(1, Math.min(10, sessionRpe ?? 8.5)),
-          notes: (notes ?? '').slice(0, 2000),
-          startedAt: activeLiveWorkout.startedAt,
-        });
-      } catch (err: any) {
-        showToast('Error al registrar la finalización en la nube. La sesión se mantiene en curso para reintentar.', 'warning');
-        return { success: false, error: err?.message || 'Error al persistir cabecera' };
-      }
-    } else {
-      const demoUid = currentUser?.id || 'demo_camilo';
-      const existing = localStorage.getItem(`vigor_executed_workouts_${demoUid}`);
-      const list = existing ? JSON.parse(existing) : [];
-      localStorage.setItem(`vigor_executed_workouts_${demoUid}`, JSON.stringify([completedWorkout, ...list]));
-    }
+    return { completedWorkout, duration, safeRpe, safeNotes };
+  };
 
-    setExecutedWorkoutsHistory(prev => [completedWorkout, ...prev]);
+  const finalizeCompletedWorkoutLocally = async (
+    completedWorkout: ExecutedWorkout,
+    duration: number
+  ): Promise<void> => {
+    const nowIso = completedWorkout.completedAt || new Date().toISOString();
+    setExecutedWorkoutsHistory(prev => {
+      const filtered = prev.filter(w => w.id !== completedWorkout.id);
+      return [completedWorkout, ...filtered];
+    });
     localStorage.removeItem(LIVE_SESSION_STORAGE_KEY);
     clearPersistedRestTimerState();
     persistAndApplyRestState({ ...DEFAULT_REST_TIMER_STATE });
@@ -4424,9 +4536,162 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     }
 
+    if (sessionUid && !isDemoMode) {
+      setPendingOfflineSetsCount(getOfflinePendingSets(sessionUid, false).length);
+      setPendingOfflineWorkoutsCount(getOfflinePendingWorkouts(sessionUid, false).length);
+    }
+    void duration;
+  };
+
+  const finishLiveWorkout = async (
+    notes?: string,
+    sessionRpe?: number,
+    finalDurationSeconds?: number
+  ): Promise<{ success: boolean; error?: string; statusCode?: number }> => {
+    if (!activeLiveWorkout) return { success: false, error: 'No hay ninguna sesión en curso.' };
+
+    const { completedWorkout, duration, safeRpe, safeNotes } = buildCompletedWorkoutSnapshot(
+      activeLiveWorkout,
+      notes,
+      sessionRpe,
+      finalDurationSeconds
+    );
+
+    if (sessionUid && !isDemoMode) {
+      const pendingSetsForWorkout = getOfflinePendingSets(sessionUid, false).filter(
+        s => s.executedWorkoutId === completedWorkout.id
+      );
+
+      const attemptComplete = async () => {
+        for (const pendingSet of pendingSetsForWorkout) {
+          const exItem = getExerciseById(pendingSet.exerciseId);
+          await athleteRepo.logWorkoutSet(sessionUid, {
+            id: pendingSet.id,
+            executedWorkoutId: completedWorkout.id,
+            exerciseId: pendingSet.exerciseId,
+            exerciseName: pendingSet.exerciseName,
+            muscleGroup: toCleanMuscleGroup(exItem?.muscleGroup),
+            setNumber: sanitizeNumber(pendingSet.setNumber, 1, { min: 1, max: 200, integer: true }),
+            type: (pendingSet.setType as WorkoutSetType) || 'effective',
+            weightKg: sanitizeNumber(pendingSet.weightKg, 0, { min: 0, max: 1000, roundTo: 2 }),
+            reps: sanitizeNumber(pendingSet.reps, 0, { min: 0, max: 1000, integer: true }),
+            rir: sanitizeNumber(pendingSet.rir, 2, { min: 0, max: 10, roundTo: 1 }),
+            completed: true,
+          });
+          removeOfflinePendingSet(sessionUid, pendingSet.id, false);
+        }
+
+        await athleteRepo.completeExecutedWorkout(sessionUid, completedWorkout.id, 'completed', {
+          durationSeconds: duration,
+          sessionRpe: safeRpe,
+          notes: safeNotes,
+          startedAt: activeLiveWorkout.startedAt,
+        });
+      };
+
+      try {
+        await attemptComplete();
+      } catch (err) {
+        const isNotFound =
+          err instanceof CleanSlateRepositoryError &&
+          (err.httpStatusReceived === 404 || err.code === 'WORKOUT_NOT_FOUND' || err.code === 'PARENT_WORKOUT_NOT_FOUND');
+
+        const isTerminalAlready =
+          err instanceof CleanSlateRepositoryError &&
+          err.code === 'WORKOUT_TERMINAL_IMMUTABLE';
+
+        if (isNotFound) {
+          try {
+            await ensureExecutedWorkoutAndSetsPersisted(sessionUid, completedWorkout);
+            await athleteRepo.completeExecutedWorkout(sessionUid, completedWorkout.id, 'completed', {
+              durationSeconds: duration,
+              sessionRpe: safeRpe,
+              notes: safeNotes,
+              startedAt: activeLiveWorkout.startedAt,
+            });
+          } catch (recoveryErr) {
+            const diag = formatCloudWorkoutError(recoveryErr);
+            showToast(`Error al finalizar en la nube (${diag.detail})`, 'warning');
+            return { success: false, error: diag.detail, statusCode: diag.statusCode };
+          }
+        } else if (isTerminalAlready) {
+          try {
+            const detail = await athleteRepo.getExecutedWorkoutDetail(sessionUid, completedWorkout.id);
+            if (detail.workout.status !== 'completed') {
+              const diag = formatCloudWorkoutError(err);
+              showToast(`Error al finalizar en la nube (${diag.detail})`, 'warning');
+              return { success: false, error: diag.detail, statusCode: diag.statusCode };
+            }
+          } catch {
+            const diag = formatCloudWorkoutError(err);
+            showToast(`Error al finalizar en la nube (${diag.detail})`, 'warning');
+            return { success: false, error: diag.detail, statusCode: diag.statusCode };
+          }
+        } else {
+          const diag = formatCloudWorkoutError(err);
+          showToast(`Error al finalizar en la nube (${diag.detail})`, 'warning');
+          return { success: false, error: diag.detail, statusCode: diag.statusCode };
+        }
+      }
+    } else {
+      const demoUid = currentUser?.id || 'demo_camilo';
+      const existing = localStorage.getItem(`vigor_executed_workouts_${demoUid}`);
+      const list = existing ? JSON.parse(existing) : [];
+      localStorage.setItem(`vigor_executed_workouts_${demoUid}`, JSON.stringify([completedWorkout, ...list]));
+    }
+
+    await finalizeCompletedWorkoutLocally(completedWorkout, duration);
+
     showToast(
-      `¡Entrenamiento finalizado con éxito! Tonelaje: ${totalTonnageKg.toLocaleString()} kg en ${Math.round(duration / 60)} min.`,
+      `¡Entrenamiento finalizado con éxito! Tonelaje: ${completedWorkout.totalTonnageKg.toLocaleString()} kg en ${Math.max(1, Math.round(duration / 60))} min.`,
       'success'
+    );
+    return { success: true };
+  };
+
+  const saveCompletedWorkoutOffline = (
+    notes?: string,
+    sessionRpe?: number,
+    finalDurationSeconds?: number
+  ): { success: boolean; error?: string } => {
+    if (!activeLiveWorkout) {
+      return { success: false, error: 'No hay ninguna sesión en curso.' };
+    }
+    const uid = sessionUid || currentUser?.id || 'demo_camilo';
+    const { completedWorkout, duration, safeRpe, safeNotes } = buildCompletedWorkoutSnapshot(
+      activeLiveWorkout,
+      notes,
+      sessionRpe,
+      finalDurationSeconds
+    );
+
+    if (sessionUid && !isDemoMode) {
+      const enqueued = enqueueOfflineWorkout(
+        {
+          id: completedWorkout.id,
+          userId: uid,
+          workout: completedWorkout,
+          finalStatus: 'completed',
+          durationSeconds: duration,
+          sessionRpe: safeRpe,
+          notes: safeNotes,
+        },
+        false
+      );
+      if (!enqueued) {
+        return { success: false, error: 'No se pudo escribir el respaldo local en el navegador.' };
+      }
+      setPendingOfflineWorkoutsCount(getOfflinePendingWorkouts(uid, false).length);
+    } else {
+      const existing = localStorage.getItem(`vigor_executed_workouts_${uid}`);
+      const list = existing ? JSON.parse(existing) : [];
+      localStorage.setItem(`vigor_executed_workouts_${uid}`, JSON.stringify([completedWorkout, ...list]));
+    }
+
+    void finalizeCompletedWorkoutLocally(completedWorkout, duration);
+    showToast(
+      'Sesión guardada en este dispositivo. Se sincronizará con la nube automáticamente al recuperar conexión.',
+      'info'
     );
     return { success: true };
   };
@@ -4528,10 +4793,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
   };
 
-  const syncPendingOfflineSets = async (): Promise<void> => {
+  const syncPendingOfflineSets = useCallback(async (): Promise<void> => {
     const activeUid = sessionUid;
     if (!activeUid || isDemoMode) return;
     try {
+      const workoutSummary = await syncOfflineWorkoutsForUser(activeUid, async pendingWorkout => {
+        await ensureExecutedWorkoutAndSetsPersisted(activeUid, pendingWorkout.workout);
+        try {
+          await athleteRepo.completeExecutedWorkout(
+            activeUid,
+            pendingWorkout.id,
+            pendingWorkout.finalStatus,
+            {
+              durationSeconds: sanitizeDurationSeconds(pendingWorkout.durationSeconds, 1, 86400),
+              sessionRpe: pendingWorkout.sessionRpe,
+              notes: pendingWorkout.notes,
+              startedAt: pendingWorkout.workout.startedAt,
+            }
+          );
+        } catch (err) {
+          if (err instanceof CleanSlateRepositoryError && err.code === 'WORKOUT_TERMINAL_IMMUTABLE') {
+            const detail = await athleteRepo.getExecutedWorkoutDetail(activeUid, pendingWorkout.id);
+            if (detail.workout.status === pendingWorkout.finalStatus) {
+              return;
+            }
+          }
+          throw err;
+        }
+      });
+
       const summary = await syncOfflineSetsForUser(activeUid, async pendingSet => {
         if (!pendingSet.executedWorkoutId) return;
         const exItem = getExerciseById(pendingSet.exerciseId);
@@ -4541,32 +4831,59 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           exerciseId: pendingSet.exerciseId,
           exerciseName: pendingSet.exerciseName,
           muscleGroup: toCleanMuscleGroup(exItem?.muscleGroup),
-          setNumber: pendingSet.setNumber ?? 1,
+          setNumber: sanitizeNumber(pendingSet.setNumber, 1, { min: 1, max: 200, integer: true }),
           type: (pendingSet.setType as WorkoutSetType) || 'effective',
-          weightKg: pendingSet.weightKg,
-          reps: pendingSet.reps,
-          rir: pendingSet.rir,
+          weightKg: sanitizeNumber(pendingSet.weightKg, 0, { min: 0, max: 1000, roundTo: 2 }),
+          reps: sanitizeNumber(pendingSet.reps, 0, { min: 0, max: 1000, integer: true }),
+          rir: sanitizeNumber(pendingSet.rir, 2, { min: 0, max: 10, roundTo: 1 }),
           completed: true,
         });
       });
-      const remaining = getOfflinePendingSets(activeUid, false);
-      setPendingOfflineSetsCount(remaining.length);
-      if (summary.syncedCount > 0) {
-        showToast(`Se sincronizaron ${summary.syncedCount} series pendientes`, 'success');
+
+      const remainingSets = getOfflinePendingSets(activeUid, false);
+      const remainingWorkouts = getOfflinePendingWorkouts(activeUid, false);
+      setPendingOfflineSetsCount(remainingSets.length);
+      setPendingOfflineWorkoutsCount(remainingWorkouts.length);
+
+      if (workoutSummary.syncedCount > 0 || summary.syncedCount > 0) {
+        const parts: string[] = [];
+        if (workoutSummary.syncedCount > 0) {
+          parts.push(`${workoutSummary.syncedCount} entrenamiento(s)`);
+        }
+        if (summary.syncedCount > 0) {
+          parts.push(`${summary.syncedCount} serie(s)`);
+        }
+        showToast(`Sincronización completada: ${parts.join(' y ')} subidos a la nube.`, 'success');
       }
     } catch (err: any) {
-      console.error('Error syncing offline sets:', err);
+      console.error('Error syncing offline workouts/sets:', err);
     }
-  };
+  }, [sessionUid, isDemoMode, showToast]);
 
   useEffect(() => {
-    if (sessionUid && !isDemoMode) {
-      const pending = getOfflinePendingSets(sessionUid, false);
-      setPendingOfflineSetsCount(pending.length);
-    } else {
+    if (!sessionUid || isDemoMode) {
       setPendingOfflineSetsCount(0);
+      setPendingOfflineWorkoutsCount(0);
+      return;
     }
-  }, [sessionUid, isDemoMode]);
+
+    const pendingSets = getOfflinePendingSets(sessionUid, false);
+    const pendingWorkouts = getOfflinePendingWorkouts(sessionUid, false);
+    setPendingOfflineSetsCount(pendingSets.length);
+    setPendingOfflineWorkoutsCount(pendingWorkouts.length);
+
+    if ((pendingSets.length > 0 || pendingWorkouts.length > 0) && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+      void syncPendingOfflineSets();
+    }
+
+    const handleOnline = () => {
+      void syncPendingOfflineSets();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [sessionUid, isDemoMode, syncPendingOfflineSets]);
 
   return (
     <AppContext.Provider
@@ -4718,12 +5035,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         commitLiveSet,
         addExtraLiveSet,
         finishLiveWorkout,
+        saveCompletedWorkoutOffline,
         abandonLiveWorkout,
         resumeRecoveredLiveSession,
         discardRecoveredLiveSession,
         toggleLiveSessionPause,
         updateLiveSessionDuration,
         pendingOfflineSetsCount,
+        pendingOfflineWorkoutsCount,
         syncPendingOfflineSets,
 
         recipes,

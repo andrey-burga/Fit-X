@@ -76,6 +76,8 @@ export interface HttpRequestOptions<TBody = unknown> {
   headers?: Record<string, string>;
   idempotent?: boolean;
   maxRetries?: number;
+  retryDelaysMs?: number[];
+  autoRefreshCsrfOn403?: boolean;
   preSessionExchange?: boolean;
 }
 
@@ -232,7 +234,7 @@ export class CatalystHttpTransport {
       return false;
     }
     if (err.origin === 'client_synthetic') {
-      return err.code === 'NETWORK_ERROR';
+      return err.code === 'NETWORK_ERROR' || err.code === 'REQUEST_TIMEOUT';
     }
     return typeof err.httpStatusReceived === 'number' && RETRYABLE_HTTP_STATUSES.has(err.httpStatusReceived);
   }
@@ -288,8 +290,10 @@ export class CatalystHttpTransport {
     }
 
     const retryBudget = Math.max(0, Math.floor(options.maxRetries ?? this.maxRetries));
+    let attempt = 0;
+    let hasRefreshedCsrf = false;
 
-    for (let attempt = 0; attempt <= retryBudget; attempt++) {
+    while (true) {
       if (options.signal?.aborted) {
         throw new CleanSlateRepositoryError(
           'REQUEST_ABORTED',
@@ -312,20 +316,51 @@ export class CatalystHttpTransport {
                 { origin: 'client_synthetic' }
               );
 
+        const canAutoRefreshCsrf =
+          !hasRefreshedCsrf &&
+          options.autoRefreshCsrfOn403 !== false &&
+          MUTATING_METHODS.has(options.method) &&
+          !options.preSessionExchange &&
+          options.path !== '/api/v1/auth/session/logout' &&
+          Boolean(this.csrfProvider) &&
+          repoErr.origin === 'http_server' &&
+          repoErr.httpStatusReceived === 403;
+
+        if (canAutoRefreshCsrf && this.csrfProvider) {
+          hasRefreshedCsrf = true;
+          try {
+            await this.request({
+              method: 'GET',
+              path: '/api/v1/auth/me',
+              signal: options.signal,
+              maxRetries: 1,
+              retryDelaysMs: [1000],
+              autoRefreshCsrfOn403: false,
+            });
+            const refreshedRaw = await this.csrfProvider.getCsrfToken(options.method, options.path);
+            const refreshedToken = typeof refreshedRaw === 'string' ? refreshedRaw.trim() : '';
+            if (refreshedToken && !/[\r\n]/.test(refreshedToken)) {
+              headers['X-Vigor-CSRF'] = refreshedToken;
+              continue;
+            }
+          } catch {
+            // If /auth/me refresh fails, fall through to retry/error reporting
+          }
+        }
+
         if (attempt < retryBudget && this.isSafeToRetry(options, repoErr)) {
-          await waitWithAbort(this.retryDelayMs * (attempt + 1), options.signal);
+          const customDelay = options.retryDelaysMs?.[attempt];
+          const delayMs =
+            typeof customDelay === 'number' && Number.isFinite(customDelay) && customDelay >= 0
+              ? customDelay
+              : this.retryDelayMs * (attempt + 1);
+          attempt += 1;
+          await waitWithAbort(delayMs, options.signal);
           continue;
         }
         throw repoErr;
       }
     }
-
-    throw new CleanSlateRepositoryError(
-      'NETWORK_ERROR',
-      `Se agotaron los reintentos para ${options.path}.`,
-      503,
-      { origin: 'client_synthetic' }
-    );
   }
 
   private async executeSingleAttempt<TResponse>(
@@ -355,9 +390,12 @@ export class CatalystHttpTransport {
       if (err instanceof CleanSlateRepositoryError) throw err;
       const errName = (err as { name?: string })?.name;
       if (errName === 'AbortError') {
+        const isTimeout = Boolean(!options.signal?.aborted && timeoutController?.signal.aborted);
         throw new CleanSlateRepositoryError(
-          'REQUEST_ABORTED',
-          `La solicitud HTTP hacia ${options.path} fue abortada o excedió el tiempo de espera.`,
+          isTimeout ? 'REQUEST_TIMEOUT' : 'REQUEST_ABORTED',
+          isTimeout
+            ? `La solicitud HTTP hacia ${options.path} excedió el tiempo de espera.`
+            : `La solicitud HTTP hacia ${options.path} fue abortada.`,
           408,
           { origin: 'client_synthetic' }
         );

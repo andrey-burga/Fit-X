@@ -4,6 +4,11 @@ import { WorkoutSetType, LiveExerciseSession, ExecutedWorkout, MuscleGroup } fro
 import { calculateEpley1RM } from '../utils/workoutCalculations';
 import { computeSessionElapsedSeconds } from '../utils/liveTimerUtils';
 import {
+  normalizeDecimalDraft,
+  sanitizeDurationSeconds,
+  sanitizeNumber,
+} from '../utils/numberInput';
+import {
   formatRoutineGoalLabel,
   getLastExerciseLift,
   MUSCLE_GROUP_LABELS,
@@ -158,20 +163,26 @@ export const WorkoutLogView: React.FC = () => {
   // Sync working inputs with next incomplete set target values when switching exercises or completing a set
   useEffect(() => {
     if (nextIncompleteSet) {
-      if (nextIncompleteSet.weightKg > 0) {
-        setCurrentWeight(nextIncompleteSet.weightKg);
-      } else if (liveLastLift && liveLastLift.weightKg > 0) {
-        setCurrentWeight(liveLastLift.weightKg);
-      } else {
-        setCurrentWeight(0);
-      }
+      const nextWeight =
+        nextIncompleteSet.weightKg > 0
+          ? sanitizeNumber(nextIncompleteSet.weightKg, 0, { min: 0, max: 1000, roundTo: 2 })
+          : liveLastLift && liveLastLift.weightKg > 0
+          ? sanitizeNumber(liveLastLift.weightKg, 0, { min: 0, max: 1000, roundTo: 2 })
+          : 0;
+      setCurrentWeight(nextWeight);
+      setWeightInput(String(nextWeight));
+
       if (nextIncompleteSet.reps > 0) {
-        setCurrentReps(nextIncompleteSet.reps);
+        const safeReps = sanitizeNumber(nextIncompleteSet.reps, 1, { min: 1, max: 1000, integer: true });
+        setCurrentReps(safeReps);
+        setRepsInput(String(safeReps));
       } else if (nextIncompleteSet.targetRepsMin) {
-        setCurrentReps(nextIncompleteSet.targetRepsMin);
+        const safeReps = sanitizeNumber(nextIncompleteSet.targetRepsMin, 1, { min: 1, max: 1000, integer: true });
+        setCurrentReps(safeReps);
+        setRepsInput(String(safeReps));
       }
       if (nextIncompleteSet.targetRir !== undefined) {
-        setSelectedRir(nextIncompleteSet.targetRir);
+        setSelectedRir(sanitizeNumber(nextIncompleteSet.targetRir, 2, { min: 0, max: 10, roundTo: 1 }));
       }
       setSelectedSetType(nextIncompleteSet.type || 'effective');
     }
@@ -314,16 +325,35 @@ export const WorkoutLogView: React.FC = () => {
     return calculateEpley1RM(calcWeight, calcReps);
   }, [calcWeight, calcReps]);
 
+  const updateWeightValue = (nextVal: number) => {
+    const safe = sanitizeNumber(nextVal, 0, { min: 0, max: 1000, roundTo: 2 });
+    setCurrentWeight(safe);
+    setWeightInput(String(safe));
+  };
+
+  const updateRepsValue = (nextVal: number) => {
+    const safe = sanitizeNumber(nextVal, 1, { min: 1, max: 1000, integer: true });
+    setCurrentReps(safe);
+    setRepsInput(String(safe));
+  };
+
   // Handle set commitment
   const handleCommitCurrentSet = async () => {
     if (!activeLiveWorkout || isSubmittingSet || !currentExercise) return;
     setIsSubmittingSet(true);
     try {
+      const safeWeight = sanitizeNumber(weightInput || currentWeight, 0, { min: 0, max: 1000, roundTo: 2 });
+      const safeReps = sanitizeNumber(repsInput || currentReps, 1, { min: 0, max: 1000, integer: true });
+      const safeRir = sanitizeNumber(selectedRir, 2, { min: 0, max: 10, roundTo: 1 });
+      setCurrentWeight(safeWeight);
+      setWeightInput(String(safeWeight));
+      setCurrentReps(safeReps);
+      setRepsInput(String(safeReps));
       await commitLiveSet(
         selectedExerciseIndex,
-        currentWeight,
-        currentReps,
-        selectedRir,
+        safeWeight,
+        safeReps,
+        safeRir,
         selectedSetType
       );
     } finally {
@@ -333,24 +363,100 @@ export const WorkoutLogView: React.FC = () => {
 
   // Handle session finalization
   const handleConfirmFinish = async () => {
+    if (isSubmittingSet) return;
     setIsSubmittingSet(true);
+    setFinishError(null);
     try {
-      const authoritativeElapsed = computeSessionElapsedSeconds(activeLiveWorkout);
-      const result = await finishLiveWorkout(postWorkoutNotes, postWorkoutRpe, authoritativeElapsed);
+      const authoritativeElapsed = sanitizeDurationSeconds(
+        computeSessionElapsedSeconds(activeLiveWorkout),
+        1,
+        86400
+      );
+      const safeRpe = sanitizeNumber(postWorkoutRpe, 8.5, { min: 1, max: 10, roundTo: 1 });
+      const safeNotes = String(postWorkoutNotes ?? '').slice(0, 2000);
+      const result = await finishLiveWorkout(safeNotes, safeRpe, authoritativeElapsed);
       if (result.success) {
+        setFinishError(null);
         setKeepScreenAwake(false);
         setIsFinishModalOpen(false);
         navigate('progreso-del-entrenamiento');
+      } else {
+        setFinishError(
+          result.error || 'Error al registrar la finalización en la nube. Verifica tu conexión o guarda en el dispositivo.'
+        );
       }
     } finally {
       setIsSubmittingSet(false);
     }
   };
 
+  const handleSaveOfflineAndClose = () => {
+    const authoritativeElapsed = sanitizeDurationSeconds(
+      computeSessionElapsedSeconds(activeLiveWorkout),
+      1,
+      86400
+    );
+    const safeRpe = sanitizeNumber(postWorkoutRpe, 8.5, { min: 1, max: 10, roundTo: 1 });
+    const safeNotes = String(postWorkoutNotes ?? '').slice(0, 2000);
+    const saved = saveCompletedWorkoutOffline(safeNotes, safeRpe, authoritativeElapsed);
+    if (saved.success) {
+      setFinishError(null);
+      setKeepScreenAwake(false);
+      setIsFinishModalOpen(false);
+    } else if (saved.error) {
+      setFinishError(saved.error);
+    }
+  };
+
+  const handleManualOfflineSync = async () => {
+    if (isSyncingOffline) return;
+    setIsSyncingOffline(true);
+    try {
+      await syncPendingOfflineSets();
+    } finally {
+      setIsSyncingOffline(false);
+    }
+  };
+
   // If NO live workout session is in progress, show launcher & recent telemetry
   if (!activeLiveWorkout) {
+    const totalPendingSyncItems = pendingOfflineWorkoutsCount + pendingOfflineSetsCount;
     return (
       <div className="flex flex-col w-full animate-in fade-in duration-150 pb-20 p-4 sm:p-gutter-desktop max-w-[1400px] mx-auto gap-space-lg">
+        {/* Offline Pending Sync Banner */}
+        {!isDemoMode && totalPendingSyncItems > 0 && (
+          <div className="w-full bg-amber-500/10 border border-amber-500/30 rounded-2xl p-space-md flex flex-col sm:flex-row sm:items-center justify-between gap-space-md">
+            <div className="flex items-center gap-3">
+              <span className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-600 flex items-center justify-center material-symbols-outlined text-xl shrink-0">
+                cloud_upload
+              </span>
+              <div className="flex flex-col">
+                <span className="font-headline-sm text-headline-sm font-bold text-on-surface">
+                  Respaldos locales pendientes de sincronización
+                </span>
+                <span className="font-body-md text-body-md text-secondary text-sm">
+                  Tienes{' '}
+                  {pendingOfflineWorkoutsCount > 0 ? `${pendingOfflineWorkoutsCount} entrenamiento(s)` : ''}
+                  {pendingOfflineWorkoutsCount > 0 && pendingOfflineSetsCount > 0 ? ' y ' : ''}
+                  {pendingOfflineSetsCount > 0 ? `${pendingOfflineSetsCount} serie(s)` : ''}{' '}
+                  guardados en este dispositivo esperando conexión estable.
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={isSyncingOffline}
+              onClick={handleManualOfflineSync}
+              className="px-4 py-2 rounded-xl bg-primary text-on-primary hover:bg-primary-container font-label-md text-sm font-bold shadow-xs transition-all cursor-pointer flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+            >
+              <span className={`material-symbols-outlined text-base ${isSyncingOffline ? 'animate-spin' : ''}`}>
+                sync
+              </span>
+              <span>{isSyncingOffline ? 'Sincronizando...' : 'Sincronizar ahora'}</span>
+            </button>
+          </div>
+        )}
+
         {/* Recovery Alert Banner if a saved session was detected */}
         {hasRecoveredLiveSession && (
           <div className="w-full bg-primary/10 border border-primary/30 rounded-2xl p-space-md flex flex-col sm:flex-row sm:items-center justify-between gap-space-md">
@@ -1079,6 +1185,7 @@ export const WorkoutLogView: React.FC = () => {
             <button
               onClick={() => {
                 syncSessionSeconds();
+                setFinishError(null);
                 setIsFinishModalOpen(true);
               }}
               className="px-space-lg py-2.5 rounded-lg bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md font-semibold transition-all flex items-center gap-space-xs shadow-sm cursor-pointer whitespace-nowrap"
@@ -1485,24 +1592,31 @@ export const WorkoutLogView: React.FC = () => {
                               <div className="flex items-center justify-between gap-2 mt-1">
                                 <button
                                   type="button"
-                                  onClick={() => setCurrentWeight(prev => Math.max(0, Math.round((prev - 1) * 10) / 10))}
+                                  onClick={() => updateWeightValue(currentWeight - 1)}
                                   className="w-10 h-10 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface flex items-center justify-center font-bold text-lg active:scale-95 transition-all cursor-pointer"
                                 >
                                   -
                                 </button>
                                 <div className="flex items-baseline gap-1">
                                   <input
-                                    type="number"
-                                    step="0.5"
-                                    value={currentWeight}
-                                    onChange={e => setCurrentWeight(Number(e.target.value) || 0)}
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={weightInput}
+                                    onChange={e => {
+                                      const draft = normalizeDecimalDraft(e.target.value, true);
+                                      setWeightInput(draft);
+                                      setCurrentWeight(
+                                        sanitizeNumber(draft, 0, { min: 0, max: 1000, roundTo: 2 })
+                                      );
+                                    }}
+                                    onBlur={() => updateWeightValue(currentWeight)}
                                     className="font-metric-xl text-metric-xl text-on-surface font-black tabular-nums w-24 text-center bg-transparent focus:outline-none"
                                   />
                                   <span className="font-label-md text-label-md text-secondary font-semibold">kg</span>
                                 </div>
                                 <button
                                   type="button"
-                                  onClick={() => setCurrentWeight(prev => Math.round((prev + 1) * 10) / 10)}
+                                  onClick={() => updateWeightValue(currentWeight + 1)}
                                   className="w-10 h-10 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface flex items-center justify-center font-bold text-lg active:scale-95 transition-all cursor-pointer"
                                 >
                                   +
@@ -1511,14 +1625,14 @@ export const WorkoutLogView: React.FC = () => {
                               <div className="flex justify-center gap-1.5 mt-1">
                                 <button
                                   type="button"
-                                  onClick={() => setCurrentWeight(prev => Math.max(0, Math.round((prev - 2.5) * 10) / 10))}
+                                  onClick={() => updateWeightValue(currentWeight - 2.5)}
                                   className="px-2 py-0.5 rounded bg-surface-container-low text-xs text-secondary hover:text-on-surface font-medium cursor-pointer"
                                 >
                                   -2.5 kg
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setCurrentWeight(prev => Math.round((prev + 2.5) * 10) / 10)}
+                                  onClick={() => updateWeightValue(currentWeight + 2.5)}
                                   className="px-2 py-0.5 rounded bg-surface-container-low text-xs text-secondary hover:text-on-surface font-medium cursor-pointer"
                                 >
                                   +2.5 kg
@@ -1534,23 +1648,31 @@ export const WorkoutLogView: React.FC = () => {
                               <div className="flex items-center justify-between gap-2 mt-1">
                                 <button
                                   type="button"
-                                  onClick={() => setCurrentReps(prev => Math.max(1, prev - 1))}
+                                  onClick={() => updateRepsValue(currentReps - 1)}
                                   className="w-10 h-10 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface flex items-center justify-center font-bold text-lg active:scale-95 transition-all cursor-pointer"
                                 >
                                   -
                                 </button>
                                 <div className="flex items-baseline gap-1">
                                   <input
-                                    type="number"
-                                    value={currentReps}
-                                    onChange={e => setCurrentReps(Number(e.target.value) || 1)}
+                                    type="text"
+                                    inputMode="numeric"
+                                    value={repsInput}
+                                    onChange={e => {
+                                      const draft = normalizeDecimalDraft(e.target.value, false);
+                                      setRepsInput(draft);
+                                      setCurrentReps(
+                                        sanitizeNumber(draft, 1, { min: 1, max: 1000, integer: true })
+                                      );
+                                    }}
+                                    onBlur={() => updateRepsValue(currentReps)}
                                     className="font-metric-xl text-metric-xl text-on-surface font-black tabular-nums w-16 text-center bg-transparent focus:outline-none"
                                   />
                                   <span className="font-label-md text-label-md text-secondary font-semibold">reps</span>
                                 </div>
                                 <button
                                   type="button"
-                                  onClick={() => setCurrentReps(prev => prev + 1)}
+                                  onClick={() => updateRepsValue(currentReps + 1)}
                                   className="w-10 h-10 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface flex items-center justify-center font-bold text-lg active:scale-95 transition-all cursor-pointer"
                                 >
                                   +
@@ -1559,14 +1681,14 @@ export const WorkoutLogView: React.FC = () => {
                               <div className="flex justify-center gap-1.5 mt-1">
                                 <button
                                   type="button"
-                                  onClick={() => setCurrentReps(prev => Math.max(1, prev - 1))}
+                                  onClick={() => updateRepsValue(currentReps - 1)}
                                   className="px-2 py-0.5 rounded bg-surface-container-low text-xs text-secondary hover:text-on-surface font-medium cursor-pointer"
                                 >
                                   -1 rep
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setCurrentReps(prev => prev + 1)}
+                                  onClick={() => updateRepsValue(currentReps + 1)}
                                   className="px-2 py-0.5 rounded bg-surface-container-low text-xs text-secondary hover:text-on-surface font-medium cursor-pointer"
                                 >
                                   +1 rep
@@ -1794,9 +1916,15 @@ export const WorkoutLogView: React.FC = () => {
                     <span className="font-label-sm text-label-sm text-secondary font-medium">Carga Base</span>
                     <div className="flex items-baseline gap-1 mt-0.5">
                       <input
-                        type="number"
-                        value={calcWeight}
-                        onChange={e => setCalcWeight(Number(e.target.value) || 0)}
+                        type="text"
+                        inputMode="decimal"
+                        value={calcWeightInput}
+                        onChange={e => {
+                          const draft = normalizeDecimalDraft(e.target.value, true);
+                          setCalcWeightInput(draft);
+                          setCalcWeight(sanitizeNumber(draft, 0, { min: 0, max: 1000, roundTo: 2 }));
+                        }}
+                        onBlur={() => setCalcWeightInput(String(calcWeight))}
                         className="w-16 font-metric-md text-metric-md font-bold text-on-surface bg-transparent focus:outline-none"
                       />
                       <span className="text-xs font-semibold text-secondary">kg</span>
@@ -1806,9 +1934,15 @@ export const WorkoutLogView: React.FC = () => {
                     <span className="font-label-sm text-label-sm text-secondary font-medium">Repeticiones</span>
                     <div className="flex items-baseline gap-1 mt-0.5">
                       <input
-                        type="number"
-                        value={calcReps}
-                        onChange={e => setCalcReps(Number(e.target.value) || 1)}
+                        type="text"
+                        inputMode="numeric"
+                        value={calcRepsInput}
+                        onChange={e => {
+                          const draft = normalizeDecimalDraft(e.target.value, false);
+                          setCalcRepsInput(draft);
+                          setCalcReps(sanitizeNumber(draft, 1, { min: 1, max: 1000, integer: true }));
+                        }}
+                        onBlur={() => setCalcRepsInput(String(calcReps))}
                         className="w-16 font-metric-md text-metric-md font-bold text-on-surface bg-transparent focus:outline-none"
                       />
                       <span className="text-xs font-semibold text-secondary">reps</span>
@@ -1993,21 +2127,62 @@ export const WorkoutLogView: React.FC = () => {
               />
             </div>
 
-            <div className="flex items-center justify-end gap-space-sm pt-2">
+            {/* Error Diagnostic + Offline Device Backup */}
+            {finishError && (
+              <div
+                role="alert"
+                className="rounded-xl bg-error/10 border border-error/30 p-3 flex flex-col gap-2 text-xs"
+              >
+                <div className="flex items-start gap-2">
+                  <span className="material-symbols-outlined text-error text-lg shrink-0 mt-0.5">
+                    cloud_off
+                  </span>
+                  <div className="flex flex-col gap-1">
+                    <span className="font-bold text-error">
+                      No se pudo sincronizar con la nube
+                    </span>
+                    <span className="font-code-data text-on-surface break-words select-text">
+                      {finishError}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSubmittingSet}
+                  onClick={handleSaveOfflineAndClose}
+                  className="w-full py-2 px-3 rounded-lg bg-surface-container-lowest hover:bg-surface-container text-on-surface border border-surface-container font-label-md text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <span className="material-symbols-outlined text-base text-primary">save</span>
+                  <span>Guardar en dispositivo y sincronizar luego</span>
+                </button>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-space-sm pt-2 flex-wrap">
               <button
                 type="button"
+                disabled={isSubmittingSet}
                 onClick={() => setIsFinishModalOpen(false)}
-                className="px-4 py-2 rounded-xl text-secondary hover:text-on-surface font-label-md text-sm cursor-pointer"
+                className="px-4 py-2 rounded-xl text-secondary hover:text-on-surface font-label-md text-sm cursor-pointer disabled:opacity-50"
               >
                 Continuar Entrenando
               </button>
               <button
                 type="button"
+                disabled={isSubmittingSet}
                 onClick={handleConfirmFinish}
-                className="px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-label-md text-sm font-bold shadow-xs cursor-pointer flex items-center gap-1.5"
+                className="px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-label-md text-sm font-bold shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                <span className="material-symbols-outlined text-base">check</span>
-                <span>Guardar y Finalizar</span>
+                <span className={`material-symbols-outlined text-base ${isSubmittingSet ? 'animate-spin' : ''}`}>
+                  {isSubmittingSet ? 'sync' : 'check'}
+                </span>
+                <span>
+                  {isSubmittingSet
+                    ? 'Sincronizando...'
+                    : finishError
+                    ? 'Reintentar en la nube'
+                    : 'Guardar y Finalizar'}
+                </span>
               </button>
             </div>
           </div>

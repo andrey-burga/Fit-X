@@ -55,6 +55,7 @@ export const csrfProvider = new ServerCsrfTokenProvider();
 export const httpTransport = new CatalystHttpTransport({
   baseUrl: resolvedBaseUrl,
   csrfProvider,
+  timeoutMs: 25000,
 });
 
 export const authRepo = new CatalystHttpAuthRepository(httpTransport, csrfProvider);

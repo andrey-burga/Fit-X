@@ -8,7 +8,7 @@
  */
 
 import { WorkoutSessionRecord } from '../types';
-import { WorkoutSetType } from '../types/workout';
+import { ExecutedWorkout, WorkoutSetType } from '../types/workout';
 
 export interface OfflinePendingSet {
   id: string;
@@ -30,6 +30,19 @@ export interface OfflinePendingSet {
   lastError?: string;
 }
 
+export interface OfflinePendingWorkout {
+  id: string;
+  userId: string;
+  workout: ExecutedWorkout;
+  finalStatus: 'completed' | 'abandoned';
+  durationSeconds: number;
+  sessionRpe?: number;
+  notes?: string;
+  queuedAt: string;
+  attempts?: number;
+  lastError?: string;
+}
+
 export interface SyncResult {
   syncedCount: number;
   failedCount: number;
@@ -39,6 +52,7 @@ export interface SyncResult {
 }
 
 export const BASE_PENDING_KEY = 'vigor_offline_pending_sets';
+export const BASE_PENDING_WORKOUT_KEY = 'vigor_offline_pending_workouts';
 export const ORPHAN_QUARANTINE_KEY = 'vigor_offline_orphan_sets';
 
 /**
@@ -312,4 +326,123 @@ export function getQuarantinedOrphanSets(): OfflinePendingSet[] {
   } catch {
     return [];
   }
+}
+
+export function getScopedPendingWorkoutsKey(userId: string, isDemo = false): string {
+  if (isDemo || userId.startsWith('demo_')) {
+    const demoId = userId.toLowerCase().includes('sof') ? 'demo_sofia' : 'demo_camilo';
+    return `${BASE_PENDING_WORKOUT_KEY}_demo_${demoId}`;
+  }
+  return `${BASE_PENDING_WORKOUT_KEY}_uid_${userId}`;
+}
+
+export function enqueueOfflineWorkout(
+  record: Omit<OfflinePendingWorkout, 'queuedAt'> & { queuedAt?: string },
+  isDemo = false
+): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  if (!record.userId || typeof record.userId !== 'string' || !record.userId.trim()) {
+    return false;
+  }
+  const userKey = getScopedPendingWorkoutsKey(record.userId, isDemo);
+  try {
+    const raw = localStorage.getItem(userKey);
+    const queue: OfflinePendingWorkout[] = raw ? JSON.parse(raw) : [];
+    const entry: OfflinePendingWorkout = {
+      ...record,
+      queuedAt: record.queuedAt || new Date().toISOString(),
+      attempts: record.attempts || 0,
+    };
+    const existingIdx = queue.findIndex(item => item.id === entry.id);
+    if (existingIdx >= 0) {
+      queue[existingIdx] = entry;
+    } else {
+      queue.push(entry);
+    }
+    localStorage.setItem(userKey, JSON.stringify(queue));
+    return true;
+  } catch (err) {
+    console.error('Failed to enqueue offline workout:', err);
+    return false;
+  }
+}
+
+export function getOfflinePendingWorkouts(userId: string, isDemo = false): OfflinePendingWorkout[] {
+  if (typeof window === 'undefined' || !window.localStorage || !userId) return [];
+  const userKey = getScopedPendingWorkoutsKey(userId, isDemo);
+  try {
+    const raw = localStorage.getItem(userKey);
+    if (!raw) return [];
+    const list: OfflinePendingWorkout[] = JSON.parse(raw);
+    if (!Array.isArray(list)) return [];
+    return list.filter(item => item && item.userId === userId);
+  } catch {
+    return [];
+  }
+}
+
+export function removeOfflinePendingWorkout(userId: string, workoutId: string, isDemo = false): void {
+  if (typeof window === 'undefined' || !window.localStorage || !userId || !workoutId) return;
+  const userKey = getScopedPendingWorkoutsKey(userId, isDemo);
+  try {
+    const raw = localStorage.getItem(userKey);
+    if (!raw) return;
+    const list: OfflinePendingWorkout[] = JSON.parse(raw);
+    const updated = Array.isArray(list) ? list.filter(item => item.id !== workoutId) : [];
+    localStorage.setItem(userKey, JSON.stringify(updated));
+  } catch (err) {
+    console.error('Failed to remove synced offline workout:', err);
+  }
+}
+
+export async function syncOfflineWorkoutsForUser(
+  authenticatedUid: string,
+  uploadFn: (pending: OfflinePendingWorkout) => Promise<void>
+): Promise<SyncResult> {
+  const result: SyncResult = {
+    syncedCount: 0,
+    failedCount: 0,
+    skippedCount: 0,
+    quarantinedCount: 0,
+    errors: [],
+  };
+  if (!authenticatedUid || typeof authenticatedUid !== 'string') {
+    return result;
+  }
+
+  const pendingWorkouts = getOfflinePendingWorkouts(authenticatedUid, false);
+  if (pendingWorkouts.length === 0) {
+    return result;
+  }
+
+  for (const item of pendingWorkouts) {
+    if (item.userId !== authenticatedUid) {
+      result.skippedCount++;
+      continue;
+    }
+    try {
+      await uploadFn(item);
+      removeOfflinePendingWorkout(authenticatedUid, item.id, false);
+      result.syncedCount++;
+    } catch (uploadErr: any) {
+      result.failedCount++;
+      const errMsg = uploadErr?.message || String(uploadErr);
+      result.errors.push(`Workout ${item.id}: ${errMsg}`);
+      const userKey = getScopedPendingWorkoutsKey(authenticatedUid, false);
+      try {
+        const raw = localStorage.getItem(userKey);
+        if (raw) {
+          const list: OfflinePendingWorkout[] = JSON.parse(raw);
+          const idx = list.findIndex(w => w.id === item.id);
+          if (idx >= 0) {
+            list[idx].attempts = (list[idx].attempts || 0) + 1;
+            list[idx].lastError = errMsg;
+            localStorage.setItem(userKey, JSON.stringify(list));
+          }
+        }
+      } catch {}
+    }
+  }
+
+  return result;
 }

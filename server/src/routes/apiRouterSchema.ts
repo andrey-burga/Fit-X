@@ -22,6 +22,7 @@ import {
   HttpSecurityPolicy,
 } from '../security/httpSecurityPolicy.js';
 import {
+  coerceLocaleFiniteNumber,
   DomainValidationError,
   validateSafeIdentifier,
 } from '../validators/domainValidators.js';
@@ -623,10 +624,30 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
         typeof body.workoutStartedAt === 'string' && body.workoutStartedAt.trim()
           ? body.workoutStartedAt.trim()
           : undefined;
-      const item = await ctx.athleteService.logWorkoutSet(actor, setId, workoutStartedAt, {
+      const normalizedSetPayload: Record<string, unknown> = {
         ...body,
         executedWorkoutId: workoutId,
-      });
+      };
+      if (body.weightKg !== undefined) {
+        normalizedSetPayload.weightKg = coerceLocaleFiniteNumber(body.weightKg);
+      }
+      if (body.reps !== undefined) {
+        const parsedReps = coerceLocaleFiniteNumber(body.reps);
+        normalizedSetPayload.reps = parsedReps !== undefined ? Math.round(parsedReps) : undefined;
+      }
+      if (body.rir !== undefined) {
+        normalizedSetPayload.rir = coerceLocaleFiniteNumber(body.rir);
+      }
+      if (body.setNumber !== undefined) {
+        const parsedSetNum = coerceLocaleFiniteNumber(body.setNumber);
+        normalizedSetPayload.setNumber = parsedSetNum !== undefined ? Math.round(parsedSetNum) : undefined;
+      }
+      const item = await ctx.athleteService.logWorkoutSet(
+        actor,
+        setId,
+        workoutStartedAt,
+        normalizedSetPayload
+      );
       return {
         status: 201,
         headers: ctx.corsHeaders,
@@ -658,11 +679,29 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
       const startedAt =
         typeof body.startedAt === 'string' && body.startedAt.trim() ? body.startedAt.trim() : undefined;
       const summaryPatch: Record<string, unknown> = {};
-      if (typeof body.durationSeconds === 'number' && Number.isFinite(body.durationSeconds)) {
-        summaryPatch.durationSeconds = body.durationSeconds;
+      if (body.durationSeconds !== undefined && body.durationSeconds !== null && body.durationSeconds !== '') {
+        const parsedDuration = coerceLocaleFiniteNumber(body.durationSeconds);
+        if (parsedDuration === undefined) {
+          throw new DomainValidationError(
+            'INVALID_WORKOUT',
+            'durationSeconds must be a valid finite number in [0, 86400].',
+            400
+          );
+        }
+        const roundedDuration = Math.round(parsedDuration);
+        summaryPatch.durationSeconds =
+          finalStatus === 'completed' ? Math.max(1, roundedDuration) : Math.max(0, roundedDuration);
       }
-      if (typeof body.sessionRpe === 'number' && Number.isFinite(body.sessionRpe)) {
-        summaryPatch.sessionRpe = body.sessionRpe;
+      if (body.sessionRpe !== undefined && body.sessionRpe !== null && body.sessionRpe !== '') {
+        const parsedRpe = coerceLocaleFiniteNumber(body.sessionRpe);
+        if (parsedRpe === undefined) {
+          throw new DomainValidationError(
+            'INVALID_WORKOUT',
+            'sessionRpe must be a valid finite number in [1, 10].',
+            400
+          );
+        }
+        summaryPatch.sessionRpe = Math.round(parsedRpe * 10) / 10;
       }
       if (typeof body.notes === 'string') {
         summaryPatch.notes = body.notes;

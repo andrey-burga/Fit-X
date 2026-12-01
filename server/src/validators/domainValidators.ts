@@ -47,6 +47,19 @@ function isFiniteNumber(val: unknown, min: number, max: number): val is number {
   return typeof val === 'number' && Number.isFinite(val) && val >= min && val <= max;
 }
 
+export function coerceLocaleFiniteNumber(val: unknown): number | undefined {
+  if (typeof val === 'number') {
+    return Number.isFinite(val) ? val : undefined;
+  }
+  if (typeof val === 'string') {
+    const cleaned = val.trim().replace(/\s+/g, '').replace(/,/g, '.');
+    if (!cleaned) return undefined;
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
 export function isSafeAvatarUrl(val: unknown): boolean {
   if (typeof val !== 'string') return false;
   const trimmed = val.trim();

@@ -49,6 +49,11 @@ import {
   validateWorkoutSetInput,
 } from '../domain/validators';
 import { CatalystHttpTransport, type HttpTransportConfig } from './httpTransport';
+import {
+  sanitizeDurationSeconds,
+  sanitizeNullableNumber,
+  sanitizeNumber,
+} from '../../utils/numberInput';
 
 function unwrapItemList<T>(rawList: unknown): T[] {
   if (!Array.isArray(rawList)) return [];
@@ -639,10 +644,30 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
       assertSafeIdentifier(input.id, 'workout.id');
     }
     const startedAt = input.startedAt ?? new Date().toISOString();
+    const sanitizedSnapshot = (input.exercisesSnapshot || []).map(ex => ({
+      ...ex,
+      restSeconds: sanitizeNumber(ex.restSeconds, 120, { min: 10, max: 600, integer: true }),
+      sets: (ex.sets || []).map((s, idx) => ({
+        ...s,
+        setNumber: sanitizeNumber(s.setNumber, idx + 1, { min: 1, max: 200, integer: true }),
+        weightKg: sanitizeNumber(s.weightKg, 0, { min: 0, max: 1000, roundTo: 2 }),
+        reps: sanitizeNumber(s.reps, 0, { min: 0, max: 1000, integer: true }),
+        rir: sanitizeNumber(s.rir, 2, { min: 0, max: 10, roundTo: 1 }),
+        estimated1RM: sanitizeNumber(s.estimated1RM, 0, { min: 0, max: 2000, roundTo: 1 }),
+      })),
+    }));
     const res = await this.transport.request<{ item?: unknown; workout?: ExecutedWorkoutRecord }>({
       method: 'POST',
       path: '/api/v1/athlete/workouts/start',
-      body: { ...input, status: 'in_progress', startedAt },
+      body: {
+        ...input,
+        exercisesSnapshot: sanitizedSnapshot,
+        status: 'in_progress',
+        startedAt,
+      },
+      idempotent: true,
+      maxRetries: 2,
+      retryDelaysMs: [1500, 3000],
     });
     const unwrapped = res.data?.workout ?? unwrapSinglePayload<ExecutedWorkoutRecord>(res.data?.item);
     if (!unwrapped) {
@@ -664,11 +689,22 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
     }
   ): Promise<WorkoutSetRecord> {
     const workoutId = assertSafeIdentifier(input.executedWorkoutId, 'executedWorkoutId');
-    validateWorkoutSetInput(input as unknown as Record<string, unknown>, 'in_progress');
+    const sanitizedSet = {
+      ...input,
+      executedWorkoutId: workoutId,
+      setNumber: sanitizeNumber(input.setNumber, 1, { min: 1, max: 200, integer: true }),
+      weightKg: sanitizeNumber(input.weightKg, 0, { min: 0, max: 1000, roundTo: 2 }),
+      reps: sanitizeNumber(input.reps, 0, { min: 0, max: 1000, integer: true }),
+      rir: sanitizeNumber(input.rir, 2, { min: 0, max: 10, roundTo: 1 }),
+    };
+    validateWorkoutSetInput(sanitizedSet as unknown as Record<string, unknown>, 'in_progress');
     const res = await this.transport.request<{ item?: unknown; set?: WorkoutSetRecord }>({
       method: 'POST',
       path: `/api/v1/athlete/workouts/${encodeURIComponent(workoutId)}/sets`,
-      body: { ...input, executedWorkoutId: workoutId },
+      body: sanitizedSet,
+      idempotent: true,
+      maxRetries: 2,
+      retryDelaysMs: [1500, 3000],
     });
     const unwrapped = res.data?.set ?? unwrapSinglePayload<WorkoutSetRecord>(res.data?.item);
     if (!unwrapped) {
@@ -689,10 +725,24 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
     summary: { durationSeconds: number; sessionRpe?: number; notes?: string; startedAt?: string }
   ): Promise<ExecutedWorkoutRecord> {
     const safeId = assertSafeIdentifier(workoutId, 'workoutId');
+    const sanitizedDuration = sanitizeDurationSeconds(summary.durationSeconds, 1, 86400);
+    const sanitizedRpe = sanitizeNullableNumber(summary.sessionRpe, { min: 1, max: 10, roundTo: 1 });
+    const sanitizedBody: Record<string, unknown> = {
+      finalStatus,
+      durationSeconds: sanitizedDuration,
+      ...(sanitizedRpe !== null ? { sessionRpe: sanitizedRpe } : {}),
+      ...(typeof summary.notes === 'string' ? { notes: summary.notes.slice(0, 2000) } : {}),
+      ...(typeof summary.startedAt === 'string' && summary.startedAt.trim()
+        ? { startedAt: summary.startedAt.trim() }
+        : {}),
+    };
     const res = await this.transport.request<{ item?: unknown; workout?: ExecutedWorkoutRecord }>({
       method: 'POST',
       path: `/api/v1/athlete/workouts/${encodeURIComponent(safeId)}/complete`,
-      body: { finalStatus, ...summary },
+      body: sanitizedBody,
+      idempotent: true,
+      maxRetries: 2,
+      retryDelaysMs: [1500, 3000],
     });
     const unwrapped = res.data?.workout ?? unwrapSinglePayload<ExecutedWorkoutRecord>(res.data?.item);
     if (!unwrapped) {
