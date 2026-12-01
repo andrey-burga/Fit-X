@@ -47,6 +47,10 @@ export const WorkoutLogView: React.FC = () => {
     toggleRestTimer,
     isRestTimerRunning,
     isDemoMode,
+    saveCompletedWorkoutOffline,
+    pendingOfflineSetsCount,
+    pendingOfflineWorkoutsCount,
+    syncPendingOfflineSets,
   } = useApp();
 
   // Selected exercise within the active live workout
@@ -55,9 +59,13 @@ export const WorkoutLogView: React.FC = () => {
   // Active working set tactile input states
   const [currentWeight, setCurrentWeight] = useState<number>(75.0);
   const [currentReps, setCurrentReps] = useState<number>(8);
+  const [weightInput, setWeightInput] = useState<string>(() => String(currentWeight));
+  const [repsInput, setRepsInput] = useState<string>(() => String(currentReps));
   const [selectedRir, setSelectedRir] = useState<number>(2);
   const [selectedSetType, setSelectedSetType] = useState<WorkoutSetType>('effective');
   const [isSubmittingSet, setIsSubmittingSet] = useState(false);
+  const [finishError, setFinishError] = useState<string | null>(null);
+  const [isSyncingOffline, setIsSyncingOffline] = useState(false);
 
   // Elapsed Session Timer (derived from absolute timestamps)
   const [sessionSeconds, setSessionSeconds] = useState<number>(() =>
@@ -90,7 +98,9 @@ export const WorkoutLogView: React.FC = () => {
 
   // Quick 1RM Calculator State
   const [calcWeight, setCalcWeight] = useState(75);
+  const [calcWeightInput, setCalcWeightInput] = useState(() => String(75));
   const [calcReps, setCalcReps] = useState(7);
+  const [calcRepsInput, setCalcRepsInput] = useState(() => String(7));
 
   // Suggest the next training day based on the last completed session for activeRoutine
   const suggestedDayId = useMemo(() => {

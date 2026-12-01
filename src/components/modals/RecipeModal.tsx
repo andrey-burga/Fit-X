@@ -23,6 +23,8 @@ const CATEGORY_LABELS: Record<FoodCategory, string> = {
   grasas_aceites: 'Grasas y Aceites',
   frutos_secos_semillas: 'Frutos Secos y Semillas',
   suplementos: 'Suplementos Deportivos',
+  bebidas: 'Bebidas e Hidratación',
+  condimentos: 'Condimentos y Especias',
 };
 
 const MOMENT_OPTIONS: Array<{ value: MealMoment; label: string }> = [

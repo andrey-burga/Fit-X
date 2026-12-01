@@ -644,10 +644,10 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
       assertSafeIdentifier(input.id, 'workout.id');
     }
     const startedAt = input.startedAt ?? new Date().toISOString();
-    const sanitizedSnapshot = (input.exercisesSnapshot || []).map(ex => ({
+    const sanitizedSnapshot = (input.exercisesSnapshot || []).map((ex: any) => ({
       ...ex,
       restSeconds: sanitizeNumber(ex.restSeconds, 120, { min: 10, max: 600, integer: true }),
-      sets: (ex.sets || []).map((s, idx) => ({
+      sets: (ex.sets || []).map((s: any, idx: number) => ({
         ...s,
         setNumber: sanitizeNumber(s.setNumber, idx + 1, { min: 1, max: 200, integer: true }),
         weightKg: sanitizeNumber(s.weightKg, 0, { min: 0, max: 1000, roundTo: 2 }),

@@ -18,6 +18,8 @@ const CATEGORY_LABELS: Record<FoodCategory, string> = {
   grasas_aceites: 'Grasas y Aceites',
   frutos_secos_semillas: 'Frutos Secos y Semillas',
   suplementos: 'Suplementos',
+  bebidas: 'Bebidas',
+  condimentos: 'Condimentos',
 };
 
 export const RegisterMealDrawer: React.FC = () => {

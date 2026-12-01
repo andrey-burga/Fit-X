@@ -10,7 +10,9 @@ export type FoodCategory =
   | 'verduras_hortalizas'
   | 'grasas_aceites'
   | 'frutos_secos_semillas'
-  | 'suplementos';
+  | 'suplementos'
+  | 'bebidas'
+  | 'condimentos';
 
 export type FoodPreparationState =
   | 'crudo'
@@ -19,7 +21,8 @@ export type FoodPreparationState =
   | 'asado_plancha'
   | 'horneado'
   | 'seco'
-  | 'enlatado_en_agua';
+  | 'enlatado_en_agua'
+  | 'liquido';
 
 export interface FoodPortion {
   name: string;
@@ -27,9 +30,9 @@ export interface FoodPortion {
 }
 
 export interface FoodDataSource {
-  provider: 'USDA FoodData Central';
+  provider: 'USDA FoodData Central' | 'Estimación nutricional' | 'Referencia nutricional';
   fdcId: number;
-  dataset: 'SR Legacy' | 'Foundation Foods' | 'Survey (FNDDS)';
+  dataset: 'SR Legacy' | 'Foundation Foods' | 'Survey (FNDDS)' | 'Referencia genérica';
   foodDescriptionEn: string;
   sourceUrl: string;
   version: string;
