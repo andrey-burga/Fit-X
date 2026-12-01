@@ -1,526 +1,804 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { AthleteGoal } from '../types/auth';
+
+type ProtocolGoal = 'definicion' | 'mantenimiento' | 'volumen';
+
+interface GoalPreset {
+  id: ProtocolGoal;
+  label: string;
+  subtitle: string;
+  deltaKcal: number;
+  proteinPerKg: number;
+  fatPerKg: number;
+  profileGoal: AthleteGoal;
+  paceLabel: string;
+}
+
+const GOAL_PRESETS: Record<ProtocolGoal, GoalPreset> = {
+  definicion: {
+    id: 'definicion',
+    label: 'Definición',
+    subtitle: 'Pérdida de grasa preservando masa muscular',
+    deltaKcal: -400,
+    proteinPerKg: 2.2,
+    fatPerKg: 0.8,
+    profileGoal: 'definicion',
+    paceLabel: 'Ritmo sugerido: -0.35 a -0.5 kg/semana',
+  },
+  mantenimiento: {
+    id: 'mantenimiento',
+    label: 'Mantenimiento',
+    subtitle: 'Equilibrio energético y recomposición gradual',
+    deltaKcal: 0,
+    proteinPerKg: 2.0,
+    fatPerKg: 0.85,
+    profileGoal: 'mantenimiento',
+    paceLabel: 'Peso estable con mejora progresiva de rendimiento',
+  },
+  volumen: {
+    id: 'volumen',
+    label: 'Volumen',
+    subtitle: 'Superávit controlado para hipertrofia limpia',
+    deltaKcal: 250,
+    proteinPerKg: 1.9,
+    fatPerKg: 0.85,
+    profileGoal: 'ganancia_muscular',
+    paceLabel: 'Ritmo sugerido: +0.2 a +0.35 kg/semana',
+  },
+};
+
+interface PracticalGuideItem {
+  id: string;
+  title: string;
+  summary: string;
+  icon: string;
+  bullets: string[];
+}
+
+const PRACTICAL_GUIDES: PracticalGuideItem[] = [
+  {
+    id: 'protein-distribution',
+    title: 'Distribución de proteína durante el día',
+    summary: 'Reparte tu ingesta diaria en bloques equilibrados para sostener la síntesis muscular.',
+    icon: 'egg_alt',
+    bullets: [
+      'Divide tu meta proteica de forma parecida entre tus comidas principales (habitualmente 30 a 45 g por toma).',
+      'Prioriza fuentes completas y magras (huevo, pollo, pescado, lácteos altos en proteína, legumbres combinadas o suero).',
+      'Cumplir el total diario al final del día es más determinante que obsesionarse con horarios rígidos.',
+    ],
+  },
+  {
+    id: 'peri-workout',
+    title: 'Nutrición peri-entreno',
+    summary: 'Optimiza energía disponible antes de entrenar y recuperación después de la sesión.',
+    icon: 'bolt',
+    bullets: [
+      'Entre 60 y 120 minutos antes de entrenar, incluye una fuente de carbohidratos de digestión fácil junto con proteína moderada.',
+      'Después de entrenar, prioriza una comida completa con proteína y carbohidratos para reponer glucógeno.',
+      'Evita comidas muy altas en grasa justo antes de sesiones intensas para prevenir pesadez digestiva.',
+    ],
+  },
+  {
+    id: 'plateau-adjustments',
+    title: 'Ajustes por estancamiento',
+    summary: 'Evalúa tendencias reales de 2 a 3 semanas antes de recortar o subir calorías.',
+    icon: 'trending_up',
+    bullets: [
+      'Usa el promedio semanal de peso en ayunas; las variaciones de un día suelen responder a hidratación o sodio.',
+      'Si tu tendencia se detiene durante 14 a 21 días con buen cumplimiento, ajusta entre 150 y 200 kcal según tu fase.',
+      'Mantén fija tu proteína por kilo y aplica los ajustes principalmente sobre carbohidratos o actividad diaria.',
+    ],
+  },
+  {
+    id: 'weighing-hydration',
+    title: 'Pesaje de alimentos e hidratación práctica',
+    summary: 'Criterios simples para registrar porciones consistentes y cubrir líquidos sin fricción.',
+    icon: 'scale',
+    bullets: [
+      'Pesa granos, pastas y carnes en crudo siempre que sea posible; si usas alimento ya cocido, elige la opción cocida del catálogo.',
+      'Distribuye tu meta de agua a lo largo del día (un vaso al despertar, en comidas y durante el entrenamiento).',
+      'En días de calor o doble sesión, añade 400 a 600 ml extra junto con una pizca adecuada de electrolitos.',
+    ],
+  },
+];
+
+function inferProtocolGoal(targetDeltaKcal: number, profileGoal?: AthleteGoal): ProtocolGoal {
+  if (targetDeltaKcal <= -100) return 'definicion';
+  if (targetDeltaKcal >= 100) return 'volumen';
+  if (profileGoal === 'definicion' || profileGoal === 'perdida_grasa') return 'definicion';
+  if (profileGoal === 'ganancia_muscular' || profileGoal === 'hipertrofia') return 'volumen';
+  return 'mantenimiento';
+}
 
 export const GuideSettingsView: React.FC = () => {
-  const { navigate, showToast, biometrics } = useApp();
+  const {
+    navigate,
+    showToast,
+    currentUser,
+    biometrics,
+    athletePreferences,
+    updateBiometrics,
+    updateAthletePreferences,
+    updateAthleteProfile,
+    isDemoMode,
+  } = useApp();
 
-  const [activeCategory, setActiveCategory] = useState<string>('all');
-  const [searchQuery, setSearchQuery] = useState<string>('');
+  const estimatedTdee = useMemo(() => {
+    const bmr = Math.round(
+      10 * biometrics.weightKg + 6.25 * biometrics.heightCm - 5 * (biometrics.age || 30) + 5
+    );
+    return Math.round(bmr * (biometrics.palFactor || 1.55));
+  }, [biometrics.weightKg, biometrics.heightCm, biometrics.age, biometrics.palFactor]);
 
-  const rulesData = [
-    {
-      id: 'CALC-TDEE-01',
-      category: 'formula',
-      block: 'A',
-      blockTitle: 'Bloque A: Reglas de Cálculo y Fórmulas Maestras',
-      title: 'Cálculo de TDEE y Gasto Calórico Total',
-      badge: 'FÓRMULA MATEMÁTICA',
-      formulaTitle: 'ECUACIÓN MIFFLIN-ST JEOR MODIFICADA (HOMBRES) • PRECISIÓN: ±1.5%',
-      formulaCode: `TMB = (10 × peso_kg) + (6.25 × altura_cm) - (5 × edad) + 5\nTDEE = TMB × Factor_PAL (${biometrics.palFactor}) = ${biometrics.tdee} kcal`,
-      description: `Se aplica una restricción calórica lineal de ${biometrics.targetDeltaKcal} kcal/día (${Math.abs(Math.round((biometrics.targetDeltaKcal / biometrics.tdee) * 100))}% de reducción). De acuerdo con la literatura de Helms et al. (2014), un déficit moderado del 10% al 20% reduce preferentemente los adipocitos viscerales y subcutáneos mientras minimiza la atrofia del tejido esquelético miofibrilar bajo ingestas hiperproteicas.`,
-      tags: 'tdee tmb gasto calorico deficit helms metabolismo basal factor actividad',
-      footerLeft: 'Afecta en cascada: Menú Semanal, Registro Diario y Dashboard Nutricional',
-      footerRight: 'Estado: Bloqueado en Backend',
-    },
-    {
-      id: 'CALC-CHO-RESIDUAL',
-      category: 'formula',
-      block: 'A',
-      blockTitle: 'Bloque A: Reglas de Cálculo y Fórmulas Maestras',
-      title: 'Balance Dinámico de Carbohidratos (Buffer Residual)',
-      badge: 'FÓRMULA MATEMÁTICA',
-      formulaTitle: `RESOLUCIÓN DE MACRONUTRIENTES FIJOS VS. VARIABLES • PRESUPUESTO: ${biometrics.targetCalories} kcal`,
-      formulaCode: `Carbohidratos_kcal = Presupuesto_kcal - (Proteínas_g × 4) - (Grasas_g × 9)\nCarbohidratos_g = Carbohidratos_kcal / 4.0 = ${biometrics.targetCarbsG}g`,
-      description: `Al modificar los gramos por kilo de proteínas (meta actual ${biometrics.proteinPerKg} g/kg) o lípidos esenciales (${biometrics.fatPerKg} g/kg) en la pantalla de Configuración, la masa de hidratos de carbono absorbe íntegramente el delta neto para conservar fijos los ${biometrics.targetCalories} kcal sin romper la homeostasis isocalórica.`,
-      tags: 'balance carbohidratos macros proteinas grasas asignacion automatica',
-      footerLeft: 'Recálculo reactivo en tiempo real',
-      footerRight: 'Prioridad de asignación: Lípido > Proteína > Glúcido',
-    },
-    {
-      id: 'REC-LEU-MTOR',
-      category: 'clinica',
-      block: 'B',
-      blockTitle: 'Bloque B: Recomendaciones Nutricionales (Guías Clínicas)',
-      title: 'Distribución de Leucina y Estimulación del Complejo mTOR',
-      badge: 'RECOMENDACIÓN CLÍNICA (FLEXIBLE)',
-      highlightMetric: '≥3g',
-      highlightMetricLabel: 'Umbral gatillo de leucina por ingesta principal',
-      highlightSub: 'Desayuno (08:00) • Almuerzo (13:15) • Cena (20:30)',
-      description: 'Se aconseja estructurar las comidas principales garantizando una masa crítica mínima de 3 gramos del aminoácido esencial L-Leucina para superar el umbral de saturación y desencadenar la señal de fosforilación ribosomal (vía MPS). Importante: Esta es una directriz de optimización fina para rendimiento muscular, no una regla restrictiva obligatoria; no penalizará el cumplimiento general de macronutrientes en el dashboard.',
-      tags: 'leucina mtor sintesis proteica hipertrofia ventana anabolica comidas',
-    },
-    {
-      id: 'REC-HYDR-04',
-      category: 'clinica',
-      block: 'B',
-      blockTitle: 'Bloque B: Recomendaciones Nutricionales (Guías Clínicas)',
-      title: 'Protocolo de Hidratación y Retención Hídrica Intracelular',
-      badge: 'RECOMENDACIÓN CLÍNICA (FLEXIBLE)',
-      gridMetrics: [
-        { label: 'COEFICIENTE BASE', value: '40-45 ml/kg', desc: 'Volumen diario recomendado' },
-        { label: 'VOLUMEN DIARIO ATLETA', value: '~3.2 Litros', desc: `Para peso actual de ${biometrics.weightKg} kg` },
-        { label: 'INGESTA DE SODIO', value: '3,000 - 3,500 mg', desc: 'Estabilidad osmótica' },
-      ],
-      description: 'En días con doble estímulo (fuerza hipertrófica en la mañana y cardio/HIIT por la tarde), la pérdida electrolítica puede generar variaciones transitorias de ±1.2 kg en la báscula matutina debidas a vaciado o acumulación transitoria de glucógeno y retención intersticial ligada al sodio. El atleta no debe confundir estas fluctuaciones con ganancia o pérdida de tejido adiposo.',
-      tags: 'hidratacion agua sodio retencion hidrica peso volumen sudoracion',
-    },
-    {
-      id: 'ADJ-RATE-WEIGH',
-      category: 'configurable',
-      block: 'C',
-      blockTitle: 'Bloque C: Parámetros Configurables y Umbrales de Ajuste',
-      title: 'Criterio de Ajuste de Déficit / Superávit Calórico',
-      badge: 'PARÁMETRO CONFIGURABLE',
-      rangeVisual: true,
-      description: 'El motor compara el promedio móvil ponderado de 7 días contra la semana previa. Si se cumplen las condiciones de meseta tras 21 días consecutivos de registro verificado (≥85% de adherencia calórica), el sistema genera automáticamente un banner de recomendación en el Dashboard Nutricional para recortar carbohidratos en la siguiente planificación semanal.',
-      tags: 'deficit superavit ajuste peso balanza estancamiento catabolismo semanal',
-    },
-    {
-      id: 'ADJ-SUB-TOLERANCE',
-      category: 'configurable',
-      block: 'C',
-      blockTitle: 'Bloque C: Parámetros Configurables y Umbrales de Ajuste',
-      title: 'Tolerancia en Equivalencias Isocalóricas',
-      badge: 'PARÁMETRO CONFIGURABLE',
-      toleranceValue: '±4.0%',
-      description: 'En la pestaña Sustituciones, el conversor de gramos utiliza una ventana de holgura de ±4.0% Kcal. Si la porción equivalente seleccionada por el usuario excede este desvío energético respecto a la receta original, el algoritmo propone automáticamente una compensación de ajuste fino (por ejemplo: +5 ml de Aceite de Oliva Virgen Extra o +15 g de arroz blanco jazmín cocido) para neutralizar la diferencia.',
-      tags: 'tolerancia isocalorica sustituciones equivalencias aove carbohidratos margen error',
-    },
-    {
-      id: 'INF-WEIGH-RAW',
-      category: 'informativa',
-      block: 'D',
-      blockTitle: 'Bloque D: Instrucciones Informativas y Buenas Prácticas',
-      title: 'Metodología de Pesaje de Alimentos (Crudo vs. Cocido)',
-      badge: 'INSTRUCCIÓN DE REGISTRO',
-      iconInfo: 'restaurant',
-      description: 'Regla de oro: Todos los granos secos (arroz, pasta, avena, lentejas) y cortes cárnicos (pechuga, res magra, salmón) en la base de datos de Vigor se contabilizan estrictamente en peso neto crudo antes de cualquier cocción.\n* Excepción única: Si el nombre del insumo o el chip explícitamente porta la etiqueta "(cocido)" o "(asado)", en cuyo caso ya contempla el factor de merma hídrica (ej. Factor 2.25 en arroz cocido).',
-      tags: 'pesaje balanza crudo cocido gramos arroz pasta carne densidad agua',
-    },
-    {
-      id: 'INF-DB-NULL-SAFETY',
-      category: 'informativa',
-      block: 'D',
-      blockTitle: 'Bloque D: Instrucciones Informativas y Buenas Prácticas',
-      title: 'Tratamiento de Días Sin Registrar y Ayuno (Integridad SQL)',
-      badge: 'INTEGRIDAD DE DATOS (SUPABASE)',
-      sqlCode: "UPDATE logs_diarios SET calorias = NULL WHERE tipo_registro = 'unlogged';",
-      description: "Dejar tomas vacías en días futuros, fines de semana o jornadas de descanso planificado conserva el registro como no completado (NULL). Nunca introduzcas ceros arbitrarios ('0 kcal') en días no registrados para 'completar casillas': introducir un cero computa como un día de ayuno absoluto y descalibra el promedio móvil de gasto metabólico y TDEE.",
-      tags: 'sql supabase null ayuno integridad datos base de datos ceros vacio',
-    },
-  ];
+  const initialGoal = inferProtocolGoal(biometrics.targetDeltaKcal, currentUser?.goal);
 
-  const filteredRules = useMemo(() => {
-    return rulesData.filter(item => {
-      const q = searchQuery.toLowerCase().trim();
-      const matchesSearch =
-        q === '' ||
-        item.title.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q) ||
-        item.tags.toLowerCase().includes(q) ||
-        item.id.toLowerCase().includes(q);
+  const [selectedGoal, setSelectedGoal] = useState<ProtocolGoal>(initialGoal);
+  const [targetCalories, setTargetCalories] = useState<number>(
+    biometrics.targetCalories || estimatedTdee + GOAL_PRESETS[initialGoal].deltaKcal
+  );
+  const [proteinG, setProteinG] = useState<number>(
+    biometrics.targetProteinG || Math.round(biometrics.weightKg * GOAL_PRESETS[initialGoal].proteinPerKg)
+  );
+  const [fatG, setFatG] = useState<number>(
+    biometrics.targetFatG || Math.round(biometrics.weightKg * GOAL_PRESETS[initialGoal].fatPerKg)
+  );
+  const [mealsPerDay, setMealsPerDay] = useState<number>(athletePreferences.mealsPerDay || 4);
+  const [dailyWaterLiters, setDailyWaterLiters] = useState<number>(
+    athletePreferences.dailyWaterLiters ?? Math.max(2.0, Math.round(biometrics.weightKg * 0.04 * 4) / 4)
+  );
 
-      const matchesCategory =
-        activeCategory === 'all' || item.category === activeCategory;
+  const [isDirty, setIsDirty] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [openGuideIds, setOpenGuideIds] = useState<string[]>([]);
 
-      return matchesSearch && matchesCategory;
-    });
-  }, [searchQuery, activeCategory, biometrics]);
+  // Sync draft when remote biometrics/preferences finish hydrating (only if user hasn't edited yet)
+  useEffect(() => {
+    if (isDirty) return;
+    const inferred = inferProtocolGoal(biometrics.targetDeltaKcal, currentUser?.goal);
+    setSelectedGoal(inferred);
+    setTargetCalories(biometrics.targetCalories || estimatedTdee + GOAL_PRESETS[inferred].deltaKcal);
+    setProteinG(biometrics.targetProteinG || Math.round(biometrics.weightKg * GOAL_PRESETS[inferred].proteinPerKg));
+    setFatG(biometrics.targetFatG || Math.round(biometrics.weightKg * GOAL_PRESETS[inferred].fatPerKg));
+    setMealsPerDay(athletePreferences.mealsPerDay || 4);
+    setDailyWaterLiters(
+      athletePreferences.dailyWaterLiters ?? Math.max(2.0, Math.round(biometrics.weightKg * 0.04 * 4) / 4)
+    );
+  }, [biometrics, athletePreferences, currentUser?.goal, estimatedTdee, isDirty]);
 
-  // Group by block
-  const groupedRules = useMemo(() => {
-    const groups: Record<string, { title: string; items: typeof rulesData }> = {};
-    filteredRules.forEach(r => {
-      if (!groups[r.block]) {
-        groups[r.block] = { title: r.blockTitle, items: [] };
+  const carbsG = useMemo(() => {
+    return Math.max(0, Math.round((targetCalories - proteinG * 4 - fatG * 9) / 4));
+  }, [targetCalories, proteinG, fatG]);
+
+  const macroBreakdown = useMemo(() => {
+    const proteinKcal = proteinG * 4;
+    const fatKcal = fatG * 9;
+    const carbsKcal = carbsG * 4;
+    const totalMacroKcal = Math.max(1, proteinKcal + fatKcal + carbsKcal);
+
+    const proteinPct = Math.round((proteinKcal / totalMacroKcal) * 100);
+    const fatPct = Math.round((fatKcal / totalMacroKcal) * 100);
+    const carbsPct = Math.max(0, 100 - proteinPct - fatPct);
+
+    const safeWeight = Math.max(30, biometrics.weightKg || 70);
+    return {
+      proteinKcal,
+      fatKcal,
+      carbsKcal,
+      proteinPct,
+      fatPct,
+      carbsPct,
+      proteinPerKg: Math.round((proteinG / safeWeight) * 10) / 10,
+      fatPerKg: Math.round((fatG / safeWeight) * 100) / 100,
+      carbsPerKg: Math.round((carbsG / safeWeight) * 10) / 10,
+    };
+  }, [proteinG, fatG, carbsG, biometrics.weightKg]);
+
+  const suggestedWaterLiters = useMemo(() => {
+    return Math.max(1.8, Math.round(biometrics.weightKg * 0.04 * 4) / 4);
+  }, [biometrics.weightKg]);
+
+  const recalculateFromBiometrics = (goalKey: ProtocolGoal) => {
+    const preset = GOAL_PRESETS[goalKey];
+    const safeWeight = Math.max(30, biometrics.weightKg || 70);
+    const nextCalories = Math.max(1200, Math.round(estimatedTdee + preset.deltaKcal));
+    const nextProtein = Math.round(safeWeight * preset.proteinPerKg);
+    const nextFat = Math.round(safeWeight * preset.fatPerKg);
+
+    setSelectedGoal(goalKey);
+    setTargetCalories(nextCalories);
+    setProteinG(nextProtein);
+    setFatG(nextFat);
+    setIsDirty(true);
+  };
+
+  const handleCaloriesChange = (nextKcal: number) => {
+    const clamped = Math.max(1000, Math.min(6500, Math.round(nextKcal) || 1000));
+    setTargetCalories(clamped);
+    setIsDirty(true);
+  };
+
+  const handleProteinChange = (nextProtein: number) => {
+    const clamped = Math.max(40, Math.min(400, Math.round(nextProtein) || 0));
+    setProteinG(clamped);
+    const minNeeded = clamped * 4 + fatG * 9;
+    if (minNeeded > targetCalories) {
+      setTargetCalories(minNeeded);
+    }
+    setIsDirty(true);
+  };
+
+  const handleFatChange = (nextFat: number) => {
+    const clamped = Math.max(25, Math.min(250, Math.round(nextFat) || 0));
+    setFatG(clamped);
+    const minNeeded = proteinG * 4 + clamped * 9;
+    if (minNeeded > targetCalories) {
+      setTargetCalories(minNeeded);
+    }
+    setIsDirty(true);
+  };
+
+  const handleCarbsChange = (nextCarbs: number) => {
+    const clamped = Math.max(0, Math.min(900, Math.round(nextCarbs) || 0));
+    setTargetCalories(proteinG * 4 + fatG * 9 + clamped * 4);
+    setIsDirty(true);
+  };
+
+  const handleSaveSettings = async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+
+    try {
+      const safeWeight = Math.max(30, biometrics.weightKg || 70);
+      const proteinPerKg = Math.max(0.5, Math.min(4.5, Math.round((proteinG / safeWeight) * 100) / 100));
+      const fatPerKg = Math.max(0.3, Math.min(3.0, Math.round((fatG / safeWeight) * 100) / 100));
+      const targetDeltaKcal = Math.max(-2000, Math.min(2000, Math.round(targetCalories - estimatedTdee)));
+      const preset = GOAL_PRESETS[selectedGoal];
+
+      const [bioRes, prefRes, profileRes] = await Promise.all([
+        updateBiometrics(
+          {
+            targetDeltaKcal,
+            proteinPerKg,
+            fatPerKg,
+            targetCalories,
+            targetProteinG: proteinG,
+            targetFatG: fatG,
+            targetCarbsG: carbsG,
+          },
+          { silent: true }
+        ),
+        updateAthletePreferences(
+          {
+            mealsPerDay,
+            dailyWaterLiters,
+          },
+          { silent: true }
+        ),
+        updateAthleteProfile({ goal: preset.profileGoal }, { silent: true }),
+      ]);
+
+      if (!bioRes.success) {
+        showToast(bioRes.error || 'No se pudieron guardar tus calorías y macros.', 'warning');
+        return;
       }
-      groups[r.block].items.push(r);
-    });
-    return groups;
-  }, [filteredRules]);
+      if (!prefRes.success) {
+        showToast(prefRes.error || 'No se pudieron guardar tus preferencias.', 'warning');
+        return;
+      }
+      if (!profileRes.success) {
+        showToast(profileRes.error || 'No se pudo actualizar tu objetivo de perfil.', 'warning');
+        return;
+      }
+
+      setIsDirty(false);
+      showToast(
+        isDemoMode
+          ? 'Ajustes del protocolo guardados en modo local'
+          : 'Ajustes del protocolo guardados correctamente',
+        'success'
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const toggleGuideItem = (id: string) => {
+    setOpenGuideIds(prev => (prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]));
+  };
+
+  const deltaVsTdee = targetCalories - estimatedTdee;
+  const activePreset = GOAL_PRESETS[selectedGoal];
 
   return (
-    <div className="p-4 sm:p-gutter-desktop max-w-[1440px] mx-auto w-full flex flex-col gap-space-lg animate-in fade-in duration-150">
-      {/* Header */}
-      <header className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-space-md">
-        <div className="flex flex-col gap-space-xs max-w-3xl">
-          <div className="flex items-center gap-space-xs flex-wrap">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm uppercase tracking-wider">
-              Documentación y reglas de cálculo
-            </span>
-          </div>
-          <h1 className="font-headline-lg text-headline-lg text-on-surface font-semibold tracking-tight">
+    <div className="p-4 sm:p-gutter-desktop max-w-[1200px] mx-auto w-full flex flex-col gap-space-lg animate-in fade-in duration-150 pb-20">
+      {/* Page Header */}
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="flex flex-col gap-1 max-w-2xl">
+          <h1 className="font-headline-lg text-headline-lg text-on-surface font-semibold tracking-tight text-balance">
             Guía y Ajustes del Protocolo Nutricional
           </h1>
-          <p className="font-body-lg text-body-lg text-on-surface-variant">
-            Compendio sistemático de directrices clínicas, fórmulas matemáticas, umbrales de ajuste metabólico y criterios de adherencia derivados de la hoja maestra de cálculo.
+          <p className="font-body-md text-body-md text-on-surface-variant">
+            Define tu objetivo, calorías y macronutrientes según tu biometría, ajusta tus preferencias diarias y consulta las pautas prácticas.
           </p>
         </div>
 
-        <div className="flex items-center gap-space-xs shrink-0 self-start lg:self-center">
-          <button
-            onClick={() => showToast('Generando compilado PDF de directrices y fórmulas (v4.2)...')}
-            className="flex items-center gap-space-xs px-3.5 py-2 bg-surface-container-lowest hover:bg-surface-container text-on-surface font-label-md text-label-md rounded-lg shadow-xs transition-colors cursor-pointer border border-surface-container"
-            type="button"
-          >
-            <span className="material-symbols-outlined text-lg text-on-surface-variant">download</span>
-            <span>Descargar Manual Completo</span>
-          </button>
-          <button
-            onClick={() => {
-              showToast('Parámetros de la guía restablecidos a los valores predeterminados Helms-Norton');
-            }}
-            className="flex items-center gap-space-xs px-3.5 py-2 bg-surface-container-low hover:bg-surface-container-highest text-on-surface font-label-md text-label-md rounded-lg transition-colors cursor-pointer"
-            type="button"
-          >
-            <span className="material-symbols-outlined text-lg text-on-surface-variant">restart_alt</span>
-            <span className="hidden sm:inline">Restaurar Parámetros</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => navigate('perfil-atleta')}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-surface-container-lowest hover:bg-surface-container-low text-on-surface text-xs font-semibold border border-surface-container transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto min-h-[40px]"
+        >
+          <span className="material-symbols-outlined text-base text-primary">person</span>
+          <span>Editar biometría</span>
+        </button>
       </header>
 
-      {/* Filter and Search Bar */}
-      <section className="bg-surface-container-lowest rounded-xl p-space-md shadow-xs border border-surface-container/50 flex flex-col gap-space-md">
-        <div className="relative w-full">
-          <span className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-on-surface-variant text-xl">
-            search
-          </span>
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-            placeholder="Buscar regla, parámetro, fórmula o protocolo (ej. déficit, leucina, agua, pesaje)..."
-            className="w-full pl-11 pr-10 py-2.5 bg-surface-container-low rounded-lg text-on-surface font-body-md text-body-md placeholder:text-on-surface-variant/70 focus:outline-none focus:bg-surface-container-lowest focus:ring-2 focus:ring-primary/20 border border-surface-container/40 transition-all"
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface"
-            >
-              <span className="material-symbols-outlined text-lg">close</span>
-            </button>
-          )}
+      {/* BLOQUE 1 — CONFIGURACIÓN DEL PROTOCOLO (PROTAGONISTA ARRIBA) */}
+      <section className="bg-surface-container-lowest rounded-2xl border border-surface-container p-5 sm:p-space-lg flex flex-col gap-6">
+        {/* Biometric context bar */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-surface-container/70">
+          <div className="flex flex-col gap-1">
+            <h2 className="font-headline-sm text-lg font-bold text-on-surface">
+              Configuración del Protocolo
+            </h2>
+            <div className="flex items-center flex-wrap gap-x-2 gap-y-1 text-xs text-on-surface-variant tabular-nums">
+              <span className="font-semibold text-on-surface">{currentUser?.name || 'Atleta'}</span>
+              <span aria-hidden="true">·</span>
+              <span>{biometrics.weightKg} kg</span>
+              <span aria-hidden="true">·</span>
+              <span>{biometrics.heightCm} cm</span>
+              <span aria-hidden="true">·</span>
+              <span>{biometrics.age || 30} años</span>
+              <span aria-hidden="true">·</span>
+              <span>Actividad {biometrics.palFactor}</span>
+              <span aria-hidden="true">·</span>
+              <span className="text-primary font-semibold">Gasto diario estimado: {estimatedTdee} kcal</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              recalculateFromBiometrics(selectedGoal);
+              showToast('Metas recalculadas con tu biometría actual', 'info');
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-surface-container-low hover:bg-surface-container text-primary text-xs font-semibold border border-surface-container transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start md:self-auto min-h-[40px]"
+          >
+            <span className="material-symbols-outlined text-base">calculate</span>
+            <span>Recalcular según biometría</span>
+          </button>
         </div>
 
-        {/* Category Pills */}
-        <div className="flex items-center gap-space-xs overflow-x-auto pb-1 text-nowrap scrollbar-none">
-          {[
-            { id: 'all', label: 'Todas las Directrices', count: 8 },
-            { id: 'formula', label: 'Reglas de Cálculo', count: 2, color: 'bg-amber-500' },
-            { id: 'clinica', label: 'Recomendaciones Clínicas', count: 2, color: 'bg-primary' },
-            { id: 'configurable', label: 'Parámetros Configurables', count: 2, color: 'bg-tertiary' },
-            { id: 'informativa', label: 'Instrucciones Informativas', count: 2, color: 'bg-secondary' },
-          ].map(c => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => setActiveCategory(c.id)}
-              className={`px-3 py-1.5 rounded-lg font-label-md text-label-md transition-all flex items-center gap-1.5 ${
-                activeCategory === c.id
-                  ? 'bg-primary text-on-primary shadow-xs font-semibold'
-                  : 'bg-surface-container-low hover:bg-surface-container text-on-surface-variant'
-              }`}
-            >
-              {c.color && <span className={`w-2 h-2 rounded-full ${c.color}`} />}
-              <span>{c.label}</span>
-              <span
-                className={`px-1.5 py-0.2 rounded-full text-label-sm font-code-data ${
-                  activeCategory === c.id ? 'bg-on-primary/20 text-on-primary' : 'bg-surface-container text-on-surface-variant'
-                }`}
-              >
-                {c.count}
+        {/* 1.1 Goal Selector */}
+        <div className="flex flex-col gap-2.5">
+          <span className="text-xs font-semibold text-on-surface">
+            Objetivo principal
+          </span>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {(['definicion', 'mantenimiento', 'volumen'] as ProtocolGoal[]).map(goalKey => {
+              const preset = GOAL_PRESETS[goalKey];
+              const isSelected = selectedGoal === goalKey;
+              return (
+                <button
+                  key={goalKey}
+                  type="button"
+                  onClick={() => recalculateFromBiometrics(goalKey)}
+                  className={`p-4 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-1 min-h-[44px] ${
+                    isSelected
+                      ? 'bg-primary/6 border-primary'
+                      : 'bg-surface-container-low/50 border-surface-container hover:border-primary/40'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`text-sm font-bold ${isSelected ? 'text-primary' : 'text-on-surface'}`}>
+                      {preset.label}
+                    </span>
+                    <span className="font-mono text-xs font-semibold text-on-surface-variant tabular-nums">
+                      {preset.deltaKcal > 0 ? `+${preset.deltaKcal}` : preset.deltaKcal} kcal
+                    </span>
+                  </div>
+                  <span className="text-xs text-on-surface-variant leading-snug">
+                    {preset.subtitle}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 1.2 Daily Calories Target */}
+        <div className="bg-surface-container-low/60 rounded-xl border border-surface-container p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-semibold text-on-surface">Meta de calorías diarias</span>
+            <div className="flex items-baseline gap-2">
+              <span className="font-metric-xl text-3xl sm:text-4xl font-bold text-on-surface tabular-nums">
+                {targetCalories.toLocaleString('es-ES')}
               </span>
+              <span className="text-sm font-medium text-on-surface-variant">kcal / día</span>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap text-xs text-on-surface-variant tabular-nums">
+              <span className="font-semibold text-primary">
+                {deltaVsTdee === 0
+                  ? 'Equilibrio exacto con tu gasto estimado'
+                  : deltaVsTdee < 0
+                  ? `${Math.abs(deltaVsTdee)} kcal por debajo de tu gasto`
+                  : `+${deltaVsTdee} kcal por encima de tu gasto`}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{activePreset.paceLabel}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleCaloriesChange(targetCalories - 50)}
+              aria-label="Restar 50 kilocalorías"
+              className="px-3 py-2.5 rounded-lg bg-surface-container-lowest hover:bg-surface-container border border-surface-container text-sm font-bold text-on-surface cursor-pointer min-h-[44px] tabular-nums"
+            >
+              -50
             </button>
-          ))}
+            <input
+              type="number"
+              min={1000}
+              max={6500}
+              step={25}
+              value={targetCalories}
+              onChange={e => handleCaloriesChange(Number(e.target.value))}
+              aria-label="Calorías diarias objetivo"
+              className="w-28 px-3 py-2.5 rounded-lg bg-surface-container-lowest border border-surface-container text-center font-mono text-base font-bold text-on-surface tabular-nums focus:outline-none focus:border-primary min-h-[44px]"
+            />
+            <button
+              type="button"
+              onClick={() => handleCaloriesChange(targetCalories + 50)}
+              aria-label="Sumar 50 kilocalorías"
+              className="px-3 py-2.5 rounded-lg bg-surface-container-lowest hover:bg-surface-container border border-surface-container text-sm font-bold text-on-surface cursor-pointer min-h-[44px] tabular-nums"
+            >
+              +50
+            </button>
+          </div>
+        </div>
+
+        {/* 1.3 Macronutrients Distribution */}
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-on-surface">
+              Reparto diario de macronutrientes
+            </span>
+            <div className="flex items-center gap-3 text-xs text-on-surface-variant font-mono tabular-nums">
+              <span className="text-primary font-semibold">P {macroBreakdown.proteinPct}%</span>
+              <span aria-hidden="true">·</span>
+              <span className="text-tertiary font-semibold">C {macroBreakdown.carbsPct}%</span>
+              <span aria-hidden="true">·</span>
+              <span className="text-on-surface font-semibold">G {macroBreakdown.fatPct}%</span>
+            </div>
+          </div>
+
+          {/* Macro visual bar */}
+          <div className="h-2.5 w-full rounded-full bg-surface-container overflow-hidden flex">
+            <div
+              className="bg-primary h-full transition-all duration-200"
+              style={{ width: `${macroBreakdown.proteinPct}%` }}
+            />
+            <div
+              className="bg-tertiary h-full transition-all duration-200"
+              style={{ width: `${macroBreakdown.carbsPct}%` }}
+            />
+            <div
+              className="bg-secondary h-full transition-all duration-200"
+              style={{ width: `${macroBreakdown.fatPct}%` }}
+            />
+          </div>
+
+          {/* 3 Macro Controls */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {/* Protein */}
+            <div className="p-4 rounded-xl bg-surface-container-low/50 border border-surface-container flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold text-on-surface">Proteína</span>
+                <span className="font-mono text-xs font-semibold text-primary tabular-nums">
+                  {macroBreakdown.proteinPct}% · {macroBreakdown.proteinPerKg} g/kg
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-baseline gap-1.5">
+                  <input
+                    type="number"
+                    min={40}
+                    max={400}
+                    value={proteinG}
+                    onChange={e => handleProteinChange(Number(e.target.value))}
+                    aria-label="Gramos diarios de proteína"
+                    className="w-20 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-surface-container font-mono text-lg font-bold text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                  />
+                  <span className="text-xs font-semibold text-on-surface-variant">g</span>
+                </div>
+                <span className="font-mono text-xs text-on-surface-variant tabular-nums">
+                  {macroBreakdown.proteinKcal} kcal
+                </span>
+              </div>
+              <input
+                type="range"
+                min={Math.round((biometrics.weightKg || 70) * 1.4)}
+                max={Math.round((biometrics.weightKg || 70) * 2.6)}
+                value={proteinG}
+                onChange={e => handleProteinChange(Number(e.target.value))}
+                aria-label="Ajustar proteína diaria"
+                className="w-full accent-primary h-1.5 bg-surface-container-highest rounded-lg cursor-pointer"
+              />
+            </div>
+
+            {/* Carbs */}
+            <div className="p-4 rounded-xl bg-surface-container-low/50 border border-surface-container flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold text-on-surface">Carbohidratos</span>
+                <span className="font-mono text-xs font-semibold text-tertiary tabular-nums">
+                  {macroBreakdown.carbsPct}% · {macroBreakdown.carbsPerKg} g/kg
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-baseline gap-1.5">
+                  <input
+                    type="number"
+                    min={0}
+                    max={900}
+                    value={carbsG}
+                    onChange={e => handleCarbsChange(Number(e.target.value))}
+                    aria-label="Gramos diarios de carbohidratos"
+                    className="w-20 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-surface-container font-mono text-lg font-bold text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                  />
+                  <span className="text-xs font-semibold text-on-surface-variant">g</span>
+                </div>
+                <span className="font-mono text-xs text-on-surface-variant tabular-nums">
+                  {macroBreakdown.carbsKcal} kcal
+                </span>
+              </div>
+              <span className="text-[11px] text-on-surface-variant">
+                Se ajusta automáticamente al modificar calorías, proteína o grasas.
+              </span>
+            </div>
+
+            {/* Fats */}
+            <div className="p-4 rounded-xl bg-surface-container-low/50 border border-surface-container flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold text-on-surface">Grasas</span>
+                <span className="font-mono text-xs font-semibold text-on-surface-variant tabular-nums">
+                  {macroBreakdown.fatPct}% · {macroBreakdown.fatPerKg} g/kg
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-baseline gap-1.5">
+                  <input
+                    type="number"
+                    min={25}
+                    max={250}
+                    value={fatG}
+                    onChange={e => handleFatChange(Number(e.target.value))}
+                    aria-label="Gramos diarios de grasas"
+                    className="w-20 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-surface-container font-mono text-lg font-bold text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                  />
+                  <span className="text-xs font-semibold text-on-surface-variant">g</span>
+                </div>
+                <span className="font-mono text-xs text-on-surface-variant tabular-nums">
+                  {macroBreakdown.fatKcal} kcal
+                </span>
+              </div>
+              <input
+                type="range"
+                min={Math.round((biometrics.weightKg || 70) * 0.6)}
+                max={Math.round((biometrics.weightKg || 70) * 1.3)}
+                value={fatG}
+                onChange={e => handleFatChange(Number(e.target.value))}
+                aria-label="Ajustar grasas diarias"
+                className="w-full accent-secondary h-1.5 bg-surface-container-highest rounded-lg cursor-pointer"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Single Save CTA */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-surface-container/70">
+          <span className="text-xs text-on-surface-variant">
+            {isDirty
+              ? 'Tienes cambios pendientes por guardar en tu protocolo nutricional.'
+              : 'Tu protocolo y tus preferencias están sincronizados con tu cuenta.'}
+          </span>
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={handleSaveSettings}
+            className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-sm font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0 min-h-[44px]"
+          >
+            <span className="material-symbols-outlined text-lg">
+              {isSaving ? 'sync' : 'save'}
+            </span>
+            <span>{isSaving ? 'Guardando ajustes...' : 'Guardar ajustes'}</span>
+          </button>
         </div>
       </section>
 
-      {/* 2-Column Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-start">
-        {/* Left Column (8 Cols): Content Blocks */}
-        <div className="lg:col-span-8 flex flex-col gap-space-lg">
-          {Object.keys(groupedRules).length === 0 ? (
-            <div className="bg-surface-container-lowest rounded-xl p-space-xl text-center text-on-surface-variant border border-surface-container/50">
-              No se encontraron directrices coincidentes con "{searchQuery}".
-            </div>
-          ) : (
-            Object.entries(groupedRules).map(([blockKey, block]) => (
-              <div key={blockKey} className="flex flex-col gap-space-md">
-                <div className="flex items-center justify-between pb-space-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="material-symbols-outlined text-primary text-xl">
-                      {blockKey === 'A' ? 'functions' : blockKey === 'B' ? 'verified' : blockKey === 'C' ? 'tune' : 'info'}
-                    </span>
-                    <h2 className="font-headline-sm text-headline-sm text-on-surface font-semibold tracking-tight">
-                      {block.title}
-                    </h2>
-                  </div>
-                  <span className="font-code-data text-code-data text-on-surface-variant bg-surface-container px-2 py-0.5 rounded font-medium">
-                    {blockKey === 'A' ? 'Core Logic • Solo lectura' : blockKey === 'B' ? 'No punitivas • Optimización' : blockKey === 'C' ? 'Interactivos • Modificables' : 'Procedimentales • Uso Correcto'}
-                  </span>
-                </div>
+      {/* BLOQUE 2 — PREFERENCIAS Y REGLAS DE SEGUIMIENTO */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-space-md items-stretch">
+        {/* Meals & Hydration */}
+        <div className="lg:col-span-7 bg-surface-container-lowest rounded-2xl border border-surface-container p-5 sm:p-space-lg flex flex-col justify-between gap-5">
+          <div>
+            <h2 className="font-headline-sm text-lg font-bold text-on-surface">
+              Preferencias diarias
+            </h2>
+            <p className="text-xs text-on-surface-variant mt-0.5">
+              Personaliza tu estructura de comidas y tu objetivo de hidratación.
+            </p>
+          </div>
 
-                {block.items.map(rule => (
-                  <article
-                    key={rule.id}
-                    className="bg-surface-container-lowest rounded-xl shadow-xs border border-surface-container/50 p-space-md flex flex-col gap-space-md hover:shadow-md transition-shadow"
-                  >
-                    <div className="flex items-start justify-between gap-space-sm">
-                      <div className="flex flex-col gap-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span
-                            className={`px-2 py-0.5 rounded text-label-sm font-code-data font-semibold tracking-wide ${
-                              rule.category === 'formula'
-                                ? 'bg-amber-100 text-amber-900'
-                                : rule.category === 'clinica'
-                                ? 'bg-emerald-50 text-emerald-800'
-                                : rule.category === 'configurable'
-                                ? 'bg-indigo-50 text-indigo-900'
-                                : 'bg-slate-100 text-slate-800'
-                            }`}
-                          >
-                            {rule.badge}
-                          </span>
-                          <span className="font-code-data text-code-data text-on-surface-variant">
-                            ID: {rule.id}
-                          </span>
-                        </div>
-                        <h3 className="font-headline-sm text-headline-sm text-on-surface font-semibold">
-                          {rule.title}
-                        </h3>
-                      </div>
-                      <span className="material-symbols-outlined text-on-surface-variant">
-                        {rule.category === 'formula' ? 'lock' : rule.category === 'clinica' ? 'fitness_center' : rule.category === 'configurable' ? 'tune' : 'scale'}
-                      </span>
-                    </div>
-
-                    {/* Formula Code */}
-                    {rule.formulaCode && (
-                      <div className="bg-surface-container-low rounded-lg p-space-sm flex flex-col gap-1.5 font-code-data text-code-data text-on-surface border border-surface-container/40">
-                        <div className="flex items-center justify-between text-on-surface-variant font-label-sm">
-                          <span>{rule.formulaTitle}</span>
-                        </div>
-                        <pre className="p-2 rounded bg-surface-container-lowest overflow-x-auto text-on-surface tracking-tight font-mono text-xs">
-                          {rule.formulaCode}
-                        </pre>
-                      </div>
-                    )}
-
-                    {/* Highlight Metric */}
-                    {rule.highlightMetric && (
-                      <div className="p-3 bg-surface-container-low rounded-lg flex flex-col md:flex-row md:items-center justify-between gap-space-sm border border-surface-container/40">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-lg bg-surface-container-lowest flex items-center justify-center font-metric-md text-metric-md font-bold text-primary shadow-xs">
-                            {rule.highlightMetric}
-                          </div>
-                          <div className="flex flex-col">
-                            <span className="font-label-md text-label-md font-semibold text-on-surface">
-                              {rule.highlightMetricLabel}
-                            </span>
-                            <span className="font-label-sm text-label-sm text-on-surface-variant">
-                              {rule.highlightSub}
-                            </span>
-                          </div>
-                        </div>
-                        <span className="px-2.5 py-1 rounded-full text-label-sm font-label-sm bg-surface-container-lowest text-on-surface font-semibold shadow-xs">
-                          3 Pulsos Diarios Recomendados
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Grid Metrics (Hydration) */}
-                    {rule.gridMetrics && (
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-space-sm">
-                        {rule.gridMetrics.map((gm, i) => (
-                          <div key={i} className="p-3 bg-surface-container-low rounded-lg flex flex-col border border-surface-container/40">
-                            <span className="text-on-surface-variant font-label-sm text-label-sm">{gm.label}</span>
-                            <span className="font-metric-md text-metric-md text-primary font-bold">{gm.value}</span>
-                            <span className="text-on-surface-variant font-label-sm">{gm.desc}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Range Visualizer (Deficit Adjustment) */}
-                    {rule.rangeVisual && (
-                      <div className="bg-surface-container-low rounded-lg p-space-sm flex flex-col gap-space-sm border border-surface-container/40">
-                        <div className="flex items-center justify-between text-label-sm font-label-sm">
-                          <span className="text-on-surface-variant font-medium">VENTANA ÓPTIMA DE PÉRDIDA SEMANAL</span>
-                          <span className="font-code-data font-semibold text-primary">Estado: ACTIVO • Monitoreando</span>
-                        </div>
-                        <div className="relative w-full h-8 bg-surface-container rounded-lg overflow-hidden flex text-label-sm font-code-data">
-                          <div className="w-1/3 bg-amber-100 flex items-center justify-center text-amber-900 font-medium">
-                            &lt; -0.30 kg/sem (Meseta)
-                          </div>
-                          <div className="w-1/3 bg-emerald-100 flex items-center justify-center text-emerald-900 font-bold border-x border-emerald-300/40">
-                            -0.30 a -0.80 kg/sem (Óptimo)
-                          </div>
-                          <div className="w-1/3 bg-red-100 flex items-center justify-center text-red-900 font-medium">
-                            &gt; -0.80 kg/sem (Riesgo Catabólico)
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Tolerance Value */}
-                    {rule.toleranceValue && (
-                      <div className="flex items-center justify-between p-2.5 rounded-lg bg-surface-container-low">
-                        <span className="text-on-surface-variant font-label-md text-label-md">Margen de Tolerancia Calórica:</span>
-                        <span className="font-code-data font-bold text-primary text-sm px-2 py-0.5 rounded bg-surface-container-lowest">
-                          {rule.toleranceValue}
-                        </span>
-                      </div>
-                    )}
-
-                    {/* SQL code */}
-                    {rule.sqlCode && (
-                      <div className="bg-surface-container-low rounded-lg p-space-sm font-code-data text-code-data text-on-surface flex flex-col gap-1 border border-surface-container/40">
-                        <div className="flex items-center justify-between text-on-surface-variant font-label-sm">
-                          <span>ESTÁNDAR RELACIONAL POSTGRESQL / SUPABASE</span>
-                          <span className="text-primary font-semibold">NULL ≠ 0 kcal</span>
-                        </div>
-                        <div className="p-2 rounded bg-surface-container-lowest text-on-surface font-mono text-xs">
-                          <code>{rule.sqlCode}</code>
-                        </div>
-                      </div>
-                    )}
-
-                    <p className="text-on-surface-variant font-body-md text-body-md whitespace-pre-line">
-                      {rule.description}
-                    </p>
-
-                    {/* Card Footer */}
-                    {rule.footerLeft && (
-                      <div className="pt-space-xs flex items-center justify-between flex-wrap gap-2 text-label-sm font-label-sm text-on-surface-variant bg-surface-container-low/60 p-2.5 rounded-lg border border-surface-container/30">
-                        <span className="flex items-center gap-1.5 text-on-surface font-medium">
-                          <span className="material-symbols-outlined text-[16px] text-tertiary">hub</span>
-                          <span>{rule.footerLeft}</span>
-                        </span>
-                        <span className="text-primary font-code-data font-semibold">{rule.footerRight}</span>
-                      </div>
-                    )}
-                  </article>
-                ))}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Meals per day */}
+            <div className="p-4 rounded-xl bg-surface-container-low/50 border border-surface-container flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-on-surface">Comidas al día</span>
+                <span className="material-symbols-outlined text-lg text-primary">restaurant</span>
               </div>
-            ))
-          )}
-        </div>
-
-        {/* Right Column (4 Cols): Active Telemetry & Version History */}
-        <aside className="lg:col-span-4 flex flex-col gap-space-lg sticky top-20">
-          <div className="bg-surface-container-lowest rounded-xl shadow-xs border border-surface-container/50 p-space-md flex flex-col gap-space-md">
-            <div className="flex items-center justify-between pb-space-xs border-b border-surface-container/40">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-primary text-lg">tune</span>
-                <h3 className="font-headline-sm text-headline-sm text-on-surface font-semibold">Configuración Activa</h3>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[3, 4, 5, 6].map(count => {
+                  const active = mealsPerDay === count;
+                  return (
+                    <button
+                      key={count}
+                      type="button"
+                      onClick={() => {
+                        setMealsPerDay(count);
+                        setIsDirty(true);
+                      }}
+                      className={`py-2.5 rounded-lg text-sm font-bold transition-colors cursor-pointer min-h-[44px] tabular-nums ${
+                        active
+                          ? 'bg-primary text-on-primary'
+                          : 'bg-surface-container-lowest text-on-surface border border-surface-container hover:border-primary/40'
+                      }`}
+                    >
+                      {count}
+                    </button>
+                  );
+                })}
               </div>
-              <span className="inline-flex items-center gap-1 font-label-sm text-label-sm text-primary font-semibold bg-primary-fixed px-2 py-0.5 rounded-full">
-                Activo
+              <span className="text-xs text-on-surface-variant tabular-nums">
+                Promedio estimado: ~{Math.round(targetCalories / Math.max(1, mealsPerDay))} kcal por comida
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-space-sm">
-              <div className="bg-surface-container-low p-space-sm rounded-lg flex flex-col border border-surface-container/40">
-                <span className="font-label-sm text-label-sm text-on-surface-variant">TDEE ESTIMADO</span>
-                <span className="font-metric-md text-metric-md text-on-surface font-bold tracking-tight">
-                  {biometrics.tdee} <span className="font-label-sm text-label-sm font-normal text-on-surface-variant">kcal</span>
-                </span>
-                <span className="font-label-sm text-label-sm text-secondary">PAL {biometrics.palFactor}</span>
+            {/* Water target */}
+            <div className="p-4 rounded-xl bg-surface-container-low/50 border border-surface-container flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-on-surface">Meta diaria de agua</span>
+                <span className="material-symbols-outlined text-lg text-primary">water_drop</span>
               </div>
-              <div className="bg-surface-container-low p-space-sm rounded-lg flex flex-col border border-surface-container/40">
-                <span className="font-label-sm text-label-sm text-on-surface-variant">PRESUPUESTO NETO</span>
-                <span className="font-metric-md text-metric-md text-primary font-bold tracking-tight">
-                  {biometrics.targetCalories} <span className="font-label-sm text-label-sm font-normal text-on-surface-variant">kcal</span>
-                </span>
-                <span className="font-label-sm text-label-sm text-primary font-medium">{biometrics.targetDeltaKcal} kcal</span>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDailyWaterLiters(prev => Math.max(1.5, Math.round((prev - 0.25) * 100) / 100));
+                    setIsDirty(true);
+                  }}
+                  aria-label="Reducir meta de agua"
+                  className="w-11 h-11 rounded-lg bg-surface-container-lowest hover:bg-surface-container border border-surface-container font-bold text-on-surface cursor-pointer"
+                >
+                  -
+                </button>
+                <div className="flex items-baseline gap-1">
+                  <span className="font-mono text-2xl font-bold text-on-surface tabular-nums">
+                    {dailyWaterLiters.toFixed(2).replace(/\.00$/, '.0')}
+                  </span>
+                  <span className="text-xs font-semibold text-on-surface-variant">L / día</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDailyWaterLiters(prev => Math.min(6.0, Math.round((prev + 0.25) * 100) / 100));
+                    setIsDirty(true);
+                  }}
+                  aria-label="Aumentar meta de agua"
+                  className="w-11 h-11 rounded-lg bg-surface-container-lowest hover:bg-surface-container border border-surface-container font-bold text-on-surface cursor-pointer"
+                >
+                  +
+                </button>
               </div>
-              <div className="bg-surface-container-low p-space-sm rounded-lg flex flex-col border border-surface-container/40">
-                <span className="font-label-sm text-label-sm text-on-surface-variant">PROTEÍNAS</span>
-                <span className="font-metric-md text-metric-md text-on-surface font-bold tracking-tight">
-                  {biometrics.targetProteinG} <span className="font-label-sm text-label-sm font-normal text-on-surface-variant">g</span>
-                </span>
-                <span className="font-label-sm text-label-sm text-secondary">{biometrics.proteinPerKg} g/kg</span>
-              </div>
-              <div className="bg-surface-container-low p-space-sm rounded-lg flex flex-col border border-surface-container/40">
-                <span className="font-label-sm text-label-sm text-on-surface-variant">GRASAS</span>
-                <span className="font-metric-md text-metric-md text-on-surface font-bold tracking-tight">
-                  {biometrics.targetFatG} <span className="font-label-sm text-label-sm font-normal text-on-surface-variant">g</span>
-                </span>
-                <span className="font-label-sm text-label-sm text-secondary">{biometrics.fatPerKg} g/kg</span>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-space-xs pt-space-xs">
-              <button
-                onClick={() => navigate('configuracion-nutricional')}
-                className="flex items-center justify-between p-2.5 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface font-label-md text-label-md transition-all cursor-pointer border border-surface-container/40"
-              >
-                <span className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-primary text-base">settings_suggest</span>
-                  <span>Editar Parámetros en Configuración</span>
-                </span>
-                <span className="material-symbols-outlined text-base text-on-surface-variant">arrow_forward</span>
-              </button>
-              <button
-                onClick={() => navigate('dashboard-nutricional')}
-                className="flex items-center justify-between p-2.5 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface font-label-md text-label-md transition-all cursor-pointer border border-surface-container/40"
-              >
-                <span className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-tertiary text-base">analytics</span>
-                  <span>Visualizar en Dashboard</span>
-                </span>
-                <span className="material-symbols-outlined text-base text-on-surface-variant">arrow_forward</span>
-              </button>
+              <span className="text-xs text-on-surface-variant tabular-nums">
+                Sugerencia según tu peso: ~{suggestedWaterLiters.toFixed(1)} L/día
+              </span>
             </div>
           </div>
+        </div>
 
-          {/* Version History Card */}
-          <div className="bg-surface-container-lowest rounded-xl shadow-xs border border-surface-container/50 p-space-md flex flex-col gap-space-md">
-            <div className="flex items-center justify-between pb-space-xs border-b border-surface-container/40">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-secondary text-lg">history</span>
-                <h3 className="font-headline-sm text-headline-sm text-on-surface font-semibold">Versiones del Protocolo</h3>
-              </div>
-              <span className="font-code-data text-code-data text-on-surface-variant">Branch: Master</span>
-            </div>
-
-            <div className="flex flex-col gap-space-md relative pl-4 before:content-[''] before:absolute before:left-1.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-surface-container">
-              <div className="relative flex flex-col gap-1">
-                <span className="absolute -left-[19px] top-1 w-2.5 h-2.5 rounded-full bg-primary ring-4 ring-primary-fixed" />
-                <div className="flex items-center justify-between">
-                  <span className="font-code-data text-code-data font-bold text-primary">v4.2.1 (Actual)</span>
-                  <span className="font-label-sm text-label-sm text-on-surface-variant">Hace 3 días</span>
-                </div>
-                <p className="font-body-md text-body-md text-on-surface-variant text-xs">
-                  Calibración de umbrales DIAAS en sustituciones proteicas cruzadas.
-                </p>
-              </div>
-
-              <div className="relative flex flex-col gap-1">
-                <span className="absolute -left-[19px] top-1 w-2.5 h-2.5 rounded-full bg-surface-container-highest" />
-                <div className="flex items-center justify-between">
-                  <span className="font-code-data text-code-data font-semibold text-on-surface">v4.0.0</span>
-                  <span className="font-label-sm text-label-sm text-on-surface-variant">12 Oct 2024</span>
-                </div>
-                <p className="font-body-md text-body-md text-on-surface-variant text-xs">
-                  Definición del macro split e integración de amortiguador dinámico de CHO.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Clinical Certification Banner */}
-          <div className="bg-primary/5 rounded-xl p-space-md flex flex-col gap-2 border border-primary/10">
-            <div className="flex items-center gap-2 text-primary font-semibold font-label-md text-label-md">
-              <span className="material-symbols-outlined text-lg">verified_user</span>
-              <span>Metodología Basada en Evidencia</span>
-            </div>
-            <p className="text-on-surface-variant font-body-md text-body-md text-xs">
-              Los cálculos de VigorCore siguen las guías de la ISSN (International Society of Sports Nutrition) y el modelo de periodización energética de Eric Helms (PhD, CSCS).
+        {/* Human explanation of tracking rules (<= 3 lines with icons) */}
+        <div className="lg:col-span-5 bg-surface-container-lowest rounded-2xl border border-surface-container p-5 sm:p-space-lg flex flex-col justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <h2 className="font-headline-sm text-lg font-bold text-on-surface">
+              Reglas de seguimiento
+            </h2>
+            <p className="text-xs text-on-surface-variant">
+              Cómo contabilizamos tu adherencia semanal:
             </p>
           </div>
-        </aside>
-      </div>
+
+          <div className="flex flex-col gap-3">
+            <div className="flex items-start gap-3">
+              <span className="material-symbols-outlined text-xl text-primary shrink-0 mt-0.5">
+                check_circle
+              </span>
+              <p className="text-sm text-on-surface leading-snug">
+                <strong>Días cumplidos:</strong> cuentan en tu promedio real cuando registras tus comidas o confirmas un ayuno consciente.
+              </p>
+            </div>
+            <div className="flex items-start gap-3">
+              <span className="material-symbols-outlined text-xl text-on-surface-variant shrink-0 mt-0.5">
+                event_busy
+              </span>
+              <p className="text-sm text-on-surface-variant leading-snug">
+                <strong>Días sin registro:</strong> quedan en blanco sin sumar ceros artificiales para no distorsionar tu balance semanal.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* BLOQUE 3 — GUÍA PRÁCTICA DE NUTRICIÓN (ACORDEÓN COLAPSABLE POR DEFECTO) */}
+      <section className="bg-surface-container-lowest rounded-2xl border border-surface-container p-5 sm:p-space-lg flex flex-col gap-4">
+        <div className="flex flex-col gap-1">
+          <h2 className="font-headline-sm text-lg font-bold text-on-surface">
+            Guía Práctica de Nutrición
+          </h2>
+          <p className="text-xs text-on-surface-variant">
+            Despliega cada tarjeta solo cuando necesites consultar recomendaciones rápidas.
+          </p>
+        </div>
+
+        <div className="flex flex-col divide-y divide-surface-container border border-surface-container rounded-xl overflow-hidden">
+          {PRACTICAL_GUIDES.map(guide => {
+            const isOpen = openGuideIds.includes(guide.id);
+            return (
+              <div key={guide.id} className="bg-surface-container-lowest">
+                <button
+                  type="button"
+                  aria-expanded={isOpen}
+                  onClick={() => toggleGuideItem(guide.id)}
+                  className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-surface-container-low/60 transition-colors cursor-pointer min-h-[56px]"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="material-symbols-outlined text-xl text-primary shrink-0">
+                      {guide.icon}
+                    </span>
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-sm font-bold text-on-surface truncate">
+                        {guide.title}
+                      </span>
+                      <span className="text-xs text-on-surface-variant truncate">
+                        {guide.summary}
+                      </span>
+                    </div>
+                  </div>
+                  <span
+                    className={`material-symbols-outlined text-xl text-on-surface-variant shrink-0 transition-transform duration-150 ${
+                      isOpen ? 'rotate-180 text-primary' : ''
+                    }`}
+                  >
+                    expand_more
+                  </span>
+                </button>
+
+                {isOpen && (
+                  <div className="px-4 pb-4 pt-1 pl-11 bg-surface-container-low/40 border-t border-surface-container/60">
+                    <ul className="flex flex-col gap-1.5 text-xs sm:text-sm text-on-surface-variant list-disc pl-4">
+                      {guide.bullets.map((bullet, idx) => (
+                        <li key={idx} className="leading-relaxed">
+                          {bullet}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 };

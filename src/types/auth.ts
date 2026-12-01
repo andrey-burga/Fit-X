@@ -42,6 +42,7 @@ export interface AthletePreferences {
   trainingGoal: AthleteGoal;
   muscleFocus: string[];
   mealsPerDay: number;
+  dailyWaterLiters?: number;
   dietaryPreference: DietaryPreference;
   excludedFoods?: string[];
   onboardingStep: number;
@@ -59,6 +60,7 @@ export const DEFAULT_ATHLETE_PREFERENCES: AthletePreferences = {
   trainingGoal: 'hipertrofia',
   muscleFocus: ['pecho', 'espalda', 'cuadriceps', 'hombros'],
   mealsPerDay: 4,
+  dailyWaterLiters: 3.0,
   dietaryPreference: 'omnivoro',
   excludedFoods: [],
   onboardingStep: 1,

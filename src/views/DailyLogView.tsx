@@ -553,7 +553,7 @@ export const DailyLogView: React.FC = () => {
           </div>
         </div>
 
-        {/* Meals Chronology + SQL Integrity Split */}
+        {/* Meals Chronology + Weekly Average Rule Split */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-lg">
           {/* Meals List (8 cols) */}
           <div className="lg:col-span-8 bg-surface-container-lowest rounded-xl p-space-lg shadow-xs border border-surface-container/50 flex flex-col gap-space-md">
@@ -678,43 +678,32 @@ export const DailyLogView: React.FC = () => {
             </div>
           </div>
 
-          {/* Database Integrity & Null Semantics (4 cols) */}
+          {/* Real Weekly Average Explanation (4 cols) */}
           <div className="lg:col-span-4 flex flex-col gap-space-md">
             <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-xs border border-surface-container/50 flex flex-col gap-space-md">
               <div className="flex items-center gap-space-sm pb-2 border-b border-surface-container/40">
-                <span className="material-symbols-outlined text-primary">terminal</span>
+                <span className="material-symbols-outlined text-primary">verified</span>
                 <div className="flex flex-col">
                   <h3 className="font-headline-sm text-headline-sm text-on-surface font-semibold">
-                    Integridad de Datos &amp; Cloud Firestore
+                    Cálculo Real Sin Sesgo
                   </h3>
                   <span className="font-label-sm text-label-sm text-on-surface-variant">
-                    Políticas ABAC y Validación de Esquema
+                    Cómo se cuentan tus días
                   </span>
                 </div>
               </div>
               <p className="font-body-md text-body-md text-on-surface-variant">
-                Los días futuros o no logueados se almacenan estrictamente como{' '}
-                <code className="bg-surface-container px-1 py-0.5 rounded text-xs text-on-surface font-mono">
-                  NULL
-                </code>
-                . La función de agregación excluye registros vacíos para evitar la caída artificial del TDEE estimado.
+                Los días en los que no registras comidas permanecen en blanco y no suman ceros ficticios a tu promedio calórico semanal.
               </p>
 
               <div className="bg-surface-container-low rounded-xl p-space-md text-on-surface flex flex-col gap-2 border border-surface-container text-xs">
                 <div className="flex items-center justify-between text-on-surface-variant">
-                  <span className="font-semibold">Regla de Promedio Móvil Real</span>
+                  <span className="font-semibold">Regla de Promedio Semanal</span>
                   <span className="material-symbols-outlined text-sm text-primary">functions</span>
                 </div>
                 <p className="text-on-surface-variant leading-relaxed">
-                  Los días sin registro permanecen fuera del denominador del promedio semanal. Solo los días completados o ayunos explícitos (0 kcal confirmadas) se incluyen en el cálculo real.
+                  Solo los días completados o los ayunos confirmados explícitamente entran en tu balance semanal de adherencia.
                 </p>
-              </div>
-
-              <div className="flex items-center gap-2 p-2 rounded-lg bg-surface-container-low text-primary">
-                <span className="material-symbols-outlined text-base">verified</span>
-                <span className="font-label-sm text-label-sm font-semibold">
-                  Cálculo sin sesgo por días vacíos
-                </span>
               </div>
             </div>
 

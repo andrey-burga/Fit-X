@@ -168,14 +168,14 @@ interface AppContextType {
 
   // Athlete Preferences & Onboarding (Increment 7A)
   athletePreferences: AthletePreferences;
-  updateAthleteProfile: (updates: Partial<UserProfile>) => Promise<{ success: boolean; error?: string }>;
-  updateAthletePreferences: (updates: Partial<AthletePreferences>) => Promise<{ success: boolean; error?: string }>;
+  updateAthleteProfile: (updates: Partial<UserProfile>, options?: { silent?: boolean }) => Promise<{ success: boolean; error?: string }>;
+  updateAthletePreferences: (updates: Partial<AthletePreferences>, options?: { silent?: boolean }) => Promise<{ success: boolean; error?: string }>;
   saveOnboardingStep: (step: number, partialData?: { profile?: Partial<UserProfile>; preferences?: Partial<AthletePreferences>; biometrics?: Partial<BiometricConfig> }) => Promise<void>;
   completeOnboarding: (data: { profile: Partial<UserProfile>; biometrics: Partial<BiometricConfig>; preferences: Partial<AthletePreferences> }) => Promise<{ success: boolean; error?: string }>;
 
   // Biometrics & Nutrition Target
   biometrics: BiometricConfig;
-  updateBiometrics: (updates: Partial<BiometricConfig>) => void;
+  updateBiometrics: (updates: Partial<BiometricConfig>, options?: { silent?: boolean }) => Promise<{ success: boolean; error?: string }>;
   resetBiometricsToExcel: () => void;
   revertToPreviousBiometrics: () => Promise<boolean>;
   mealPartition: MealMomentPartition;
@@ -2013,15 +2013,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast(title, 'info');
   };
 
-  // Biometrics calculation logic & Catalyst Persist
-  const updateBiometrics = async (updates: Partial<BiometricConfig>) => {
+  // Biometrics calculation logic & Neon DB Persist
+  const updateBiometrics = async (
+    updates: Partial<BiometricConfig>,
+    options?: { silent?: boolean }
+  ): Promise<{ success: boolean; error?: string }> => {
     const merged = { ...biometrics, ...updates };
     const bmr = Math.round(10 * merged.weightKg + 6.25 * merged.heightCm - 5 * merged.age + 5);
     const tdee = Math.round(bmr * merged.palFactor);
-    const targetCalories = tdee + merged.targetDeltaKcal;
-    const targetProteinG = Math.round(merged.weightKg * merged.proteinPerKg);
-    const targetFatG = Math.round(merged.weightKg * merged.fatPerKg);
-    const targetCarbsG = Math.round((targetCalories - targetProteinG * 4 - targetFatG * 9) / 4);
+    const targetCalories = Math.max(800, Math.round(updates.targetCalories ?? tdee + merged.targetDeltaKcal));
+    const targetProteinG = Math.max(0, Math.round(updates.targetProteinG ?? merged.weightKg * merged.proteinPerKg));
+    const targetFatG = Math.max(0, Math.round(updates.targetFatG ?? merged.weightKg * merged.fatPerKg));
+    const targetCarbsG = Math.max(
+      0,
+      Math.round(updates.targetCarbsG ?? (targetCalories - targetProteinG * 4 - targetFatG * 9) / 4)
+    );
 
     const calculated: BiometricConfig = {
       ...merged,
@@ -2035,15 +2041,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     setBiometrics(calculated);
     setHasBiometricsConfigured(true);
-    showToast('Parámetros recalculados');
+    if (!options?.silent) {
+      showToast('Parámetros recalculados');
+    }
 
     if (sessionUid && !isDemoMode) {
       try {
         await athleteRepo.saveBiometrics(sessionUid, toCleanBiometrics(calculated));
-      } catch (err) {
+      } catch (err: any) {
         console.warn('Error guardando biometría:', err);
+        return { success: false, error: err?.message || 'No se pudo guardar la configuración calórica.' };
       }
     }
+    return { success: true };
   };
 
   const resetBiometricsToExcel = async () => {
@@ -2109,7 +2119,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   // Athlete Profile & Onboarding Operations
-  const updateAthleteProfile = async (updates: Partial<UserProfile>): Promise<{ success: boolean; error?: string }> => {
+  const updateAthleteProfile = async (
+    updates: Partial<UserProfile>,
+    options?: { silent?: boolean }
+  ): Promise<{ success: boolean; error?: string }> => {
     const uid = sessionUid || currentUser?.id;
     if (!uid || !currentUser) return { success: false, error: 'No hay usuario autenticado.' };
 
@@ -2123,20 +2136,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           const updatedModel = await athleteRepo.updateOwnProfile(uid, patch);
           setCurrentUser(fromCleanProfile(updatedModel));
         }
-        showToast('Perfil actualizado correctamente', 'success');
+        if (!options?.silent) {
+          showToast('Perfil actualizado correctamente', 'success');
+        }
         return { success: true };
       } catch (err: any) {
         return { success: false, error: err?.message || 'Error al actualizar perfil.' };
       }
     } else {
       localStorage.setItem('vigor_demo_user', JSON.stringify(merged));
-      showToast('Perfil actualizado en modo demostración', 'success');
+      if (!options?.silent) {
+        showToast('Perfil actualizado en modo demostración', 'success');
+      }
       return { success: true };
     }
   };
 
   const updateAthletePreferences = async (
-    updates: Partial<AthletePreferences>
+    updates: Partial<AthletePreferences>,
+    options?: { silent?: boolean }
   ): Promise<{ success: boolean; error?: string }> => {
     const uid = sessionUid || currentUser?.id;
     if (!uid) return { success: false, error: 'No hay usuario autenticado.' };
@@ -2157,13 +2175,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           uid,
           toCleanPreferences(merged, notificationPreferences, mealPartition)
         );
-        showToast('Preferencias guardadas correctamente', 'success');
+        if (!options?.silent) {
+          showToast('Preferencias guardadas correctamente', 'success');
+        }
         return { success: true };
       } catch (err: any) {
         return { success: false, error: err?.message || 'Error guardando preferencias.' };
       }
     } else {
-      showToast('Preferencias guardadas en modo demo', 'success');
+      if (!options?.silent) {
+        showToast('Preferencias guardadas en modo demo', 'success');
+      }
       return { success: true };
     }
   };

@@ -228,6 +228,7 @@ export function toCleanBiometrics(bio: BiometricConfig): BiometricsPayload {
 export type ExtendedPreferencesPayload = PreferencesPayload & {
   mealPartition?: MealMomentPartition;
   excludedFoods?: string[];
+  dailyWaterLiters?: number;
   soundEnabled?: boolean;
   pushEnabled?: boolean;
 };
@@ -250,6 +251,10 @@ export function toCleanPreferences(
     muscleFocus: (athletePrefs.muscleFocus || ['pecho', 'espalda', 'cuadriceps', 'hombros'])
       .map(mg => toCleanMuscleGroup(mg)),
     mealsPerDay: athletePrefs.mealsPerDay || 4,
+    dailyWaterLiters:
+      typeof athletePrefs.dailyWaterLiters === 'number' && Number.isFinite(athletePrefs.dailyWaterLiters)
+        ? Math.max(1, Math.min(8, Math.round(athletePrefs.dailyWaterLiters * 100) / 100))
+        : 3.0,
     dietaryPreference: athletePrefs.dietaryPreference || 'omnivoro',
     onboardingStep: Math.max(1, Math.min(6, athletePrefs.onboardingStep || 1)),
     onboardingCompleted: Boolean(athletePrefs.onboardingCompleted),
@@ -292,6 +297,10 @@ export function fromCleanPreferences(
       trainingGoal: raw.trainingGoal ?? fallbackAthlete.trainingGoal,
       muscleFocus: Array.isArray(raw.muscleFocus) ? raw.muscleFocus : fallbackAthlete.muscleFocus,
       mealsPerDay: raw.mealsPerDay ?? fallbackAthlete.mealsPerDay,
+      dailyWaterLiters:
+        typeof ext.dailyWaterLiters === 'number' && Number.isFinite(ext.dailyWaterLiters)
+          ? ext.dailyWaterLiters
+          : fallbackAthlete.dailyWaterLiters ?? 3.0,
       dietaryPreference: raw.dietaryPreference ?? fallbackAthlete.dietaryPreference,
       excludedFoods: Array.isArray(ext.excludedFoods) ? ext.excludedFoods : fallbackAthlete.excludedFoods,
       onboardingStep: typeof raw.onboardingStep === 'number' ? raw.onboardingStep : fallbackAthlete.onboardingStep,

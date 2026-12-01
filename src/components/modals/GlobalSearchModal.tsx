@@ -125,8 +125,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
       {
         id: 'v-8',
         category: 'vista',
-        title: 'Guía y Ajustes Clínicos',
-        subtitle: 'Directrices del protocolo, reglas de cálculo y compendio metodológico',
+        title: 'Guía y Ajustes del Protocolo',
+        subtitle: 'Objetivo nutricional, macros diarios, hidratación y guía práctica',
         badge: 'Vista',
         icon: 'menu_book',
         action: () => {
