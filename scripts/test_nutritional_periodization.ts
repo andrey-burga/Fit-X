@@ -22,7 +22,6 @@ import {
 } from '../src/services/nutritionalPeriodizationService';
 import { BiometricConfig } from '../src/types';
 import { AthleteGoal } from '../src/types/auth';
-import { generateMesocyclePlan } from '../src/services/mesocycleGeneratorService';
 import { MesocycleRoutine } from '../src/types/mesocycle';
 import { calculatePortionNutrients, validateGrams } from '../src/services/nutritionMath';
 import { aggregateWeeklyMealPlan } from '../src/services/groceryAggregation';
@@ -63,16 +62,62 @@ const standardBio: BiometricConfig = {
   targetCarbsG: 382,
 };
 
+function createTestMesocycle(
+  athleteGoal: AthleteGoal,
+  durationWeeks: 4 | 6 | 8 = 6,
+  includeDeloadWeek: boolean = true
+): MesocycleRoutine {
+  const days = [
+    { id: 'd1', name: 'Día 1 • Torso Pesado', shortName: 'Torso Pesado', exercises: [] },
+    { id: 'd2', name: 'Día 2 • Pierna Pesada', shortName: 'Pierna Pesada', exercises: [] },
+    { id: 'd3', name: 'Día 3 • Torso Hipertrofia', shortName: 'Torso Hipertrofia', exercises: [] },
+    { id: 'd4', name: 'Día 4 • Pierna Hipertrofia', shortName: 'Pierna Hipertrofia', exercises: [] },
+  ];
+  const weeks = Array.from({ length: durationWeeks }, (_, idx) => {
+    const weekNumber = idx + 1;
+    const isDeload = includeDeloadWeek && weekNumber === durationWeeks;
+    return {
+      weekNumber,
+      name: isDeload ? `Semana ${weekNumber} • Descarga` : `Semana ${weekNumber} • Sobrecarga`,
+      focus: isDeload ? 'Recuperación' : 'Progresión',
+      isDeload,
+      volumeMultiplier: isDeload ? 0.65 : 1.0,
+      intensityRirTarget: isDeload ? 4 : 2,
+      loadIncrementStrategy: (isDeload ? 'deload_recovery' : 'reps_progression') as 'deload_recovery' | 'reps_progression',
+      days,
+    };
+  });
+  return {
+    id: `meso_test_${athleteGoal}_${durationWeeks}`,
+    userId: 'test_user',
+    name: `Mesociclo ${athleteGoal}`,
+    description: 'Fixture de pruebas de periodización nutricional',
+    goal: athleteGoal === 'hipertrofia' || athleteGoal === 'fuerza' || athleteGoal === 'resistencia' ? athleteGoal : 'recomposicion',
+    frequencyDays: 4,
+    days,
+    isActive: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    isMesocycle: true,
+    mesocycleConfig: {
+      durationWeeks,
+      splitStructure: 'torso_pierna_4d',
+      splitStructureName: 'Torso / Pierna 4D',
+      athleteGoal,
+      experience: 'intermedio',
+      targetSessionDurationMinutes: 60,
+      availableEquipment: ['barra', 'mancuerna', 'polea', 'maquina'],
+      hasDeloadWeek: includeDeloadWeek,
+      deloadWeekIndex: includeDeloadWeek ? durationWeeks : undefined,
+      currentWeek: 1,
+      weeks,
+      completedSessions: [],
+    },
+  };
+}
+
 // Generar mesociclo de prueba de 6 semanas con descarga
-const sampleMeso = generateMesocyclePlan({
-  athleteGoal: 'hipertrofia',
-  experience: 'intermedio',
-  daysPerWeek: 4,
-  targetSessionDurationMinutes: 60,
-  availableEquipment: ['barra', 'mancuerna', 'polea', 'maquina'],
-  durationWeeks: 6,
-  includeDeloadWeek: true,
-}).program;
+const sampleMeso = createTestMesocycle('hipertrofia', 6, true);
 
 // -----------------------------------------------------------------------------
 // [PRUEBA 1] Hipertrofia: Superávit calórico controlado y proteína óptima
@@ -431,15 +476,7 @@ assert(
 // [PRUEBA 26] Preservación del objetivo real ("definicion") vs Firestore ("recomposicion")
 // -----------------------------------------------------------------------------
 console.log('\n[PRUEBA 26] Separación de athleteGoal real vs compatibilidad de rutina:');
-const defMeso = generateMesocyclePlan({
-  athleteGoal: 'definicion',
-  experience: 'intermedio',
-  daysPerWeek: 4,
-  targetSessionDurationMinutes: 60,
-  availableEquipment: ['barra', 'mancuerna'],
-  durationWeeks: 4,
-  includeDeloadWeek: true,
-}).program;
+const defMeso = createTestMesocycle('definicion', 4, true);
 const recRealDef = generateNutritionalPeriodizationRecommendation({
   athleteGoal: defMeso.mesocycleConfig.athleteGoal,
   biometrics: standardBio,

@@ -53,6 +53,18 @@ import {
   calculateSessionTonnage,
   calculateAverageRir,
 } from '../utils/workoutCalculations';
+import {
+  DEFAULT_REST_TIMER_STATE,
+  LIVE_SESSION_STORAGE_KEY,
+  PersistedRestTimerState,
+  clearPersistedRestTimerState,
+  computeRestRemainingSeconds,
+  computeSessionElapsedSeconds,
+  loadPersistedRestTimerState,
+  normalizeLiveWorkoutTiming,
+  playRestCompletionAlert,
+  savePersistedRestTimerState,
+} from '../utils/liveTimerUtils';
 import { getExerciseById } from '../data/exerciseCatalog';
 import { getLastExerciseLift, resolvePlannedExerciseDisplay } from '../utils/workoutHistoryHelpers';
 import { createDemoExecutedWorkoutsHistory } from '../data/demoWorkoutsSeed';
@@ -64,7 +76,6 @@ import {
   DEFAULT_ATHLETE_PREFERENCES,
 } from '../types/auth';
 import { MesocycleRoutine } from '../types/mesocycle';
-import { updateMesocycleWeekProgress } from '../services/mesocycleGeneratorService';
 import {
   enqueueOfflineSet,
   syncOfflineSetsForUser,
@@ -240,12 +251,15 @@ interface AppContextType {
   commitActiveSet: (weight: number, reps: number, rir: number) => void;
   workoutHistory: WorkoutSessionRecord[];
   restTimerSeconds: number;
+  restTargetSeconds: number;
   isRestTimerRunning: boolean;
   adjustRestTimer: (delta: number) => void;
   resetRestTimer: (customSeconds?: number) => void;
   toggleRestTimer: () => void;
   cardioSessions: CardioSession[];
   addCardioSession: (session: Omit<CardioSession, 'id'>) => Promise<void>;
+  updateCardioSession: (id: string, updates: Omit<CardioSession, 'id'>) => Promise<void>;
+  deleteCardioSession: (id: string) => Promise<void>;
 
   // Workout Routines (Increment 6B)
   workoutRoutines: WorkoutRoutine[];
@@ -262,11 +276,10 @@ interface AppContextType {
   removeExerciseFromRoutineDay: (routineId: string, dayId: string, configId: string) => Promise<void>;
   reorderExercisesInRoutineDay: (routineId: string, dayId: string, startIndex: number, endIndex: number) => Promise<void>;
   updateRoutineExerciseConfig: (routineId: string, dayId: string, configId: string, updates: Partial<PlannedExerciseConfig>) => Promise<void>;
-  saveMesocycleRoutine: (program: MesocycleRoutine, activateNow?: boolean) => Promise<string>;
-  advanceMesocycleWeek: (routineId: string, targetWeek: number) => Promise<void>;
 
   // Live Workout Execution Engine (Increment 6C)
   activeLiveWorkout: ExecutedWorkout | null;
+  isLiveSessionPaused: boolean;
   executedWorkoutsHistory: ExecutedWorkout[];
   hasRecoveredLiveSession: boolean;
   startLiveWorkout: (routine: WorkoutRoutine, day: RoutineDay) => Promise<string>;
@@ -277,6 +290,7 @@ interface AppContextType {
   abandonLiveWorkout: () => Promise<void>;
   resumeRecoveredLiveSession: () => void;
   discardRecoveredLiveSession: () => void;
+  toggleLiveSessionPause: () => void;
   updateLiveSessionDuration: (seconds: number) => void;
   pendingOfflineSetsCount: number;
   syncPendingOfflineSets: () => Promise<void>;
@@ -516,32 +530,56 @@ const initialWorkout: WorkoutExercise = {
   ],
 };
 
+const getRecentIsoDate = (daysAgo: number): string => {
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 const initialCardioSessions: CardioSession[] = [
   {
     id: 'cardio-1',
-    date: 'Hoy, 07:15',
-    title: 'Caminadora Inclinada Z2',
-    details: '12% inclinación · 4.8 km/h',
-    durationMinutes: 45,
-    avgHr: 133,
-    maxHr: 139,
-    zone2Minutes: 42.3,
-    zone2Percentage: 94,
-    caloriesBurned: 380,
-    device: 'Registro manual',
+    date: getRecentIsoDate(1),
+    title: 'Fondo largo',
+    details: 'Parque Simón Bolívar · terreno mixto, buena hidratación',
+    notes: 'Parque Simón Bolívar · terreno mixto, buena hidratación',
+    modality: 'running',
+    sessionType: 'fondo_largo',
+    distanceKm: 14.5,
+    durationMinutes: 78.5,
+    durationSeconds: 4710,
+    paceSecPerKm: 325,
+    rpe: 7,
   },
   {
     id: 'cardio-2',
-    date: 'Ayer, 18:30',
-    title: 'Bicicleta de Aire HIIT 10x(20/40)',
-    details: 'Intervalos de alta intensidad (20s / 40s)',
+    date: getRecentIsoDate(3),
+    title: 'Rodaje suave',
+    details: 'Carrera 7ma · ritmo cómodo de recuperación',
+    notes: 'Carrera 7ma · ritmo cómodo de recuperación',
+    modality: 'running',
+    sessionType: 'rodaje_suave',
+    distanceKm: 7.2,
+    durationMinutes: 40.2,
+    durationSeconds: 2412,
+    paceSecPerKm: 335,
+    rpe: 5,
+  },
+  {
+    id: 'cardio-3',
+    date: getRecentIsoDate(5),
+    title: 'Intervalos HIIT',
+    details: '10 rondas de 30s fuerte / 60s suave en pista',
+    notes: '10 rondas de 30s fuerte / 60s suave en pista',
+    modality: 'hiit',
+    sessionType: 'hiit',
     durationMinutes: 15,
-    avgHr: 164,
-    maxHr: 183,
-    zone2Minutes: 0,
-    zone2Percentage: 0,
-    caloriesBurned: 210,
-    device: 'Registro manual',
+    durationSeconds: 900,
+    rounds: 10,
+    rpe: 8,
   },
 ];
 
@@ -623,11 +661,18 @@ function resolveEffectiveAuthRoute(): ParsedAppRoute {
   return directRoute;
 }
 
+const LEGACY_NAVIGATION_REDIRECTS: Record<string, NavigationPath> = {
+  'planificador-mesociclo': 'rutina-de-entrenamiento',
+  planificador: 'rutina-de-entrenamiento',
+};
+
+function normalizeNavigationCandidate(rawPath: string): string {
+  const clean = (rawPath || '').split('?')[0].replace(/^#?\/+/, '').trim();
+  return LEGACY_NAVIGATION_REDIRECTS[clean] ?? clean;
+}
+
 function resolveTargetPathFromSafeNext(safeNextPath: string): NavigationPath {
-  const cleanCandidate = (safeNextPath || '/')
-    .split('?')[0]
-    .replace(/^#?\/+/, '')
-    .trim();
+  const cleanCandidate = normalizeNavigationCandidate(safeNextPath);
   if (cleanCandidate && isPrivatePath(cleanCandidate)) {
     return cleanCandidate;
   }
@@ -646,11 +691,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return resolveTargetPathFromSafeNext(parsed.safeNextPath);
       }
       if (window.location.hash) {
-        const hash = window.location.hash.replace(/^#\/?/, '').split('?')[0];
-        if (!hash) return 'landing';
-        if (isPrivatePath(hash) || PUBLIC_NAVIGATION_PATHS.includes(hash as any)) {
-          return hash as NavigationPath;
+        const rawHash = window.location.hash.replace(/^#\/?/, '').split('?')[0];
+        if (!rawHash) return 'landing';
+        const normalizedHash = normalizeNavigationCandidate(rawHash);
+        if (isPrivatePath(normalizedHash) || PUBLIC_NAVIGATION_PATHS.includes(normalizedHash as any)) {
+          return normalizedHash as NavigationPath;
         }
+      }
+      const cleanPathname = normalizeNavigationCandidate(window.location.pathname);
+      if (cleanPathname && isPrivatePath(cleanPathname)) {
+        return cleanPathname;
       }
     }
     return 'landing';
@@ -799,27 +849,44 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     return [];
   });
-  const [restTimerSeconds, setRestTimerSeconds] = useState<number>(105);
-  const [isRestTimerRunning, setIsRestTimerRunning] = useState<boolean>(true);
+  const initialRestStateRef = useRef<PersistedRestTimerState | null>(null);
+  if (initialRestStateRef.current === null) {
+    initialRestStateRef.current = loadPersistedRestTimerState();
+  }
+  const restTimerMetaRef = useRef<PersistedRestTimerState>(initialRestStateRef.current);
+
+  const [restTimerSeconds, setRestTimerSeconds] = useState<number>(() =>
+    computeRestRemainingSeconds(restTimerMetaRef.current)
+  );
+  const [restTargetSeconds, setRestTargetSeconds] = useState<number>(
+    () => restTimerMetaRef.current.restDurationSeconds || 120
+  );
+  const [isRestTimerRunning, setIsRestTimerRunning] = useState<boolean>(
+    () => restTimerMetaRef.current.isRestTimerRunning
+  );
   const [cardioSessions, setCardioSessions] = useState<CardioSession[]>(initialCardioSessions);
 
   // Live Workout Execution Engine
   const [activeLiveWorkout, setActiveLiveWorkout] = useState<ExecutedWorkout | null>(() => {
     try {
-      const saved = localStorage.getItem('vigor_active_live_session');
+      const saved = localStorage.getItem(LIVE_SESSION_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed?.id && parsed.status === 'in_progress') {
-          return parsed as ExecutedWorkout;
+          const normalized = normalizeLiveWorkoutTiming(parsed as ExecutedWorkout);
+          localStorage.setItem(LIVE_SESSION_STORAGE_KEY, JSON.stringify(normalized));
+          return normalized;
         }
       }
     } catch {}
     return null;
   });
 
+  const isLiveSessionPaused = Boolean(activeLiveWorkout?.pausedAt != null);
+
   const [hasRecoveredLiveSession, setHasRecoveredLiveSession] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem('vigor_active_live_session');
+      const saved = localStorage.getItem(LIVE_SESSION_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
         return !!(parsed?.id && parsed.status === 'in_progress');
@@ -1107,7 +1174,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           setPathIfChanged('landing');
           return;
         }
-        const hash = rawHash as NavigationPath;
+        const normalizedHash = normalizeNavigationCandidate(rawHash);
+        const hash = normalizedHash as NavigationPath;
 
         if (isPrivatePath(hash)) {
           if (authStatus === 'unauthenticated') {
@@ -1120,6 +1188,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             setPathIfChanged('onboarding');
             setHashIfChanged('onboarding');
             return;
+          }
+          if (normalizedHash !== rawHash) {
+            setHashIfChanged(hash);
           }
         }
 
@@ -1276,9 +1347,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setHasRecoveredLiveSession(true);
     }
 
-    if (snap.cardioSessions.length > 0) {
-      setCardioSessions(snap.cardioSessions.map(fromCleanCardioSession));
-    }
+    setCardioSessions(snap.cardioSessions.map(fromCleanCardioSession));
 
     setNotifications(snap.notifications.map(fromCleanNotification));
     setAuthStatus('authenticated');
@@ -1484,6 +1553,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, [mealLogs, isDemoMode, currentUser?.id]);
 
   useEffect(() => {
+    if (isDemoMode && currentUser?.id) {
+      localStorage.setItem(`vigor_cardio_sessions_${currentUser.id}`, JSON.stringify(cardioSessions));
+    }
+  }, [cardioSessions, isDemoMode, currentUser?.id]);
+
+  useEffect(() => {
     if (currentUser?.id) {
       const scopeKey = isDemoMode
         ? `vigor_notif_prefs_${currentUser.id}`
@@ -1501,16 +1576,84 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   }, [mealPartition, currentUser?.id, isDemoMode]);
 
-  // Rest Timer Interval
-  useEffect(() => {
-    let interval: any;
-    if (isRestTimerRunning && restTimerSeconds > 0) {
-      interval = setInterval(() => {
-        setRestTimerSeconds(prev => (prev > 0 ? prev - 1 : 0));
-      }, 1000);
+  const persistAndApplyRestState = useCallback((nextState: PersistedRestTimerState) => {
+    restTimerMetaRef.current = nextState;
+    savePersistedRestTimerState(nextState);
+    setRestTargetSeconds(nextState.restDurationSeconds);
+    setIsRestTimerRunning(nextState.isRestTimerRunning);
+    setRestTimerSeconds(computeRestRemainingSeconds(nextState));
+  }, []);
+
+  const startRestTimer = useCallback(
+    (durationSeconds: number = 120) => {
+      const clampedDuration = Math.max(5, Math.min(600, Math.round(durationSeconds || 120)));
+      const now = Date.now();
+      persistAndApplyRestState({
+        restTargetEndAt: now + clampedDuration * 1000,
+        restRemainingOnPauseMs: null,
+        restDurationSeconds: clampedDuration,
+        isRestTimerRunning: true,
+        alertFiredForTargetAt: null,
+      });
+    },
+    [persistAndApplyRestState]
+  );
+
+  const syncRestTimerFromClock = useCallback(() => {
+    const current = restTimerMetaRef.current;
+    if (!current.isRestTimerRunning || current.restTargetEndAt === null) {
+      return;
     }
-    return () => clearInterval(interval);
-  }, [isRestTimerRunning, restTimerSeconds]);
+
+    const now = Date.now();
+    const remainingMs = current.restTargetEndAt - now;
+    if (remainingMs <= 0) {
+      const shouldNotify = current.alertFiredForTargetAt !== current.restTargetEndAt;
+      const completedTargetAt = current.restTargetEndAt;
+      persistAndApplyRestState({
+        ...current,
+        restTargetEndAt: null,
+        restRemainingOnPauseMs: 0,
+        isRestTimerRunning: false,
+        alertFiredForTargetAt: completedTargetAt,
+      });
+      if (shouldNotify) {
+        playRestCompletionAlert();
+        showToast('¡Descanso completado! Hora de tu siguiente serie.', 'success');
+      }
+      return;
+    }
+
+    const nextSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
+    setRestTimerSeconds(prev => (prev === nextSeconds ? prev : nextSeconds));
+  }, [persistAndApplyRestState, showToast]);
+
+  // Rest Timer Timestamp Sync + Immediate Unlock Resync (visibilitychange / focus / pageshow)
+  useEffect(() => {
+    syncRestTimerFromClock();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncRestTimerFromClock();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', syncRestTimerFromClock);
+    window.addEventListener('pageshow', syncRestTimerFromClock);
+
+    let interval: ReturnType<typeof setInterval> | undefined;
+    if (isRestTimerRunning) {
+      interval = setInterval(syncRestTimerFromClock, 500);
+    }
+
+    return () => {
+      if (interval) clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', syncRestTimerFromClock);
+      window.removeEventListener('pageshow', syncRestTimerFromClock);
+    };
+  }, [isRestTimerRunning, syncRestTimerFromClock]);
 
   // Explicit Template Loader
   const loadDemoTemplates = async () => {
@@ -1775,6 +1918,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const savedMealLogs = localStorage.getItem(`vigor_meal_logs_${demoId}`);
     setMealLogs(savedMealLogs ? JSON.parse(savedMealLogs) : templateMealLogs);
 
+    const savedCardio = localStorage.getItem(`vigor_cardio_sessions_${demoId}`);
+    setCardioSessions(savedCardio ? JSON.parse(savedCardio) : initialCardioSessions);
+
     const savedNotif = localStorage.getItem(`vigor_notif_prefs_${demoId}`);
     setNotificationPreferences(savedNotif ? JSON.parse(savedNotif) : initialNotificationPreferences);
 
@@ -1850,10 +1996,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       localStorage.removeItem('vigor_is_demo');
       localStorage.removeItem('vigor_auth_user');
       localStorage.removeItem('vigor_demo_user');
-      localStorage.removeItem('vigor_active_live_session');
+      localStorage.removeItem(LIVE_SESSION_STORAGE_KEY);
+      clearPersistedRestTimerState();
+      persistAndApplyRestState({ ...DEFAULT_REST_TIMER_STATE });
 
       setGroceries([]);
       setMealLogs([]);
+      setCardioSessions([]);
       setWorkoutHistory([]);
       setWorkoutRoutines([]);
       setExecutedWorkoutsHistory([]);
@@ -2954,8 +3103,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
       return { ...prev, sets: nextSets };
     });
-    setRestTimerSeconds(150);
-    setIsRestTimerRunning(true);
+    startRestTimer(150);
     showToast(`Serie registrada (${weight}kg x ${reps} @ RIR ${rir}) • 150s descanso iniciado`);
 
     const sessionId = `set-${Date.now()}`;
@@ -3013,31 +3161,160 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const tempId = `cardio-${Date.now()}`;
     const newSession: CardioSession = { ...session, id: tempId };
     setCardioSessions(prev => [newSession, ...prev]);
-    showToast(`Sesión de cardio "${session.title}" guardada con éxito`);
 
     if (sessionUid && !isDemoMode) {
       try {
         const saved = await athleteRepo.addCardioSession(sessionUid, toCleanCardioSession(session));
         const mapped = fromCleanCardioSession(saved);
         setCardioSessions(prev => prev.map(c => (c.id === tempId ? mapped : c)));
-      } catch (err) {
-        console.warn('Error guardando sesión de cardio en Catalyst:', err);
+        showToast(`Sesión "${session.title}" guardada`);
+      } catch (err: any) {
+        setCardioSessions(prev => prev.filter(c => c.id !== tempId));
+        showToast(err?.message || 'No se pudo guardar la sesión en el servidor', 'warning');
       }
+      return;
     }
+
+    showToast(`Sesión "${session.title}" guardada`);
   };
 
-  const adjustRestTimer = (delta: number) => {
-    setRestTimerSeconds(prev => Math.max(0, Math.min(600, prev + delta)));
+  const updateCardioSession = async (id: string, updates: Omit<CardioSession, 'id'>) => {
+    const previous = cardioSessions.find(c => c.id === id);
+    const updatedLocal: CardioSession = { ...updates, id };
+    setCardioSessions(prev => prev.map(c => (c.id === id ? updatedLocal : c)));
+
+    if (sessionUid && !isDemoMode) {
+      try {
+        const saved = await athleteRepo.updateCardioSession(sessionUid, id, {
+          ...toCleanCardioSession(updates),
+          id,
+        });
+        const mapped = fromCleanCardioSession(saved);
+        setCardioSessions(prev => prev.map(c => (c.id === id ? mapped : c)));
+        showToast(`Sesión "${updates.title}" actualizada`);
+      } catch (err: any) {
+        if (previous) {
+          setCardioSessions(prev => prev.map(c => (c.id === id ? previous : c)));
+        }
+        showToast(err?.message || 'No se pudo actualizar la sesión', 'warning');
+      }
+      return;
+    }
+
+    showToast(`Sesión "${updates.title}" actualizada`);
   };
 
-  const resetRestTimer = (customSeconds: number = 180) => {
-    setRestTimerSeconds(customSeconds);
-    setIsRestTimerRunning(true);
+  const deleteCardioSession = async (id: string) => {
+    const previous = cardioSessions;
+    setCardioSessions(prev => prev.filter(c => c.id !== id));
+
+    if (sessionUid && !isDemoMode) {
+      try {
+        await athleteRepo.deleteCardioSession(sessionUid, id);
+        showToast('Sesión eliminada', 'info');
+      } catch (err: any) {
+        setCardioSessions(previous);
+        showToast(err?.message || 'No se pudo eliminar la sesión', 'warning');
+      }
+      return;
+    }
+
+    showToast('Sesión eliminada', 'info');
   };
 
-  const toggleRestTimer = () => {
-    setIsRestTimerRunning(prev => !prev);
-  };
+  const adjustRestTimer = useCallback(
+    (delta: number) => {
+      const current = restTimerMetaRef.current;
+      const now = Date.now();
+
+      if (current.isRestTimerRunning && current.restTargetEndAt !== null) {
+        const currentRemainingMs = Math.max(0, current.restTargetEndAt - now);
+        const nextRemainingMs = Math.max(0, Math.min(600_000, currentRemainingMs + delta * 1000));
+
+        if (nextRemainingMs <= 0) {
+          persistAndApplyRestState({
+            ...current,
+            restTargetEndAt: null,
+            restRemainingOnPauseMs: 0,
+            isRestTimerRunning: false,
+            alertFiredForTargetAt: current.restTargetEndAt,
+          });
+          return;
+        }
+
+        const nextDurationSeconds = Math.max(
+          current.restDurationSeconds,
+          Math.ceil(nextRemainingMs / 1000)
+        );
+        persistAndApplyRestState({
+          ...current,
+          restTargetEndAt: now + nextRemainingMs,
+          restRemainingOnPauseMs: null,
+          restDurationSeconds: nextDurationSeconds,
+          isRestTimerRunning: true,
+          alertFiredForTargetAt: null,
+        });
+        return;
+      }
+
+      const baseMs =
+        current.restRemainingOnPauseMs !== null
+          ? current.restRemainingOnPauseMs
+          : restTimerSeconds * 1000;
+      const nextRemainingMs = Math.max(0, Math.min(600_000, baseMs + delta * 1000));
+      const nextDurationSeconds = Math.max(
+        current.restDurationSeconds,
+        Math.ceil(nextRemainingMs / 1000) || 120
+      );
+
+      persistAndApplyRestState({
+        ...current,
+        restTargetEndAt: null,
+        restRemainingOnPauseMs: nextRemainingMs,
+        restDurationSeconds: nextDurationSeconds,
+        isRestTimerRunning: false,
+      });
+    },
+    [persistAndApplyRestState, restTimerSeconds]
+  );
+
+  const resetRestTimer = useCallback(
+    (customSeconds: number = 180) => {
+      startRestTimer(customSeconds);
+    },
+    [startRestTimer]
+  );
+
+  const toggleRestTimer = useCallback(() => {
+    const current = restTimerMetaRef.current;
+    const now = Date.now();
+
+    if (current.isRestTimerRunning && current.restTargetEndAt !== null) {
+      const remainingMs = Math.max(0, current.restTargetEndAt - now);
+      persistAndApplyRestState({
+        ...current,
+        restTargetEndAt: null,
+        restRemainingOnPauseMs: remainingMs,
+        isRestTimerRunning: false,
+      });
+      return;
+    }
+
+    const resumeMs =
+      current.restRemainingOnPauseMs !== null && current.restRemainingOnPauseMs > 0
+        ? current.restRemainingOnPauseMs
+        : restTimerSeconds > 0
+        ? restTimerSeconds * 1000
+        : (current.restDurationSeconds || 120) * 1000;
+
+    persistAndApplyRestState({
+      ...current,
+      restTargetEndAt: now + resumeMs,
+      restRemainingOnPauseMs: null,
+      isRestTimerRunning: true,
+      alertFiredForTargetAt: null,
+    });
+  }, [persistAndApplyRestState, restTimerSeconds]);
 
   // Workout Routines Operations
   const createRoutineFromTemplate = async (templateId: string, customName?: string): Promise<string> => {
@@ -3342,104 +3619,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast('Configuración del ejercicio actualizada', 'success');
   };
 
-  const saveMesocycleRoutine = async (program: MesocycleRoutine, activateNow: boolean = true): Promise<string> => {
-    const uid = sessionUid || currentUser?.id || 'demo_camilo';
-    const now = new Date().toISOString();
-    const routineId = program.id || `meso_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const nextActive = activateNow ? true : Boolean(program.isActive ?? program.isDefault);
-
-    const finalizedProgram: MesocycleRoutine = {
-      ...program,
-      id: routineId,
-      userId: uid,
-      isActive: nextActive,
-      isDefault: nextActive,
-      createdAt: program.createdAt || now,
-      updatedAt: now,
-    };
-
-    const updatedList = activateNow
-      ? [
-          finalizedProgram,
-          ...workoutRoutines
-            .filter(r => r.id !== finalizedProgram.id)
-            .map(r => ({ ...r, isActive: false, isDefault: false })),
-        ]
-      : [finalizedProgram, ...workoutRoutines.filter(r => r.id !== finalizedProgram.id)];
-
-    setWorkoutRoutines(updatedList);
-    if (activateNow) {
-      setActiveRoutineIdState(finalizedProgram.id);
-    }
-
-    if (isDemoMode || !sessionUid) {
-      const demoKey = `vigor_workout_routines_${uid}`;
-      localStorage.setItem(demoKey, JSON.stringify(updatedList));
-      if (activateNow) {
-        localStorage.setItem(`vigor_active_routine_${uid}`, finalizedProgram.id);
-      }
-      setRoutineSyncStatus('synced');
-      showToast(`Mesociclo "${finalizedProgram.name}" guardado`, 'success');
-      return finalizedProgram.id;
-    }
-
-    setRoutineSyncStatus('saving');
-    try {
-      await athleteRepo.saveWorkoutRoutine(sessionUid, toCleanWorkoutRoutine(finalizedProgram));
-      if (activateNow) {
-        await athleteRepo.activateWorkoutRoutine(sessionUid, finalizedProgram.id).catch(() => {});
-      }
-      setRoutineSyncStatus('synced');
-      showToast(`Mesociclo "${finalizedProgram.name}" guardado correctamente`, 'success');
-      return finalizedProgram.id;
-    } catch (err) {
-      setRoutineSyncStatus('error');
-      throw err;
-    }
-  };
-
-  const advanceMesocycleWeek = async (routineId: string, targetWeek: number): Promise<void> => {
-    const routine = workoutRoutines.find(r => r.id === routineId) as MesocycleRoutine | undefined;
-    if (!routine || !routine.isMesocycle || !routine.mesocycleConfig) return;
-
-    const targetWeekObj = routine.mesocycleConfig.weeks.find(w => w.weekNumber === targetWeek);
-    if (!targetWeekObj) return;
-
-    const now = new Date().toISOString();
-    const updatedRoutine: MesocycleRoutine = {
-      ...routine,
-      days: targetWeekObj.days,
-      mesocycleConfig: {
-        ...routine.mesocycleConfig,
-        currentWeek: targetWeek,
-      },
-      updatedAt: now,
-    };
-
-    const updatedList = workoutRoutines.map(r => (r.id === routineId ? updatedRoutine : r));
-    setWorkoutRoutines(updatedList);
-
-    const uid = sessionUid || currentUser?.id || 'demo_camilo';
-    if (isDemoMode || !sessionUid) {
-      const demoKey = `vigor_workout_routines_${uid}`;
-      localStorage.setItem(demoKey, JSON.stringify(updatedList));
-      showToast(`Semana cambiada a: ${targetWeekObj.name}`, 'info');
-      return;
-    }
-
-    try {
-      await athleteRepo.saveWorkoutRoutine(sessionUid, toCleanWorkoutRoutine(updatedRoutine));
-      showToast(`Semana actualizada a: ${targetWeekObj.name}`, 'success');
-    } catch (err) {
-      console.warn('Error actualizando semana de mesociclo:', err);
-    }
-  };
-
   // Live Workout Execution Engine
   const startLiveWorkout = async (routine: WorkoutRoutine, day: RoutineDay): Promise<string> => {
     const uid = sessionUid || currentUser?.id || 'demo_camilo';
     let workoutId = `ewk_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const nowIso = new Date().toISOString();
+    const sessionStartMs = Date.now();
+    const nowIso = new Date(sessionStartMs).toISOString();
 
     const exercisesSnapshot: LiveExerciseSession[] = day.exercises.map(cfg => {
       const resolved = resolvePlannedExerciseDisplay(cfg);
@@ -3517,6 +3702,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       routineDayName: day.shortName || day.name,
       status: 'in_progress',
       startedAt: nowIso,
+      sessionStartedAt: sessionStartMs,
+      accumulatedPausedMs: 0,
+      pausedAt: null,
       durationSeconds: 0,
       totalTonnageKg: 0,
       totalCompletedSets: 0,
@@ -3527,7 +3715,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     setActiveLiveWorkout(newWorkout);
     setHasRecoveredLiveSession(false);
-    localStorage.setItem('vigor_active_live_session', JSON.stringify(newWorkout));
+    localStorage.setItem(LIVE_SESSION_STORAGE_KEY, JSON.stringify(newWorkout));
+    persistAndApplyRestState({
+      ...DEFAULT_REST_TIMER_STATE,
+      restDurationSeconds: exercisesSnapshot[0]?.restSeconds || 120,
+    });
 
     showToast(`¡Sesión en vivo "${day.shortName || day.name}" iniciada!`, 'success');
     navigate('registro-de-entrenamiento');
@@ -3537,7 +3729,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const startQuickLiveWorkout = async (name: string = 'Entrenamiento Libre'): Promise<string> => {
     const uid = sessionUid || currentUser?.id || 'demo_camilo';
     let workoutId = `ewk_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const nowIso = new Date().toISOString();
+    const sessionStartMs = Date.now();
+    const nowIso = new Date(sessionStartMs).toISOString();
 
     const defaultExIds = ['barbell_bench_press', 'pendlay_barbell_row', 'standing_overhead_press'];
     const exercisesSnapshot: LiveExerciseSession[] = defaultExIds.map((exId, idx) => {
@@ -3628,6 +3821,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       routineDayName: 'Sesión Rápida',
       status: 'in_progress',
       startedAt: nowIso,
+      sessionStartedAt: sessionStartMs,
+      accumulatedPausedMs: 0,
+      pausedAt: null,
       durationSeconds: 0,
       totalTonnageKg: 0,
       totalCompletedSets: 0,
@@ -3638,7 +3834,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     setActiveLiveWorkout(newWorkout);
     setHasRecoveredLiveSession(false);
-    localStorage.setItem('vigor_active_live_session', JSON.stringify(newWorkout));
+    localStorage.setItem(LIVE_SESSION_STORAGE_KEY, JSON.stringify(newWorkout));
+    persistAndApplyRestState({
+      ...DEFAULT_REST_TIMER_STATE,
+      restDurationSeconds: exercisesSnapshot[0]?.restSeconds || 120,
+    });
 
     showToast(`¡${name} iniciado en vivo!`, 'success');
     navigate('registro-de-entrenamiento');
@@ -3705,8 +3905,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const averageRir = calculateAverageRir(allCompletedSets);
 
     const updatedWorkout: ExecutedWorkout = {
-      ...activeLiveWorkout,
+      ...normalizeLiveWorkoutTiming(activeLiveWorkout),
       exercisesSnapshot: updatedExercises,
+      durationSeconds: computeSessionElapsedSeconds(activeLiveWorkout),
       totalTonnageKg,
       totalCompletedSets,
       totalReps,
@@ -3714,10 +3915,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
 
     setActiveLiveWorkout(updatedWorkout);
-    localStorage.setItem('vigor_active_live_session', JSON.stringify(updatedWorkout));
+    localStorage.setItem(LIVE_SESSION_STORAGE_KEY, JSON.stringify(updatedWorkout));
 
-    setRestTimerSeconds(targetEx.restSeconds || 120);
-    setIsRestTimerRunning(true);
+    startRestTimer(targetEx.restSeconds || 120);
 
     const setId = `set_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const sessionRecord: WorkoutSessionRecord = {
@@ -3822,10 +4022,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     finalDurationSeconds?: number
   ): Promise<{ success: boolean; error?: string }> => {
     if (!activeLiveWorkout) return { success: false, error: 'No active session' };
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const computedDuration = computeSessionElapsedSeconds(activeLiveWorkout, nowMs);
     const duration = Math.max(
       0,
-      Math.min(86400, finalDurationSeconds !== undefined ? finalDurationSeconds : activeLiveWorkout.durationSeconds)
+      Math.min(
+        86400,
+        activeLiveWorkout.sessionStartedAt || activeLiveWorkout.startedAt
+          ? computedDuration
+          : finalDurationSeconds !== undefined
+          ? finalDurationSeconds
+          : activeLiveWorkout.durationSeconds
+      )
     );
 
     const allCompletedSets = activeLiveWorkout.exercisesSnapshot.flatMap(ex => ex.sets.filter(s => s.completed));
@@ -3867,7 +4076,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     setExecutedWorkoutsHistory(prev => [completedWorkout, ...prev]);
-    localStorage.removeItem('vigor_active_live_session');
+    localStorage.removeItem(LIVE_SESSION_STORAGE_KEY);
+    clearPersistedRestTimerState();
+    persistAndApplyRestState({ ...DEFAULT_REST_TIMER_STATE });
     setActiveLiveWorkout(null);
     setHasRecoveredLiveSession(false);
 
@@ -3877,7 +4088,38 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const curWeek = parentMeso.mesocycleConfig.currentWeek || 1;
         const dayId = completedWorkout.routineDayId || parentMeso.days[0]?.id;
         if (dayId) {
-          const updatedMeso = updateMesocycleWeekProgress(parentMeso, curWeek, dayId, completedWorkout.id);
+          const currentCompleted = parentMeso.mesocycleConfig.completedSessions || [];
+          const alreadyDone = currentCompleted.some(c => c.weekNumber === curWeek && c.dayId === dayId);
+          const updatedCompleted = alreadyDone
+            ? currentCompleted
+            : [
+                ...currentCompleted,
+                {
+                  weekNumber: curWeek,
+                  dayId,
+                  executedWorkoutId: completedWorkout.id,
+                  completedAt: nowIso,
+                },
+              ];
+          const curWeekObj = parentMeso.mesocycleConfig.weeks.find(w => w.weekNumber === curWeek);
+          const totalWeekDays = curWeekObj ? curWeekObj.days.length : parentMeso.days.length;
+          const doneThisWeek = updatedCompleted.filter(c => c.weekNumber === curWeek).length;
+          const nextWeek =
+            doneThisWeek >= totalWeekDays && curWeek < parentMeso.mesocycleConfig.durationWeeks
+              ? curWeek + 1
+              : parentMeso.mesocycleConfig.currentWeek;
+          const nextWeekObj = parentMeso.mesocycleConfig.weeks.find(w => w.weekNumber === nextWeek);
+          const updatedMeso: MesocycleRoutine = {
+            ...parentMeso,
+            days: nextWeekObj ? nextWeekObj.days : parentMeso.days,
+            mesocycleConfig: {
+              ...parentMeso.mesocycleConfig,
+              currentWeek: nextWeek,
+              completedSessions: updatedCompleted,
+            },
+            updatedAt: nowIso,
+          };
+
           setWorkoutRoutines(prev => prev.map(r => (r.id === updatedMeso.id ? updatedMeso : r)));
 
           if (sessionUid && !isDemoMode) {
@@ -3904,12 +4146,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const abandonLiveWorkout = async (): Promise<void> => {
     if (!activeLiveWorkout) return;
     const workoutId = activeLiveWorkout.id;
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const duration = computeSessionElapsedSeconds(activeLiveWorkout, nowMs);
 
     const abandonedWorkout: ExecutedWorkout = {
       ...activeLiveWorkout,
       status: 'abandoned',
       completedAt: nowIso,
+      durationSeconds: duration,
     };
 
     setExecutedWorkoutsHistory(prev => [abandonedWorkout, ...prev]);
@@ -3917,7 +4162,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (sessionUid && !isDemoMode) {
       try {
         await athleteRepo.completeExecutedWorkout(sessionUid, workoutId, 'abandoned', {
-          durationSeconds: Math.max(0, Math.min(86400, activeLiveWorkout.durationSeconds || 0)),
+          durationSeconds: duration,
           startedAt: activeLiveWorkout.startedAt,
         });
       } catch (err) {
@@ -3930,7 +4175,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       localStorage.setItem(`vigor_executed_workouts_${demoUid}`, JSON.stringify([abandonedWorkout, ...list]));
     }
 
-    localStorage.removeItem('vigor_active_live_session');
+    localStorage.removeItem(LIVE_SESSION_STORAGE_KEY);
+    clearPersistedRestTimerState();
+    persistAndApplyRestState({ ...DEFAULT_REST_TIMER_STATE });
     setActiveLiveWorkout(null);
     setHasRecoveredLiveSession(false);
     showToast('Sesión cancelada y registrada como abandonada', 'info');
@@ -3944,14 +4191,53 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const discardRecoveredLiveSession = () => {
-    localStorage.removeItem('vigor_active_live_session');
+    localStorage.removeItem(LIVE_SESSION_STORAGE_KEY);
+    clearPersistedRestTimerState();
+    persistAndApplyRestState({ ...DEFAULT_REST_TIMER_STATE });
     setActiveLiveWorkout(null);
     setHasRecoveredLiveSession(false);
     showToast('Sesión anterior descartada', 'info');
   };
 
+  const toggleLiveSessionPause = useCallback(() => {
+    if (!activeLiveWorkout) return;
+    const currentlyPaused = activeLiveWorkout.pausedAt != null;
+    const now = Date.now();
+
+    setActiveLiveWorkout(prev => {
+      if (!prev) return null;
+      const normalized = normalizeLiveWorkoutTiming(prev, now);
+      const updated: ExecutedWorkout =
+        normalized.pausedAt != null
+          ? {
+              ...normalized,
+              accumulatedPausedMs:
+                (normalized.accumulatedPausedMs || 0) + Math.max(0, now - normalized.pausedAt),
+              pausedAt: null,
+            }
+          : {
+              ...normalized,
+              pausedAt: now,
+              durationSeconds: computeSessionElapsedSeconds(normalized, now),
+            };
+      try {
+        localStorage.setItem(LIVE_SESSION_STORAGE_KEY, JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+
+    showToast(currentlyPaused ? 'Sesión reanudada' : 'Sesión pausada');
+  }, [activeLiveWorkout, showToast]);
+
   const updateLiveSessionDuration = (seconds: number) => {
-    setActiveLiveWorkout(prev => (prev ? { ...prev, durationSeconds: seconds } : null));
+    setActiveLiveWorkout(prev => {
+      if (!prev) return null;
+      const updated = { ...prev, durationSeconds: seconds };
+      try {
+        localStorage.setItem(LIVE_SESSION_STORAGE_KEY, JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
   };
 
   const syncPendingOfflineSets = async (): Promise<void> => {
@@ -4104,12 +4390,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         commitActiveSet,
         workoutHistory,
         restTimerSeconds,
+        restTargetSeconds,
         isRestTimerRunning,
         adjustRestTimer,
         resetRestTimer,
         toggleRestTimer,
         cardioSessions,
         addCardioSession,
+        updateCardioSession,
+        deleteCardioSession,
 
         workoutRoutines,
         activeRoutine,
@@ -4125,10 +4414,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         removeExerciseFromRoutineDay,
         reorderExercisesInRoutineDay,
         updateRoutineExerciseConfig,
-        saveMesocycleRoutine,
-        advanceMesocycleWeek,
 
         activeLiveWorkout,
+        isLiveSessionPaused,
         executedWorkoutsHistory,
         hasRecoveredLiveSession,
         startLiveWorkout,
@@ -4139,6 +4427,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         abandonLiveWorkout,
         resumeRecoveredLiveSession,
         discardRecoveredLiveSession,
+        toggleLiveSessionPause,
         updateLiveSessionDuration,
         pendingOfflineSetsCount,
         syncPendingOfflineSets,

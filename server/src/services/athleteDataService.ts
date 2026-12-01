@@ -882,21 +882,52 @@ export class AthleteDataService {
     });
   }
 
-  async addCardioSession(actor: AuthoritativeActor, cardioId: string, payload: Record<string, unknown>): Promise<UserDataItem> {
-    const safeId = validateSafeIdentifier(cardioId, 'cardioId');
-    validateCardioPayload(payload);
-    const pk = KeyBuilders.userPk(actor.catalystUserId);
-    const dateIso = String(payload.date);
-    const nowIso = new Date().toISOString();
+  private normalizeCardioPayload(safeId: string, payload: Record<string, unknown>): { dateIso: string; normalizedPayload: Record<string, unknown> } {
+    const dateIso = String(payload.date).slice(0, 10);
     const avgHeartRate = payload.avgHeartRate ?? payload.avgHr;
     const maxHeartRate = payload.maxHeartRate ?? payload.maxHr;
+    const durationSeconds =
+      typeof payload.durationSeconds === 'number' && Number.isFinite(payload.durationSeconds)
+        ? Math.round(payload.durationSeconds)
+        : typeof payload.durationMinutes === 'number' && Number.isFinite(payload.durationMinutes)
+          ? Math.round(payload.durationMinutes * 60)
+          : 60;
+    const durationMinutes =
+      typeof payload.durationMinutes === 'number' && Number.isFinite(payload.durationMinutes)
+        ? Number(payload.durationMinutes.toFixed(2))
+        : Number(Math.max(0.1, durationSeconds / 60).toFixed(2));
+    const distanceKm =
+      typeof payload.distanceKm === 'number' && Number.isFinite(payload.distanceKm)
+        ? Number(payload.distanceKm.toFixed(2))
+        : undefined;
+    const paceSecPerKm =
+      typeof payload.paceSecPerKm === 'number' && Number.isFinite(payload.paceSecPerKm)
+        ? Math.round(payload.paceSecPerKm)
+        : distanceKm && distanceKm > 0
+          ? Math.round(durationSeconds / distanceKm)
+          : undefined;
 
     const normalizedPayload: Record<string, unknown> = {
       ...payload,
       id: safeId,
+      date: dateIso,
+      durationMinutes,
+      durationSeconds,
+      ...(distanceKm !== undefined ? { distanceKm } : {}),
+      ...(paceSecPerKm !== undefined && paceSecPerKm >= 60 && paceSecPerKm <= 2400 ? { paceSecPerKm } : {}),
       ...(avgHeartRate !== undefined ? { avgHeartRate: Number(avgHeartRate) } : {}),
       ...(maxHeartRate !== undefined ? { maxHeartRate: Number(maxHeartRate) } : {}),
     };
+
+    return { dateIso, normalizedPayload };
+  }
+
+  async addCardioSession(actor: AuthoritativeActor, cardioId: string, payload: Record<string, unknown>): Promise<UserDataItem> {
+    const safeId = validateSafeIdentifier(cardioId, 'cardioId');
+    validateCardioPayload(payload);
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const nowIso = new Date().toISOString();
+    const { dateIso, normalizedPayload } = this.normalizeCardioPayload(safeId, payload);
 
     const item: UserDataItem = {
       pk,
@@ -912,6 +943,44 @@ export class AthleteDataService {
     };
     await this.db.insertItem('UserData', item);
     return item;
+  }
+
+  async updateCardioSession(actor: AuthoritativeActor, cardioId: string, payload: Record<string, unknown>): Promise<UserDataItem> {
+    const safeId = validateSafeIdentifier(cardioId, 'cardioId');
+    validateCardioPayload(payload);
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const all = await this.queryAllBySortPrefix(pk, 'CARDIO#');
+    const existing = all.find(item => item.entityId === safeId);
+
+    if (!existing) {
+      throw new DomainValidationError('CARDIO_NOT_FOUND', `Cardio session '${safeId}' not found.`, 404);
+    }
+
+    const nowIso = new Date().toISOString();
+    const { dateIso, normalizedPayload } = this.normalizeCardioPayload(safeId, payload);
+    const nextSk = KeyBuilders.cardioSk(dateIso, safeId);
+
+    const updatedItem: UserDataItem = {
+      pk,
+      sk: nextSk,
+      uid: actor.catalystUserId,
+      entityType: 'CARDIO_SESSION',
+      entityId: safeId,
+      entityDateKey: `CARDIO_SESSION#${dateIso}#${safeId}`,
+      payload: normalizedPayload,
+      createdAt: existing.createdAt,
+      updatedAt: nowIso,
+      version: existing.version + 1,
+    };
+
+    if (nextSk !== existing.sk) {
+      await this.db.insertItem('UserData', updatedItem);
+      await this.db.deleteItem('UserData', { pk, sk: existing.sk });
+      return updatedItem;
+    }
+
+    await this.db.updateItem('UserData', updatedItem, existing.version);
+    return updatedItem;
   }
 
   async listNotifications(

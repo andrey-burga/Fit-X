@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { WorkoutSetType, LiveExerciseSession, ExecutedWorkout, MuscleGroup } from '../types/workout';
 import { calculateEpley1RM } from '../utils/workoutCalculations';
+import { computeSessionElapsedSeconds } from '../utils/liveTimerUtils';
 import {
   formatRoutineGoalLabel,
   getLastExerciseLift,
@@ -9,11 +10,18 @@ import {
   resolvePlannedExerciseDisplay,
 } from '../utils/workoutHistoryHelpers';
 
+interface ScreenWakeLockSentinel {
+  released: boolean;
+  release: () => Promise<void>;
+  addEventListener: (type: 'release', listener: () => void) => void;
+  removeEventListener: (type: 'release', listener: () => void) => void;
+}
+
 export const WorkoutLogView: React.FC = () => {
   const {
-    showToast,
     navigate,
     activeLiveWorkout,
+    isLiveSessionPaused,
     executedWorkoutsHistory,
     workoutHistory,
     commitLiveSet,
@@ -23,11 +31,12 @@ export const WorkoutLogView: React.FC = () => {
     hasRecoveredLiveSession,
     resumeRecoveredLiveSession,
     discardRecoveredLiveSession,
-    updateLiveSessionDuration,
+    toggleLiveSessionPause,
     startQuickLiveWorkout,
     startLiveWorkout,
     activeRoutine,
     restTimerSeconds,
+    restTargetSeconds,
     adjustRestTimer,
     resetRestTimer,
     toggleRestTimer,
@@ -45,9 +54,23 @@ export const WorkoutLogView: React.FC = () => {
   const [selectedSetType, setSelectedSetType] = useState<WorkoutSetType>('effective');
   const [isSubmittingSet, setIsSubmittingSet] = useState(false);
 
-  // Elapsed Session Timer
-  const [sessionSeconds, setSessionSeconds] = useState(activeLiveWorkout?.durationSeconds || 0);
-  const [isSessionPaused, setIsSessionPaused] = useState(false);
+  // Elapsed Session Timer (derived from absolute timestamps)
+  const [sessionSeconds, setSessionSeconds] = useState<number>(() =>
+    computeSessionElapsedSeconds(activeLiveWorkout)
+  );
+
+  // Optional Screen Wake Lock ("Pantalla activa") with silent fallback
+  const [keepScreenAwake, setKeepScreenAwake] = useState<boolean>(false);
+  const [isWakeLockActive, setIsWakeLockActive] = useState<boolean>(false);
+  const wakeLockSentinelRef = useRef<ScreenWakeLockSentinel | null>(null);
+  const isWakeLockSupported =
+    typeof navigator !== 'undefined' &&
+    'wakeLock' in navigator &&
+    typeof (
+      navigator as unknown as {
+        wakeLock?: { request?: (type: 'screen') => Promise<ScreenWakeLockSentinel> };
+      }
+    ).wakeLock?.request === 'function';
 
   // Collapsible cards & Modals
   const [expandedExerciseIndex, setExpandedExerciseIndex] = useState<number | null>(null);
@@ -154,33 +177,135 @@ export const WorkoutLogView: React.FC = () => {
     }
   }, [nextIncompleteSet, selectedExerciseIndex, liveLastLift]);
 
-  // Elapsed session timer loop
-  useEffect(() => {
-    if (!activeLiveWorkout) return;
-    let interval: any;
-    if (!isSessionPaused) {
-      interval = setInterval(() => {
-        setSessionSeconds(prev => {
-          const next = prev + 1;
-          // Periodically sync duration back
-          if (next % 30 === 0) {
-            updateLiveSessionDuration(next);
-          }
-          return next;
-        });
-      }, 1000);
+  // Sync elapsed session timer from absolute timestamps + immediate resync on unlock/focus
+  const syncSessionSeconds = useCallback(() => {
+    if (!activeLiveWorkout) {
+      setSessionSeconds(0);
+      return;
     }
-    return () => clearInterval(interval);
-  }, [isSessionPaused, activeLiveWorkout, updateLiveSessionDuration]);
+    const elapsed = computeSessionElapsedSeconds(activeLiveWorkout);
+    setSessionSeconds(prev => (prev === elapsed ? prev : elapsed));
+  }, [activeLiveWorkout]);
+
+  useEffect(() => {
+    syncSessionSeconds();
+    if (!activeLiveWorkout) return;
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncSessionSeconds();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', syncSessionSeconds);
+    window.addEventListener('pageshow', syncSessionSeconds);
+
+    let interval: ReturnType<typeof setInterval> | undefined;
+    if (!isLiveSessionPaused) {
+      interval = setInterval(syncSessionSeconds, 500);
+    }
+
+    return () => {
+      if (interval) clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', syncSessionSeconds);
+      window.removeEventListener('pageshow', syncSessionSeconds);
+    };
+  }, [activeLiveWorkout, isLiveSessionPaused, syncSessionSeconds]);
+
+  // Wake Lock API lifecycle ("Pantalla activa") with silent fallback & auto-reacquire on visibilitychange
+  useEffect(() => {
+    let isCancelled = false;
+
+    const releaseWakeLock = async () => {
+      const sentinel = wakeLockSentinelRef.current;
+      wakeLockSentinelRef.current = null;
+      if (sentinel && !sentinel.released) {
+        try {
+          await sentinel.release();
+        } catch {
+          // Silent fallback
+        }
+      }
+      if (!isCancelled) {
+        setIsWakeLockActive(false);
+      }
+    };
+
+    const requestWakeLock = async () => {
+      if (!activeLiveWorkout || !keepScreenAwake || !isWakeLockSupported) {
+        await releaseWakeLock();
+        return;
+      }
+      if (document.visibilityState !== 'visible') return;
+      if (wakeLockSentinelRef.current && !wakeLockSentinelRef.current.released) return;
+
+      try {
+        const wakeLockApi = (
+          navigator as unknown as {
+            wakeLock?: { request: (type: 'screen') => Promise<ScreenWakeLockSentinel> };
+          }
+        ).wakeLock;
+        if (!wakeLockApi) return;
+        const sentinel = await wakeLockApi.request('screen');
+        if (isCancelled) {
+          sentinel.release().catch(() => {});
+          return;
+        }
+        const handleSentinelRelease = () => {
+          if (wakeLockSentinelRef.current === sentinel) {
+            wakeLockSentinelRef.current = null;
+          }
+          setIsWakeLockActive(false);
+        };
+        sentinel.addEventListener('release', handleSentinelRelease);
+        wakeLockSentinelRef.current = sentinel;
+        setIsWakeLockActive(true);
+      } catch {
+        // Silent fallback when OS/battery mode rejects Wake Lock
+        setIsWakeLockActive(false);
+      }
+    };
+
+    if (activeLiveWorkout && keepScreenAwake && isWakeLockSupported) {
+      requestWakeLock();
+    } else {
+      releaseWakeLock();
+    }
+
+    const handleWakeVisibility = () => {
+      if (document.visibilityState === 'visible' && activeLiveWorkout && keepScreenAwake) {
+        requestWakeLock();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleWakeVisibility);
+    return () => {
+      isCancelled = true;
+      document.removeEventListener('visibilitychange', handleWakeVisibility);
+      const sentinel = wakeLockSentinelRef.current;
+      wakeLockSentinelRef.current = null;
+      if (sentinel && !sentinel.released) {
+        sentinel.release().catch(() => {});
+      }
+      setIsWakeLockActive(false);
+    };
+  }, [activeLiveWorkout, keepScreenAwake, isWakeLockSupported]);
 
   const formatTime = (secs: number) => {
-    const m = Math.floor(secs / 60);
-    const s = secs % 60;
+    const safeSecs = Math.max(0, Math.floor(secs));
+    const h = Math.floor(safeSecs / 3600);
+    const m = Math.floor((safeSecs % 3600) / 60);
+    const s = safeSecs % 60;
+    if (h > 0) {
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
-  // Rest Timer progress circle (max 180s)
-  const maxRest = 180;
+  // Rest Timer progress circle (aligned with active rest target duration)
+  const maxRest = Math.max(1, restTargetSeconds || currentExercise?.restSeconds || 120);
   const circumference = 175.929;
   const strokeOffset = circumference - (Math.min(maxRest, restTimerSeconds) / maxRest) * circumference;
 
@@ -210,8 +335,10 @@ export const WorkoutLogView: React.FC = () => {
   const handleConfirmFinish = async () => {
     setIsSubmittingSet(true);
     try {
-      const result = await finishLiveWorkout(postWorkoutNotes, postWorkoutRpe, sessionSeconds);
+      const authoritativeElapsed = computeSessionElapsedSeconds(activeLiveWorkout);
+      const result = await finishLiveWorkout(postWorkoutNotes, postWorkoutRpe, authoritativeElapsed);
       if (result.success) {
+        setKeepScreenAwake(false);
         setIsFinishModalOpen(false);
         navigate('progreso-del-entrenamiento');
       }
@@ -892,36 +1019,69 @@ export const WorkoutLogView: React.FC = () => {
               <span className="flex items-center gap-1">
                 <span className="material-symbols-outlined text-base">timer</span>
                 Tiempo transcurrido:{' '}
-                <span className="font-semibold text-on-surface font-mono">{formatTime(sessionSeconds)} min</span>
+                <span className="font-semibold text-on-surface font-mono tabular-nums">
+                  {formatTime(sessionSeconds)}
+                </span>
               </span>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-space-sm">
             <button
-              onClick={() => {
-                setIsSessionPaused(prev => !prev);
-                showToast(isSessionPaused ? 'Sesión reanudada' : 'Sesión pausada');
-              }}
-              className="px-space-md py-2 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface font-label-md text-label-md transition-colors flex items-center gap-space-xs shadow-xs cursor-pointer border border-surface-container/40"
+              onClick={() => setKeepScreenAwake(prev => !prev)}
+              title={
+                !isWakeLockSupported
+                  ? 'Tu navegador no soporta Wake Lock; el cronómetro se sincroniza automáticamente al desbloquear.'
+                  : keepScreenAwake
+                  ? 'Desactivar pantalla siempre encendida'
+                  : 'Mantener pantalla activa durante el entrenamiento'
+              }
+              aria-pressed={keepScreenAwake}
+              className={`px-space-md py-2 rounded-lg font-label-md text-label-md transition-colors flex items-center gap-space-xs shadow-xs cursor-pointer border whitespace-nowrap ${
+                keepScreenAwake
+                  ? 'bg-primary/10 border-primary/40 text-primary font-semibold'
+                  : 'bg-surface-container-low hover:bg-surface-container text-secondary hover:text-on-surface border-surface-container/40'
+              }`}
               type="button"
             >
               <span className="material-symbols-outlined text-base">
-                {isSessionPaused ? 'play_arrow' : 'pause'}
+                {keepScreenAwake ? 'stay_primary_portrait' : 'mobile_friendly'}
               </span>
-              <span>{isSessionPaused ? 'Reanudar' : 'Pausar Sesión'}</span>
+              <span>Pantalla activa</span>
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isWakeLockActive
+                    ? 'bg-emerald-500'
+                    : keepScreenAwake
+                    ? 'bg-amber-400'
+                    : 'bg-outline-variant'
+                }`}
+              />
+            </button>
+            <button
+              onClick={toggleLiveSessionPause}
+              className="px-space-md py-2 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface font-label-md text-label-md transition-colors flex items-center gap-space-xs shadow-xs cursor-pointer border border-surface-container/40 whitespace-nowrap"
+              type="button"
+            >
+              <span className="material-symbols-outlined text-base">
+                {isLiveSessionPaused ? 'play_arrow' : 'pause'}
+              </span>
+              <span>{isLiveSessionPaused ? 'Reanudar' : 'Pausar Sesión'}</span>
             </button>
             <button
               onClick={() => setIsAbandonModalOpen(true)}
-              className="px-space-md py-2 rounded-lg bg-surface-container-low hover:bg-surface-container text-secondary hover:text-on-surface font-label-md text-label-md transition-colors flex items-center gap-space-xs shadow-xs cursor-pointer border border-surface-container/40"
+              className="px-space-md py-2 rounded-lg bg-surface-container-low hover:bg-surface-container text-secondary hover:text-on-surface font-label-md text-label-md transition-colors flex items-center gap-space-xs shadow-xs cursor-pointer border border-surface-container/40 whitespace-nowrap"
               type="button"
             >
               <span className="material-symbols-outlined text-base">close</span>
               <span>Cancelar</span>
             </button>
             <button
-              onClick={() => setIsFinishModalOpen(true)}
-              className="px-space-lg py-2.5 rounded-lg bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md font-semibold transition-all flex items-center gap-space-xs shadow-sm cursor-pointer"
+              onClick={() => {
+                syncSessionSeconds();
+                setIsFinishModalOpen(true);
+              }}
+              className="px-space-lg py-2.5 rounded-lg bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md font-semibold transition-all flex items-center gap-space-xs shadow-sm cursor-pointer whitespace-nowrap"
               type="button"
             >
               <span className="material-symbols-outlined text-base">check_circle</span>
@@ -962,7 +1122,7 @@ export const WorkoutLogView: React.FC = () => {
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
                 <span className="material-symbols-outlined text-primary text-xl">
-                  {isRestTimerRunning ? 'hourglass_top' : 'pause'}
+                  {isRestTimerRunning ? 'hourglass_top' : restTimerSeconds === 0 ? 'play_arrow' : 'pause'}
                 </span>
               </div>
             </div>
@@ -974,14 +1134,16 @@ export const WorkoutLogView: React.FC = () => {
                 </span>
                 <span className="font-code-data text-code-data text-primary font-semibold flex items-center gap-0.5">
                   <span className="material-symbols-outlined text-sm">vibration</span>
-                  Alerta ON
+                  {isRestTimerRunning ? 'Alerta ON' : restTimerSeconds === 0 ? 'Listo' : 'Pausado'}
                 </span>
               </div>
               <div className="flex items-baseline justify-center sm:justify-start gap-1.5">
-                <span className="font-metric-md text-metric-md text-on-surface font-bold tracking-tight font-mono">
+                <span className="font-metric-md text-metric-md text-on-surface font-bold tracking-tight font-mono tabular-nums">
                   {formatTime(restTimerSeconds)}
                 </span>
-                <span className="text-secondary font-label-md text-label-md">/ 03:00 min</span>
+                <span className="text-secondary font-label-md text-label-md font-mono tabular-nums">
+                  / {formatTime(maxRest)} min
+                </span>
               </div>
               <div className="flex items-center justify-center sm:justify-start gap-1 pt-1">
                 <button
@@ -1770,8 +1932,8 @@ export const WorkoutLogView: React.FC = () => {
             <div className="grid grid-cols-2 gap-space-sm bg-surface-container-low p-space-md rounded-xl">
               <div className="flex flex-col">
                 <span className="text-xs text-secondary uppercase font-semibold">Duración</span>
-                <span className="font-headline-sm font-bold text-on-surface font-mono">
-                  {formatTime(sessionSeconds)} min
+                <span className="font-headline-sm font-bold text-on-surface font-mono tabular-nums">
+                  {formatTime(sessionSeconds)}
                 </span>
               </div>
               <div className="flex flex-col">

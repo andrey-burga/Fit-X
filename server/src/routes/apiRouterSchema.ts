@@ -1126,6 +1126,27 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
     },
   },
   {
+    ...specById('athlete.cardio.update'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const cardioId = ctx.params.cardioId;
+      if (body.id !== undefined && String(body.id).trim() !== cardioId) {
+        throw new DomainValidationError(
+          'RESOURCE_ID_MISMATCH',
+          'body.id does not match :cardioId path parameter.',
+          400
+        );
+      }
+      const item = await ctx.athleteService.updateCardioSession(actor, cardioId, body);
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: { success: true, cardio: item.payload, item },
+      };
+    },
+  },
+  {
     ...specById('athlete.cardio.delete'),
     handler: async ctx => {
       const actor = await authenticateForSpec(ctx);

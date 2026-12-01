@@ -275,13 +275,25 @@ export function validateWorkoutSetInput(
 
 export function validateCardioInput(payload: Record<string, unknown>): void {
   if (!isNonEmptyString(payload.date, 25)) {
-    throw new CleanSlateRepositoryError('INVALID_CARDIO', 'La fecha de cardio es obligatoria.', 400);
+    throw new CleanSlateRepositoryError('INVALID_CARDIO', 'La fecha de la sesión es obligatoria.', 400);
   }
   if (!isNonEmptyString(payload.title, 200)) {
-    throw new CleanSlateRepositoryError('INVALID_CARDIO', 'El título de la sesión cardio es obligatorio.', 400);
+    throw new CleanSlateRepositoryError('INVALID_CARDIO', 'El título de la sesión es obligatorio.', 400);
   }
-  if (!isFiniteNumber(payload.durationMinutes, 1, 600)) {
-    throw new CleanSlateRepositoryError('INVALID_CARDIO', 'La duración debe estar entre 1 y 600 minutos.', 400);
+  if (!isFiniteNumber(payload.durationMinutes, 0.1, 600)) {
+    throw new CleanSlateRepositoryError('INVALID_CARDIO', 'La duración debe estar entre 0.1 y 600 minutos.', 400);
+  }
+  if (payload.durationSeconds !== undefined && !isFiniteNumber(payload.durationSeconds, 10, 36000)) {
+    throw new CleanSlateRepositoryError('INVALID_CARDIO', 'La duración en segundos debe estar entre 10 y 36,000.', 400);
+  }
+  if (payload.distanceKm !== undefined && !isFiniteNumber(payload.distanceKm, 0, 300)) {
+    throw new CleanSlateRepositoryError('INVALID_CARDIO', 'La distancia debe estar entre 0 y 300 km.', 400);
+  }
+  if (payload.rpe !== undefined && !isFiniteNumber(payload.rpe, 1, 10)) {
+    throw new CleanSlateRepositoryError('INVALID_CARDIO', 'El RPE debe estar entre 1 y 10.', 400);
+  }
+  if (payload.rounds !== undefined && !isFiniteNumber(payload.rounds, 1, 200)) {
+    throw new CleanSlateRepositoryError('INVALID_CARDIO', 'Las rondas deben estar entre 1 y 200.', 400);
   }
   if (payload.avgHeartRate !== undefined && !isFiniteNumber(payload.avgHeartRate, 35, 240)) {
     throw new CleanSlateRepositoryError('INVALID_CARDIO', 'La FC promedio debe estar entre 35 y 240 bpm.', 400);

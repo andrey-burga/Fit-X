@@ -19,7 +19,6 @@ export type NavigationPath =
   | 'registro-de-entrenamiento'
   | 'cardio-y-hiit'
   | 'progreso-del-entrenamiento'
-  | 'planificador-mesociclo'
   | 'admin-usuarios'
   | 'aceptar-invitacion';
 
@@ -38,7 +37,6 @@ export const PRIVATE_NAVIGATION_PATHS: NavigationPath[] = [
   'registro-de-entrenamiento',
   'cardio-y-hiit',
   'progreso-del-entrenamiento',
-  'planificador-mesociclo',
   'admin-usuarios',
 ];
 
@@ -177,18 +175,35 @@ export interface WorkoutSessionRecord {
   setType?: string;
 }
 
+export type CardioModality = 'running' | 'walk' | 'hiit';
+export type RunningSessionType =
+  | 'fondo_largo'
+  | 'rodaje_suave'
+  | 'tempo'
+  | 'series'
+  | 'caminata'
+  | 'hiit';
+
 export interface CardioSession {
   id: string;
   date: string;
   title: string;
   details: string;
+  modality?: CardioModality;
+  sessionType?: RunningSessionType;
+  distanceKm?: number;
   durationMinutes: number;
-  avgHr: number;
-  maxHr: number;
-  zone2Minutes: number;
-  zone2Percentage: number;
-  caloriesBurned: number;
-  device: string;
+  durationSeconds?: number;
+  paceSecPerKm?: number;
+  rpe?: number;
+  rounds?: number;
+  notes?: string;
+  avgHr?: number;
+  maxHr?: number;
+  zone2Minutes?: number;
+  zone2Percentage?: number;
+  caloriesBurned?: number;
+  device?: string;
 }
 
 export interface ToastMessage {

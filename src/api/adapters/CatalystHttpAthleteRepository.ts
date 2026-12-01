@@ -663,6 +663,30 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
     return unwrapped;
   }
 
+  async updateCardioSession(
+    _actorUid: string,
+    cardioId: string,
+    session: Omit<CardioSessionRecord, 'id'> & { id?: string }
+  ): Promise<CardioSessionRecord> {
+    const safeId = assertSafeIdentifier(cardioId, 'cardioId');
+    validateCardioInput(session as unknown as Record<string, unknown>);
+    const res = await this.transport.request<{ item?: unknown; cardio?: CardioSessionRecord }>({
+      method: 'PUT',
+      path: `/api/v1/athlete/cardio/${encodeURIComponent(safeId)}`,
+      body: { ...session, id: safeId },
+    });
+    const unwrapped = res.data?.cardio ?? unwrapSinglePayload<CardioSessionRecord>(res.data?.item);
+    if (!unwrapped) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_CARDIO_RESPONSE',
+        'PUT /api/v1/athlete/cardio/:cardioId no devolvió la sesión actualizada.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+    return unwrapped;
+  }
+
   async createNotification(
     _actorUid: string,
     notification: Omit<NotificationRecord, 'id' | 'createdAt' | 'read'> & { id?: string }

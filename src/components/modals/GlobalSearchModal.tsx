@@ -161,8 +161,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
       {
         id: 'v-11',
         category: 'vista',
-        title: 'Cardio y HIIT',
-        subtitle: 'Zonas de frecuencia cardíaca Z1–Z5, Zona 2 metabólica y sesiones HIIT',
+        title: 'Running & Cardio',
+        subtitle: 'Registro de running, fondos semanales, ritmo por km e intervalos HIIT',
         badge: 'Vista',
         icon: 'directions_run',
         action: () => {
@@ -247,10 +247,10 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
       {
         id: 'ex-6',
         category: 'ejercicio',
-        title: 'Protocolo Zona 2 (Bicicleta Estática)',
-        subtitle: '45 minutos continuos a 130-138 ppm · Oxidación lipídica mitocondrial',
-        badge: 'Cardio',
-        icon: 'directions_bike',
+        title: 'Fondo Largo / Rodaje Semanal',
+        subtitle: 'Control de kilómetros semanales, ritmo medio (min/km) y meta de distancia',
+        badge: 'Running',
+        icon: 'directions_run',
         action: () => {
           navigate('cardio-y-hiit');
           onClose();

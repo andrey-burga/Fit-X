@@ -40,10 +40,9 @@ export const PRIVATE_ROUTE_META: Partial<Record<NavigationPath, PrivateRouteMeta
   'lista-de-compras': { title: 'Lista de Compras', section: 'Nutrición' },
   sustituciones: { title: 'Sustituciones Alimentarias', section: 'Nutrición' },
   'guia-y-ajustes': { title: 'Guía y Reglas Clínicas', section: 'Nutrición' },
-  'planificador-mesociclo': { title: 'Planificador de Mesociclos', section: 'Entrenamiento' },
   'rutina-de-entrenamiento': { title: 'Rutina de Entrenamiento', section: 'Entrenamiento' },
   'registro-de-entrenamiento': { title: 'Registro de Entrenamiento', section: 'Entrenamiento' },
-  'cardio-y-hiit': { title: 'Cardio y HIIT', section: 'Entrenamiento' },
+  'cardio-y-hiit': { title: 'Running & Cardio', section: 'Entrenamiento' },
   'progreso-del-entrenamiento': { title: 'Progreso del Entrenamiento', section: 'Entrenamiento' },
   'admin-usuarios': { title: 'Gestión de Usuarios', section: 'Administración' },
 };

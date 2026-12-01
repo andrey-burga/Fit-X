@@ -393,11 +393,18 @@ export interface CardioSessionRecord {
   date: string; // YYYY-MM-DD
   title: string;
   protocolType: 'zone2' | 'hiit' | 'tempo' | 'recovery';
+  modality?: 'running' | 'walk' | 'hiit';
+  sessionType?: string;
+  distanceKm?: number;
   durationMinutes: number;
+  durationSeconds?: number;
+  paceSecPerKm?: number;
+  rpe?: number;
+  rounds?: number;
   avgHeartRate?: number;
   maxHeartRate?: number;
   zone2Minutes?: number;
-  caloriesBurned: number;
+  caloriesBurned?: number;
   notes?: string;
 }
 

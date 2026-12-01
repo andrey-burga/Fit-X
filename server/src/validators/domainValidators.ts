@@ -259,8 +259,36 @@ export function validateCardioPayload(payload: Record<string, unknown>): void {
   if (!isNonEmptyString(payload.date, 40) || !/^\d{4}-\d{2}-\d{2}/.test(payload.date)) {
     throw new DomainValidationError('INVALID_CARDIO', 'Cardio date (YYYY-MM-DD) is required.');
   }
-  if (!isFiniteNumber(payload.durationMinutes, 1, 600)) {
-    throw new DomainValidationError('INVALID_CARDIO', 'durationMinutes must be in [1, 600].');
+  const hasDurationSeconds = payload.durationSeconds !== undefined && isFiniteNumber(payload.durationSeconds, 10, 36000);
+  if (payload.durationMinutes === undefined && !hasDurationSeconds) {
+    throw new DomainValidationError('INVALID_CARDIO', 'durationMinutes or durationSeconds is required.');
+  }
+  if (payload.durationMinutes !== undefined && !isFiniteNumber(payload.durationMinutes, 0.1, 600)) {
+    throw new DomainValidationError('INVALID_CARDIO', 'durationMinutes must be in [0.1, 600].');
+  }
+  if (payload.durationSeconds !== undefined && !isFiniteNumber(payload.durationSeconds, 10, 36000)) {
+    throw new DomainValidationError('INVALID_CARDIO', 'durationSeconds must be in [10, 36000].');
+  }
+  if (payload.distanceKm !== undefined && !isFiniteNumber(payload.distanceKm, 0, 300)) {
+    throw new DomainValidationError('INVALID_CARDIO', 'distanceKm must be in [0, 300].');
+  }
+  if (payload.paceSecPerKm !== undefined && !isFiniteNumber(payload.paceSecPerKm, 60, 2400)) {
+    throw new DomainValidationError('INVALID_CARDIO', 'paceSecPerKm must be in [60, 2400].');
+  }
+  if (payload.rpe !== undefined && !isFiniteNumber(payload.rpe, 1, 10)) {
+    throw new DomainValidationError('INVALID_CARDIO', 'rpe must be in [1, 10].');
+  }
+  if (payload.rounds !== undefined && !isFiniteNumber(payload.rounds, 1, 200)) {
+    throw new DomainValidationError('INVALID_CARDIO', 'rounds must be in [1, 200].');
+  }
+  if (payload.modality !== undefined && !['running', 'walk', 'hiit'].includes(String(payload.modality))) {
+    throw new DomainValidationError('INVALID_CARDIO', 'modality must be running, walk, or hiit.');
+  }
+  if (payload.sessionType !== undefined && typeof payload.sessionType === 'string' && payload.sessionType.length > 60) {
+    throw new DomainValidationError('INVALID_CARDIO', 'sessionType exceeds maximum length.');
+  }
+  if (payload.notes !== undefined && typeof payload.notes === 'string' && payload.notes.length > 1000) {
+    throw new DomainValidationError('INVALID_CARDIO', 'notes exceeds maximum length.');
   }
   const avgHr = payload.avgHeartRate ?? payload.avgHr;
   if (avgHr !== undefined && !isFiniteNumber(avgHr, 35, 240)) {
@@ -279,6 +307,7 @@ export function validateCardioPayload(payload: Record<string, unknown>): void {
   if (payload.caloriesBurned !== undefined && !isFiniteNumber(payload.caloriesBurned, 0, 10000)) {
     throw new DomainValidationError('INVALID_CARDIO', 'caloriesBurned must be in [0, 10000].');
   }
+  assertPayloadSizeBudget(payload);
 }
 
 export function validateNotificationPayload(payload: Record<string, unknown>): void {

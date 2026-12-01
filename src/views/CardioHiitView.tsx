@@ -1,727 +1,1128 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { CardioModality, CardioSession, RunningSessionType } from '../types';
 
-interface CardioProtocol {
-  id: string;
-  title: string;
-  type: 'z2' | 'hiit';
-  badge: string;
-  icon: string;
-  desc: string;
-  duration: string;
-  durationMinutes: number;
-  intensity: string;
-  targetHr: string;
-  defaultAvgHr: number;
-  defaultMaxHr: number;
-  defaultZone2Minutes: number;
-  defaultCalories: number;
-}
+type HistoryFilter = 'all' | 'running' | 'walk' | 'hiit';
 
-const PROTOCOLS: CardioProtocol[] = [
-  {
-    id: 'p1',
-    title: 'Caminadora Inclinada Z2',
-    type: 'z2',
-    badge: 'Bajo impacto',
-    icon: 'directions_walk',
-    desc: 'Trabajo aeróbico sostenido en Zona 2 para capacidad oxidativa sin impacto articular excesivo.',
-    duration: '45 min continuos',
-    durationMinutes: 45,
-    intensity: '12% inclinación · 4.8 km/h',
-    targetHr: '125 - 140 bpm',
-    defaultAvgHr: 134,
-    defaultMaxHr: 140,
-    defaultZone2Minutes: 42,
-    defaultCalories: 360,
-  },
-  {
-    id: 'p2',
-    title: 'HIIT Bicicleta de Aire (SIT)',
-    type: 'hiit',
-    badge: 'Alta intensidad',
-    icon: 'pedal_bike',
-    desc: 'Intervalos cortos de sprint con recuperación amplia para estímulo anaeróbico puntual.',
-    duration: '10 rondas (20s / 40s)',
-    durationMinutes: 20,
-    intensity: 'Esfuerzo máximo en sprints',
-    targetHr: '168 - 184 bpm (Z5)',
-    defaultAvgHr: 158,
-    defaultMaxHr: 179,
-    defaultZone2Minutes: 4,
-    defaultCalories: 240,
-  },
-  {
-    id: 'p3',
-    title: 'Remo Ergómetro Zona 2',
-    type: 'z2',
-    badge: 'Cuerpo completo',
-    icon: 'rowing',
-    desc: 'Resistencia aeróbica continua de bajo impacto articular en tobillo y rodilla.',
-    duration: '30 min continuos',
-    durationMinutes: 30,
-    intensity: 'Ritmo constante · 22 ppm',
-    targetHr: '126 - 138 bpm (Z2)',
-    defaultAvgHr: 131,
-    defaultMaxHr: 138,
-    defaultZone2Minutes: 27,
-    defaultCalories: 275,
-  },
-  {
-    id: 'p4',
-    title: 'Sprints en Pista 100 m',
-    type: 'hiit',
-    badge: 'Potencia anaeróbica',
-    icon: 'sprint',
-    desc: 'Series breves de aceleración con pausa completa entre repeticiones.',
-    duration: '6 series × 100 m',
-    durationMinutes: 25,
-    intensity: '90s descanso entre series',
-    targetHr: 'Esfuerzo submáximo',
-    defaultAvgHr: 149,
-    defaultMaxHr: 176,
-    defaultZone2Minutes: 6,
-    defaultCalories: 220,
-  },
+const RUNNING_TYPE_OPTIONS: Array<{ value: RunningSessionType; label: string }> = [
+  { value: 'fondo_largo', label: 'Fondo largo' },
+  { value: 'rodaje_suave', label: 'Rodaje suave' },
+  { value: 'tempo', label: 'Ritmo / Tempo' },
+  { value: 'series', label: 'Series' },
 ];
 
-export const CardioHiitView: React.FC = () => {
-  const { showToast, cardioSessions, addCardioSession, biometrics } = useApp();
-  const [activeProtocolFilter, setActiveProtocolFilter] = useState<'all' | 'z2' | 'hiit'>('all');
-  const [historyFilter, setHistoryFilter] = useState<'all' | 'z2' | 'hiit'>('all');
-  const [showZoneConfig, setShowZoneConfig] = useState(false);
-  const [showManualForm, setShowManualForm] = useState(false);
+const SESSION_TYPE_LABELS: Record<RunningSessionType, string> = {
+  fondo_largo: 'Fondo largo',
+  rodaje_suave: 'Rodaje suave',
+  tempo: 'Ritmo / Tempo',
+  series: 'Series',
+  caminata: 'Caminata / Recuperación',
+  hiit: 'HIIT / Intervalos',
+};
 
-  // Karvonen inputs anchored on athlete age
-  const [restingHr, setRestingHr] = useState<number>(56);
-  const maxHr = Math.max(150, Math.round(208 - 0.7 * (biometrics.age || 30)));
-  const hrReserve = Math.max(60, maxHr - restingHr);
+const MODALITY_LABELS: Record<CardioModality, string> = {
+  running: 'Running / Fondo',
+  walk: 'Caminata / Recuperación',
+  hiit: 'HIIT / Intervalos',
+};
 
-  const zones = useMemo(() => {
-    const calcRange = (lowPct: number, highPct: number) => ({
-      min: Math.round(restingHr + hrReserve * lowPct),
-      max: Math.round(restingHr + hrReserve * highPct),
-    });
-    return {
-      z1: { ...calcRange(0.5, 0.6), label: 'Z1 · Recuperación', pct: '50 - 60%', desc: 'Movilidad aeróbica ligera y recuperación activa.' },
-      z2: { ...calcRange(0.6, 0.72), label: 'Z2 · Base Aeróbica', pct: '60 - 72%', desc: 'Base aeróbica sostenible compatible con bloques de fuerza.' },
-      z3: { ...calcRange(0.72, 0.82), label: 'Z3 · Tempo', pct: '72 - 82%', desc: 'Esfuerzo aeróbico moderado-alto.' },
-      z4: { ...calcRange(0.82, 0.9), label: 'Z4 · Umbral', pct: '82 - 90%', desc: 'Trabajo sostenido cercano al umbral anaeróbico.' },
-      z5: { ...calcRange(0.9, 1.0), label: 'Z5 · Máximo', pct: '90 - 100%', desc: 'Intervalos breves de alta intensidad (HIIT / SIT).' },
-    };
-  }, [restingHr, hrReserve]);
+function getTodayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
-  // Manual cardio entry state
-  const [formTitle, setFormTitle] = useState('Caminadora Inclinada Z2');
-  const [formDetails, setFormDetails] = useState('12% inclinación · 4.8 km/h');
-  const [formDuration, setFormDuration] = useState<number>(45);
-  const [formAvgHr, setFormAvgHr] = useState<number>(134);
-  const [formMaxHr, setFormMaxHr] = useState<number>(140);
-  const [formZone2Min, setFormZone2Min] = useState<number>(42);
-  const [formCalories, setFormCalories] = useState<number>(360);
-  const [isSaving, setIsSaving] = useState(false);
+function getMondayIsoOfCurrentWeek(): string {
+  const now = new Date();
+  const day = now.getDay();
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMonday);
+  const y = monday.getFullYear();
+  const m = String(monday.getMonth() + 1).padStart(2, '0');
+  const d = String(monday.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
-  const metrics = useMemo(() => {
-    const totalZone2Min = cardioSessions.reduce((acc, s) => acc + (s.zone2Minutes || 0), 0);
-    const totalCalories = cardioSessions.reduce((acc, s) => acc + (s.caloriesBurned || 0), 0);
-    const totalMinutes = cardioSessions.reduce((acc, s) => acc + (s.durationMinutes || 0), 0);
-    const hiitCount = cardioSessions.filter(s => s.zone2Percentage === 0 || s.title.toLowerCase().includes('hiit') || s.title.toLowerCase().includes('sprint')).length;
-    const z2Goal = 150;
-    const z2ProgressPct = Math.min(100, Math.round((totalZone2Min / z2Goal) * 100));
+function getSundayIsoOfCurrentWeek(): string {
+  const now = new Date();
+  const day = now.getDay();
+  const diffToSunday = day === 0 ? 0 : 7 - day;
+  const sunday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToSunday);
+  const y = sunday.getFullYear();
+  const m = String(sunday.getMonth() + 1).padStart(2, '0');
+  const d = String(sunday.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
-    return {
-      totalZone2Min: Math.round(totalZone2Min),
-      z2Goal,
-      z2ProgressPct,
-      hiitCount,
-      totalCalories: Math.round(totalCalories),
-      totalMinutes: Math.round(totalMinutes),
-      sessionsCount: cardioSessions.length,
-    };
-  }, [cardioSessions]);
+function formatPace(paceSecPerKm?: number): string {
+  if (!paceSecPerKm || !Number.isFinite(paceSecPerKm) || paceSecPerKm <= 0) {
+    return '—';
+  }
+  const rounded = Math.round(paceSecPerKm);
+  const mins = Math.floor(rounded / 60);
+  const secs = rounded % 60;
+  return `${mins}:${String(secs).padStart(2, '0')} min/km`;
+}
 
-  const filteredProtocols = PROTOCOLS.filter(p => {
-    if (activeProtocolFilter === 'all') return true;
-    return p.type === activeProtocolFilter;
+function formatDuration(totalSeconds?: number, fallbackMinutes?: number): string {
+  const secsTotal =
+    typeof totalSeconds === 'number' && Number.isFinite(totalSeconds) && totalSeconds > 0
+      ? Math.round(totalSeconds)
+      : Math.max(0, Math.round((fallbackMinutes || 0) * 60));
+
+  if (secsTotal <= 0) return '0 min';
+
+  const hours = Math.floor(secsTotal / 3600);
+  const mins = Math.floor((secsTotal % 3600) / 60);
+  const secs = secsTotal % 60;
+
+  if (hours > 0) {
+    return `${hours}h ${String(mins).padStart(2, '0')}m`;
+  }
+  if (secs > 0) {
+    return `${mins}:${String(secs).padStart(2, '0')} min`;
+  }
+  return `${mins} min`;
+}
+
+function formatDisplayDate(isoDate: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate;
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dateObj = new Date(y, m - 1, d);
+  return dateObj.toLocaleDateString('es-CO', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
   });
+}
 
-  const filteredHistory = useMemo(() => {
-    return cardioSessions.filter(s => {
+function getRpeDescriptor(rpe: number): string {
+  if (rpe <= 3) return 'Suave / Recuperación';
+  if (rpe <= 5) return 'Moderado / Controlado';
+  if (rpe <= 7) return 'Exigente / Sostenido';
+  if (rpe <= 9) return 'Muy intenso';
+  return 'Esfuerzo máximo';
+}
+
+function resolveSessionModality(session: CardioSession): CardioModality {
+  if (session.modality === 'running' || session.modality === 'walk' || session.modality === 'hiit') {
+    return session.modality;
+  }
+  const lower = `${session.title} ${session.details || ''}`.toLowerCase();
+  if (lower.includes('hiit') || lower.includes('interval')) return 'hiit';
+  if (lower.includes('caminat') || lower.includes('recuper')) return 'walk';
+  return 'running';
+}
+
+function resolveSessionTypeLabel(session: CardioSession): string {
+  if (session.sessionType && SESSION_TYPE_LABELS[session.sessionType]) {
+    return SESSION_TYPE_LABELS[session.sessionType];
+  }
+  return session.title || MODALITY_LABELS[resolveSessionModality(session)];
+}
+
+export const CardioHiitView: React.FC = () => {
+  const {
+    cardioSessions,
+    addCardioSession,
+    updateCardioSession,
+    deleteCardioSession,
+    athletePreferences,
+    updateAthletePreferences,
+    showToast,
+  } = useApp();
+
+  const loggerRef = useRef<HTMLDivElement | null>(null);
+
+  // Form state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [modality, setModality] = useState<CardioModality>('running');
+  const [date, setDate] = useState<string>(getTodayIsoDate());
+  const [runningType, setRunningType] = useState<RunningSessionType>('fondo_largo');
+  const [distanceInput, setDistanceInput] = useState<string>('10');
+  const [minutesInput, setMinutesInput] = useState<string>('52');
+  const [secondsInput, setSecondsInput] = useState<string>('00');
+  const [roundsInput, setRoundsInput] = useState<string>('10');
+  const [rpe, setRpe] = useState<number>(6);
+  const [notes, setNotes] = useState<string>('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+
+  // Editable long-run goal state
+  const storedGoal = athletePreferences.longRunGoalKm && athletePreferences.longRunGoalKm > 0
+    ? athletePreferences.longRunGoalKm
+    : 24;
+  const [isEditingGoal, setIsEditingGoal] = useState<boolean>(false);
+  const [goalDraft, setGoalDraft] = useState<string>(String(storedGoal));
+  const [isSavingGoal, setIsSavingGoal] = useState<boolean>(false);
+
+  // History filter & inline delete confirmation
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isEditingGoal) {
+      setGoalDraft(String(storedGoal));
+    }
+  }, [storedGoal, isEditingGoal]);
+
+  // Live pace calculation
+  const liveMetrics = useMemo(() => {
+    const mins = Math.max(0, parseInt(minutesInput || '0', 10) || 0);
+    const secs = Math.max(0, Math.min(59, parseInt(secondsInput || '0', 10) || 0));
+    const totalSeconds = mins * 60 + secs;
+    const dist = parseFloat(distanceInput.replace(',', '.'));
+    const validDist = Number.isFinite(dist) && dist > 0 ? dist : 0;
+
+    if (modality === 'hiit' || totalSeconds <= 0 || validDist <= 0) {
+      return {
+        totalSeconds,
+        validDist,
+        paceSecPerKm: undefined as number | undefined,
+        speedKmh: undefined as number | undefined,
+      };
+    }
+
+    const paceSecPerKm = Math.round(totalSeconds / validDist);
+    const speedKmh = validDist / (totalSeconds / 3600);
+    return { totalSeconds, validDist, paceSecPerKm, speedKmh };
+  }, [distanceInput, minutesInput, secondsInput, modality]);
+
+  // KPIs grounded strictly on saved cardioSessions
+  const kpis = useMemo(() => {
+    const weekStart = getMondayIsoOfCurrentWeek();
+    const weekEnd = getSundayIsoOfCurrentWeek();
+    const currentMonthPrefix = getTodayIsoDate().slice(0, 7);
+
+    let weekKm = 0;
+    let monthKm = 0;
+    let longestRunKm = 0;
+    let longestRunMeta = 'Sin fondos registrados';
+
+    const runningWithPace: Array<{ date: string; distanceKm: number; totalSec: number }> = [];
+
+    for (const s of cardioSessions) {
+      const sMod = resolveSessionModality(s);
+      const dist = typeof s.distanceKm === 'number' && Number.isFinite(s.distanceKm) && s.distanceKm > 0
+        ? s.distanceKm
+        : 0;
+      const secs =
+        typeof s.durationSeconds === 'number' && Number.isFinite(s.durationSeconds) && s.durationSeconds > 0
+          ? s.durationSeconds
+          : Math.round((s.durationMinutes || 0) * 60);
+
+      if (dist > 0) {
+        if (s.date >= weekStart && s.date <= weekEnd) {
+          weekKm += dist;
+        }
+        if (s.date.startsWith(currentMonthPrefix)) {
+          monthKm += dist;
+        }
+        if (sMod === 'running' && dist > longestRunKm) {
+          longestRunKm = dist;
+          longestRunMeta = `${resolveSessionTypeLabel(s)} · ${formatDisplayDate(s.date)}`;
+        }
+        if (sMod === 'running' && secs > 0) {
+          runningWithPace.push({ date: s.date, distanceKm: dist, totalSec: secs });
+        }
+      }
+    }
+
+    runningWithPace.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    const recentRuns = runningWithPace.slice(0, 8);
+    const recentDist = recentRuns.reduce((sum, r) => sum + r.distanceKm, 0);
+    const recentSec = recentRuns.reduce((sum, r) => sum + r.totalSec, 0);
+    const avgPaceSecPerKm = recentDist > 0 ? Math.round(recentSec / recentDist) : undefined;
+
+    const goalPct = storedGoal > 0 ? Math.min(100, Math.round((longestRunKm / storedGoal) * 100)) : 0;
+    const remainingToGoalKm = Math.max(0, Number((storedGoal - longestRunKm).toFixed(1)));
+
+    return {
+      weekKm: Number(weekKm.toFixed(1)),
+      monthKm: Number(monthKm.toFixed(1)),
+      longestRunKm: Number(longestRunKm.toFixed(1)),
+      longestRunMeta,
+      avgPaceSecPerKm,
+      recentRunsCount: recentRuns.length,
+      goalPct,
+      remainingToGoalKm,
+    };
+  }, [cardioSessions, storedGoal]);
+
+  // Sorted & filtered history
+  const sortedHistory = useMemo(() => {
+    const filtered = cardioSessions.filter(s => {
       if (historyFilter === 'all') return true;
-      const isHiit = s.zone2Percentage === 0 || s.title.toLowerCase().includes('hiit') || s.title.toLowerCase().includes('sprint');
-      return historyFilter === 'hiit' ? isHiit : !isHiit;
+      return resolveSessionModality(s) === historyFilter;
     });
+    return [...filtered].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   }, [cardioSessions, historyFilter]);
 
-  const handleLoadProtocol = (protocol: CardioProtocol) => {
-    setFormTitle(protocol.title);
-    setFormDetails(protocol.intensity);
-    setFormDuration(protocol.durationMinutes);
-    setFormAvgHr(protocol.defaultAvgHr);
-    setFormMaxHr(protocol.defaultMaxHr);
-    setFormZone2Min(protocol.defaultZone2Minutes);
-    setFormCalories(protocol.defaultCalories);
-    setShowManualForm(true);
-    showToast(`Protocolo cargado en el formulario: ${protocol.title}`);
+  const resetForm = (keepDate = true) => {
+    setEditingId(null);
+    setModality('running');
+    if (!keepDate) setDate(getTodayIsoDate());
+    setRunningType('fondo_largo');
+    setDistanceInput('10');
+    setMinutesInput('52');
+    setSecondsInput('00');
+    setRoundsInput('10');
+    setRpe(6);
+    setNotes('');
+    setFormError(null);
   };
 
-  const handleSaveManualSession = async (e: React.FormEvent) => {
+  const handleStartEdit = (session: CardioSession) => {
+    const mod = resolveSessionModality(session);
+    const totalSecs =
+      typeof session.durationSeconds === 'number' && session.durationSeconds > 0
+        ? Math.round(session.durationSeconds)
+        : Math.max(60, Math.round((session.durationMinutes || 1) * 60));
+    const mins = Math.floor(totalSecs / 60);
+    const secs = totalSecs % 60;
+
+    setEditingId(session.id);
+    setModality(mod);
+    setDate(/^\d{4}-\d{2}-\d{2}$/.test(session.date) ? session.date : getTodayIsoDate());
+    if (mod === 'running') {
+      const validType: RunningSessionType =
+        session.sessionType === 'fondo_largo' ||
+        session.sessionType === 'rodaje_suave' ||
+        session.sessionType === 'tempo' ||
+        session.sessionType === 'series'
+          ? session.sessionType
+          : 'rodaje_suave';
+      setRunningType(validType);
+    }
+    setDistanceInput(session.distanceKm !== undefined ? String(session.distanceKm) : '');
+    setMinutesInput(String(mins));
+    setSecondsInput(String(secs).padStart(2, '0'));
+    setRoundsInput(session.rounds !== undefined ? String(session.rounds) : '10');
+    setRpe(typeof session.rpe === 'number' ? session.rpe : 6);
+    setNotes(session.notes || (session.details !== 'Sin notas registradas' ? session.details : '') || '');
+    setFormError(null);
+    loggerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formTitle.trim() || formDuration <= 0) {
-      showToast('Ingresa un nombre y duración válidos para la sesión', 'warning');
+    setFormError(null);
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      setFormError('Selecciona una fecha válida.');
       return;
     }
-    setIsSaving(true);
+
+    const mins = parseInt(minutesInput || '0', 10);
+    const secs = parseInt(secondsInput || '0', 10);
+    if (!Number.isFinite(mins) || mins < 0 || !Number.isFinite(secs) || secs < 0 || secs > 59) {
+      setFormError('Ingresa una duración válida (minutos y segundos entre 0 y 59).');
+      return;
+    }
+
+    const totalSeconds = mins * 60 + secs;
+    if (totalSeconds < 10 || totalSeconds > 36000) {
+      setFormError('La duración total debe estar entre 10 segundos y 10 horas.');
+      return;
+    }
+
+    const durationMinutes = Number(Math.max(0.1, totalSeconds / 60).toFixed(2));
+    const trimmedNotes = notes.trim();
+
+    let sessionPayload: Omit<CardioSession, 'id'>;
+
+    if (modality === 'hiit') {
+      const rounds = parseInt(roundsInput || '0', 10);
+      if (!Number.isFinite(rounds) || rounds < 1 || rounds > 200) {
+        setFormError('Ingresa entre 1 y 200 rondas o intervalos.');
+        return;
+      }
+      sessionPayload = {
+        date,
+        title: `HIIT · ${rounds} rondas`,
+        details: trimmedNotes || `${rounds} rondas de intervalos`,
+        modality: 'hiit',
+        sessionType: 'hiit',
+        durationMinutes,
+        durationSeconds: totalSeconds,
+        rounds,
+        rpe,
+        notes: trimmedNotes || undefined,
+      };
+    } else {
+      const dist = parseFloat(distanceInput.replace(',', '.'));
+      if (!Number.isFinite(dist) || dist <= 0 || dist > 300) {
+        setFormError('Ingresa una distancia mayor a 0 km (máximo 300 km).');
+        return;
+      }
+      const cleanDist = Number(dist.toFixed(2));
+      const paceSecPerKm = Math.round(totalSeconds / cleanDist);
+      const chosenType: RunningSessionType = modality === 'walk' ? 'caminata' : runningType;
+      const typeLabel = SESSION_TYPE_LABELS[chosenType];
+
+      sessionPayload = {
+        date,
+        title: typeLabel,
+        details: trimmedNotes || `${cleanDist} km · ${formatPace(paceSecPerKm)}`,
+        modality,
+        sessionType: chosenType,
+        distanceKm: cleanDist,
+        durationMinutes,
+        durationSeconds: totalSeconds,
+        paceSecPerKm,
+        rpe,
+        notes: trimmedNotes || undefined,
+      };
+    }
+
+    setIsSubmitting(true);
     try {
-      const z2Pct = formDuration > 0 ? Math.min(100, Math.round((formZone2Min / formDuration) * 100)) : 0;
-      await addCardioSession({
-        date: 'Hoy, ' + new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
-        title: formTitle.trim(),
-        details: formDetails.trim() || 'Registro manual',
-        durationMinutes: Number(formDuration),
-        avgHr: Number(formAvgHr),
-        maxHr: Number(formMaxHr),
-        zone2Minutes: Number(formZone2Min),
-        zone2Percentage: z2Pct,
-        caloriesBurned: Number(formCalories),
-        device: 'Registro manual',
-      });
-      setShowManualForm(false);
+      if (editingId) {
+        await updateCardioSession(editingId, sessionPayload);
+      } else {
+        await addCardioSession(sessionPayload);
+      }
+      resetForm(true);
     } finally {
-      setIsSaving(false);
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSaveGoal = async () => {
+    const parsed = parseFloat(goalDraft.replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 250) {
+      showToast('La meta debe estar entre 1 y 250 km', 'warning');
+      return;
+    }
+    const cleanGoal = Number(parsed.toFixed(1));
+    setIsSavingGoal(true);
+    const res = await updateAthletePreferences({ longRunGoalKm: cleanGoal }, { silent: true });
+    setIsSavingGoal(false);
+    if (res.success) {
+      setIsEditingGoal(false);
+      showToast(`Meta de fondo largo actualizada a ${cleanGoal} km`);
+    } else {
+      showToast(res.error || 'No se pudo guardar la meta', 'warning');
     }
   };
 
   return (
-    <div className="p-4 sm:p-gutter-desktop max-w-[1440px] mx-auto w-full flex flex-col gap-space-xl animate-in fade-in duration-150">
+    <div className="space-y-6 pb-8">
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-space-lg">
-        <div className="space-y-space-xs max-w-3xl">
-          <div className="flex flex-wrap items-center gap-space-sm mb-space-xs">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed/30 text-on-primary-fixed-variant font-label-sm text-label-sm uppercase tracking-wider font-semibold">
-              Zona 2 y Acondicionamiento · Z1–Z5
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-container-low text-on-surface-variant font-label-sm text-label-sm">
-              <span className="material-symbols-outlined text-sm text-primary">edit_note</span>
-              <span>Registro manual (sin sensor conectado)</span>
-            </span>
-          </div>
-          <h1 className="font-headline-lg text-headline-lg text-on-surface font-bold tracking-tight">
-            Cardio, Resistencia y Protocolos HIIT
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-outline-variant/40 pb-4">
+        <div>
+          <p className="font-label-sm text-label-sm uppercase tracking-wider text-primary font-semibold mb-1">
+            Entrenamiento
+          </p>
+          <h1 className="font-headline-lg text-2xl sm:text-3xl font-bold tracking-tight text-on-surface">
+            Running &amp; Cardio
           </h1>
-          <p className="font-body-md text-body-md text-on-surface-variant max-w-2xl">
-            Planificación de zonas de frecuencia cardíaca (Z1–Z5), control de volumen aeróbico semanal y registro manual de sesiones cardiovasculares.
+          <p className="text-sm text-on-surface-variant mt-1 max-w-2xl">
+            Control semanal de kilómetros, cálculo automático de ritmo por kilómetro, progreso de fondo largo y acondicionamiento HIIT.
+          </p>
+        </div>
+      </header>
+
+      {/* 4 KPI Cards */}
+      <section aria-label="Resumen de rendimiento" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        {/* KPI 1: Km esta semana */}
+        <div className="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-on-surface-variant">
+            <span className="text-xs font-semibold uppercase tracking-wider">Km esta semana</span>
+            <span className="material-symbols-outlined text-lg text-primary">directions_run</span>
+          </div>
+          <div className="flex items-baseline gap-1.5">
+            <span className="font-headline-md text-3xl font-bold text-on-surface tabular-nums">
+              {kpis.weekKm.toFixed(1)}
+            </span>
+            <span className="text-sm font-medium text-on-surface-variant">km</span>
+          </div>
+          <p className="text-xs text-on-surface-variant tabular-nums">
+            {kpis.monthKm.toFixed(1)} km acumulados este mes
           </p>
         </div>
 
-        <div className="flex items-center flex-wrap gap-space-sm shrink-0">
-          <button
-            onClick={() => setShowZoneConfig(prev => !prev)}
-            className="flex items-center gap-1.5 px-space-md py-2 rounded-lg bg-surface-container-lowest text-on-surface shadow-xs hover:bg-surface-container transition-colors font-label-md text-label-md font-medium cursor-pointer border border-surface-container/60"
-            type="button"
-          >
-            <span className="material-symbols-outlined text-base text-secondary">tune</span>
-            <span>{showZoneConfig ? 'Ocultar Zonas FC' : 'Configurar Zonas FC'}</span>
-          </button>
-          <button
-            onClick={() => setShowManualForm(prev => !prev)}
-            className="flex items-center gap-1.5 px-space-md py-2 rounded-lg bg-primary hover:bg-primary-container text-on-primary shadow-sm transition-all font-label-md text-label-md font-medium cursor-pointer"
-            type="button"
-          >
-            <span className="material-symbols-outlined text-base">{showManualForm ? 'close' : 'add'}</span>
-            <span>{showManualForm ? 'Cerrar formulario' : 'Registrar sesión'}</span>
-          </button>
+        {/* KPI 2: Fondo más largo */}
+        <div className="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-on-surface-variant">
+            <span className="text-xs font-semibold uppercase tracking-wider">Fondo más largo</span>
+            <span className="material-symbols-outlined text-lg text-primary">flag</span>
+          </div>
+          <div className="flex items-baseline gap-1.5">
+            <span className="font-headline-md text-3xl font-bold text-on-surface tabular-nums">
+              {kpis.longestRunKm > 0 ? kpis.longestRunKm.toFixed(1) : '0.0'}
+            </span>
+            <span className="text-sm font-medium text-on-surface-variant">km</span>
+          </div>
+          <p className="text-xs text-on-surface-variant truncate">{kpis.longestRunMeta}</p>
         </div>
-      </div>
 
-      {/* Interactive Karvonen Zone Configurator */}
-      {showZoneConfig && (
-        <section className="bg-surface-container-low rounded-xl p-space-md border border-primary/20 flex flex-col sm:flex-row sm:items-center justify-between gap-space-md">
-          <div className="flex flex-col gap-1">
-            <h2 className="font-headline-sm text-sm font-bold text-on-surface">
-              Ajuste de Zonas por Fórmula de Karvonen
-            </h2>
-            <p className="text-xs text-on-surface-variant">
-              Edad tomada de tu perfil biométrico ({biometrics.age || 30} años · FC Máx estimada: {maxHr} bpm). Ajusta tu FC en reposo:
-            </p>
+        {/* KPI 3: Ritmo medio reciente */}
+        <div className="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-on-surface-variant">
+            <span className="text-xs font-semibold uppercase tracking-wider">Ritmo medio reciente</span>
+            <span className="material-symbols-outlined text-lg text-primary">speed</span>
           </div>
-          <div className="flex items-center gap-3">
-            <label htmlFor="resting-hr-input" className="text-xs font-semibold text-on-surface">
-              FC Reposo (bpm):
-            </label>
-            <input
-              id="resting-hr-input"
-              type="number"
-              min={35}
-              max={100}
-              value={restingHr}
-              onChange={e => setRestingHr(Math.max(35, Math.min(100, Number(e.target.value) || 56)))}
-              className="w-20 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant text-sm font-mono font-bold text-on-surface"
-            />
+          <div className="flex items-baseline gap-1.5">
+            <span className="font-headline-md text-3xl font-bold text-on-surface tabular-nums">
+              {kpis.avgPaceSecPerKm ? formatPace(kpis.avgPaceSecPerKm).replace(' min/km', '') : '—'}
+            </span>
+            {kpis.avgPaceSecPerKm && (
+              <span className="text-sm font-medium text-on-surface-variant">min/km</span>
+            )}
           </div>
-        </section>
-      )}
+          <p className="text-xs text-on-surface-variant">
+            {kpis.recentRunsCount > 0
+              ? `Promedio de tus últimas ${kpis.recentRunsCount} salidas`
+              : 'Registra una salida para ver tu ritmo'}
+          </p>
+        </div>
 
-      {/* Manual Cardio Session Logger */}
-      {showManualForm && (
-        <form
-          onSubmit={handleSaveManualSession}
-          className="bg-surface-container-lowest rounded-xl p-space-lg shadow-xs border border-primary/25 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-space-md"
+        {/* KPI 4: Meta de fondo largo (editable) */}
+        <div className="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">
+              Meta de fondo largo
+            </span>
+            {!isEditingGoal && (
+              <button
+                type="button"
+                onClick={() => {
+                  setGoalDraft(String(storedGoal));
+                  setIsEditingGoal(true);
+                }}
+                className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+              >
+                Editar
+              </button>
+            )}
+          </div>
+
+          {isEditingGoal ? (
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  step="0.5"
+                  min="1"
+                  max="250"
+                  value={goalDraft}
+                  onChange={e => setGoalDraft(e.target.value)}
+                  aria-label="Meta de fondo largo en kilómetros"
+                  className="w-24 px-2.5 py-1.5 text-sm font-semibold rounded-lg border border-outline-variant bg-surface text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                />
+                <span className="text-xs text-on-surface-variant font-medium">km</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSavingGoal}
+                  onClick={handleSaveGoal}
+                  className="px-2.5 py-1 rounded-lg bg-primary text-on-primary text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingGoal ? 'Guardando...' : 'Guardar'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsEditingGoal(false)}
+                  className="px-2.5 py-1 rounded-lg bg-surface-container text-on-surface-variant text-xs font-medium cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="font-headline-md text-3xl font-bold text-on-surface tabular-nums">
+                    {storedGoal}
+                  </span>
+                  <span className="text-sm font-medium text-on-surface-variant">km objetivo</span>
+                </div>
+                <span className="text-xs font-semibold text-primary tabular-nums">{kpis.goalPct}%</span>
+              </div>
+              <div className="w-full h-2 bg-surface-container rounded-md overflow-hidden">
+                <div
+                  className="h-full bg-primary transition-all duration-300"
+                  style={{ width: `${kpis.goalPct}%` }}
+                />
+              </div>
+              <p className="text-xs text-on-surface-variant tabular-nums">
+                {kpis.remainingToGoalKm <= 0
+                  ? 'Meta alcanzada en tu fondo más largo'
+                  : `Faltan ${kpis.remainingToGoalKm.toFixed(1)} km para tu objetivo`}
+              </p>
+            </>
+          )}
+        </div>
+      </section>
+
+      {/* Quick Logger + Weekly Summary Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Quick Logger Form */}
+        <section
+          ref={loggerRef}
+          id="quick-logger-card"
+          className="lg:col-span-5 bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-5 space-y-4"
         >
-          <div className="sm:col-span-2 lg:col-span-4 flex items-center justify-between border-b border-surface-container/60 pb-2">
-            <h2 className="font-headline-sm text-base font-bold text-on-surface">
-              Registrar Sesión Cardiovascular
-            </h2>
-            <span className="text-xs text-on-surface-variant">Se guarda en tu historial de cardio</span>
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-title-md text-lg font-bold text-on-surface">
+                {editingId ? 'Editar sesión registrada' : 'Registrar sesión'}
+              </h2>
+              <p className="text-xs text-on-surface-variant mt-0.5">
+                {editingId
+                  ? 'Actualiza los datos de tu salida guardada.'
+                  : 'Calcula tu ritmo automáticamente al ingresar distancia y tiempo.'}
+              </p>
+            </div>
+            {editingId && (
+              <button
+                type="button"
+                onClick={() => resetForm(false)}
+                className="px-2.5 py-1.5 rounded-lg bg-surface-container text-xs font-semibold text-on-surface-variant hover:text-on-surface cursor-pointer"
+              >
+                Cancelar edición
+              </button>
+            )}
           </div>
 
-          <label className="flex flex-col gap-1 text-xs">
-            <span className="font-semibold text-on-surface-variant">Modalidad / Título</span>
-            <input
-              type="text"
-              value={formTitle}
-              onChange={e => setFormTitle(e.target.value)}
-              className="px-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-sm text-on-surface"
-              required
-            />
-          </label>
+          {/* Modality Segmented Control */}
+          <div
+            role="tablist"
+            aria-label="Modalidad de sesión"
+            className="grid grid-cols-3 gap-1 p-1 bg-surface-container-low rounded-lg border border-outline-variant/30"
+          >
+            {(
+              [
+                { id: 'running', label: 'Running' },
+                { id: 'walk', label: 'Caminata' },
+                { id: 'hiit', label: 'HIIT' },
+              ] as Array<{ id: CardioModality; label: string }>
+            ).map(tab => {
+              const active = modality === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setModality(tab.id);
+                    setFormError(null);
+                  }}
+                  className={`py-2 px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-primary text-on-primary shadow-xs'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
 
-          <label className="flex flex-col gap-1 text-xs">
-            <span className="font-semibold text-on-surface-variant">Detalles de intensidad</span>
-            <input
-              type="text"
-              value={formDetails}
-              onChange={e => setFormDetails(e.target.value)}
-              className="px-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-sm text-on-surface"
-            />
-          </label>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {/* Fecha & Tipo */}
+            <div className={`grid gap-3 ${modality === 'running' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+              <div>
+                <label htmlFor="cardio-date" className="block text-xs font-semibold text-on-surface-variant mb-1">
+                  Fecha
+                </label>
+                <input
+                  id="cardio-date"
+                  type="date"
+                  value={date}
+                  onChange={e => setDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                />
+              </div>
 
-          <label className="flex flex-col gap-1 text-xs">
-            <span className="font-semibold text-on-surface-variant">Duración (min)</span>
-            <input
-              type="number"
-              min={1}
-              max={300}
-              value={formDuration}
-              onChange={e => setFormDuration(Number(e.target.value) || 0)}
-              className="px-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-sm font-mono text-on-surface"
-              required
-            />
-          </label>
+              {modality === 'running' && (
+                <div>
+                  <label htmlFor="running-type" className="block text-xs font-semibold text-on-surface-variant mb-1">
+                    Tipo de sesión
+                  </label>
+                  <select
+                    id="running-type"
+                    value={runningType}
+                    onChange={e => setRunningType(e.target.value as RunningSessionType)}
+                    className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface focus:outline-none focus:border-primary"
+                  >
+                    {RUNNING_TYPE_OPTIONS.map(opt => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
 
-          <label className="flex flex-col gap-1 text-xs">
-            <span className="font-semibold text-on-surface-variant">Minutos en Zona 2</span>
-            <input
-              type="number"
-              min={0}
-              max={300}
-              value={formZone2Min}
-              onChange={e => setFormZone2Min(Number(e.target.value) || 0)}
-              className="px-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-sm font-mono text-on-surface"
-            />
-          </label>
+            {modality === 'hiit' ? (
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label htmlFor="hiit-minutes" className="block text-xs font-semibold text-on-surface-variant mb-1">
+                    Minutos
+                  </label>
+                  <input
+                    id="hiit-minutes"
+                    type="number"
+                    min="0"
+                    max="600"
+                    value={minutesInput}
+                    onChange={e => setMinutesInput(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="hiit-seconds" className="block text-xs font-semibold text-on-surface-variant mb-1">
+                    Segundos
+                  </label>
+                  <input
+                    id="hiit-seconds"
+                    type="number"
+                    min="0"
+                    max="59"
+                    value={secondsInput}
+                    onChange={e => setSecondsInput(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="hiit-rounds" className="block text-xs font-semibold text-on-surface-variant mb-1">
+                    Rondas
+                  </label>
+                  <input
+                    id="hiit-rounds"
+                    type="number"
+                    min="1"
+                    max="200"
+                    value={roundsInput}
+                    onChange={e => setRoundsInput(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                  />
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label htmlFor="run-distance" className="block text-xs font-semibold text-on-surface-variant mb-1">
+                      Distancia (km)
+                    </label>
+                    <input
+                      id="run-distance"
+                      type="number"
+                      step="0.01"
+                      min="0.1"
+                      max="300"
+                      placeholder="10.0"
+                      value={distanceInput}
+                      onChange={e => setDistanceInput(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm font-semibold text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="run-minutes" className="block text-xs font-semibold text-on-surface-variant mb-1">
+                      Minutos
+                    </label>
+                    <input
+                      id="run-minutes"
+                      type="number"
+                      min="0"
+                      max="600"
+                      value={minutesInput}
+                      onChange={e => setMinutesInput(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="run-seconds" className="block text-xs font-semibold text-on-surface-variant mb-1">
+                      Segundos
+                    </label>
+                    <input
+                      id="run-seconds"
+                      type="number"
+                      min="0"
+                      max="59"
+                      value={secondsInput}
+                      onChange={e => setSecondsInput(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                    />
+                  </div>
+                </div>
 
-          <label className="flex flex-col gap-1 text-xs">
-            <span className="font-semibold text-on-surface-variant">FC Media (bpm)</span>
-            <input
-              type="number"
-              min={60}
-              max={220}
-              value={formAvgHr}
-              onChange={e => setFormAvgHr(Number(e.target.value) || 0)}
-              className="px-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-sm font-mono text-on-surface"
-            />
-          </label>
+                {/* Live Pace Display */}
+                <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-surface-container-low border border-outline-variant/30">
+                  <span className="text-xs font-semibold text-on-surface-variant">Ritmo calculado</span>
+                  <div className="flex items-baseline gap-2 tabular-nums">
+                    <span className="text-base font-bold text-primary">
+                      {liveMetrics.paceSecPerKm ? formatPace(liveMetrics.paceSecPerKm) : 'Ingresa distancia y tiempo'}
+                    </span>
+                    {liveMetrics.speedKmh && liveMetrics.speedKmh > 0 && (
+                      <span className="text-xs text-on-surface-variant">
+                        ({liveMetrics.speedKmh.toFixed(1)} km/h)
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
 
-          <label className="flex flex-col gap-1 text-xs">
-            <span className="font-semibold text-on-surface-variant">FC Pico (bpm)</span>
-            <input
-              type="number"
-              min={60}
-              max={230}
-              value={formMaxHr}
-              onChange={e => setFormMaxHr(Number(e.target.value) || 0)}
-              className="px-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-sm font-mono text-on-surface"
-            />
-          </label>
+            {/* RPE 1–10 */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs font-semibold text-on-surface-variant">Esfuerzo percibido (RPE)</span>
+                <span className="text-xs font-medium text-on-surface tabular-nums">
+                  {rpe}/10 · {getRpeDescriptor(rpe)}
+                </span>
+              </div>
+              <div className="grid grid-cols-10 gap-1">
+                {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(val => {
+                  const selected = rpe === val;
+                  return (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setRpe(val)}
+                      aria-label={`RPE ${val}`}
+                      aria-pressed={selected}
+                      className={`py-1.5 rounded-md text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-primary text-on-primary'
+                          : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container'
+                      }`}
+                    >
+                      {val}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-          <label className="flex flex-col gap-1 text-xs">
-            <span className="font-semibold text-on-surface-variant">Gasto estimado (kcal)</span>
-            <input
-              type="number"
-              min={0}
-              max={3000}
-              value={formCalories}
-              onChange={e => setFormCalories(Number(e.target.value) || 0)}
-              className="px-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-sm font-mono text-on-surface"
-            />
-          </label>
+            {/* Notas */}
+            <div>
+              <label htmlFor="cardio-notes" className="block text-xs font-semibold text-on-surface-variant mb-1">
+                Notas (terreno, hidratación, sensaciones)
+              </label>
+              <textarea
+                id="cardio-notes"
+                rows={2}
+                maxLength={500}
+                value={notes}
+                onChange={e => setNotes(e.target.value)}
+                placeholder={
+                  modality === 'hiit'
+                    ? 'Ej. 10x 30s fuerte / 60s suave en pista o bicicleta...'
+                    : 'Ej. Terreno plano, hidratación cada 5 km, piernas frescas...'
+                }
+                className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:outline-none focus:border-primary resize-none"
+              />
+            </div>
 
-          <div className="flex items-end gap-2">
+            {formError && (
+              <p className="text-xs font-medium text-error bg-error-container/20 px-3 py-2 rounded-lg">
+                {formError}
+              </p>
+            )}
+
             <button
               type="submit"
-              disabled={isSaving}
-              className="w-full py-2 px-4 rounded-lg bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold cursor-pointer disabled:opacity-60"
+              disabled={isSubmitting}
+              className="w-full py-2.5 px-4 rounded-lg bg-primary text-on-primary text-sm font-semibold hover:opacity-95 transition-opacity disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2"
             >
-              {isSaving ? 'Guardando...' : 'Guardar sesión'}
+              <span className="material-symbols-outlined text-lg">
+                {editingId ? 'save' : 'add_circle'}
+              </span>
+              <span>
+                {isSubmitting
+                  ? 'Guardando...'
+                  : editingId
+                    ? 'Guardar cambios'
+                    : 'Guardar sesión'}
+              </span>
             </button>
-          </div>
-        </form>
-      )}
+          </form>
+        </section>
 
-      {/* Section 1: Grounded KPI Banners computed from cardioSessions */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-space-md">
-        <div className="bg-surface-container-lowest rounded-xl p-space-md shadow-xs border border-surface-container/50 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-space-xs">
-              <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">
-                Minutos Zona 2 Registrados
+        {/* Session History */}
+        <section className="lg:col-span-7 bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-title-md text-lg font-bold text-on-surface">Historial de sesiones</h2>
+              <p className="text-xs text-on-surface-variant mt-0.5 tabular-nums">
+                {sortedHistory.length} {sortedHistory.length === 1 ? 'sesión registrada' : 'sesiones registradas'}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 bg-surface-container-low rounded-lg border border-outline-variant/30 self-start sm:self-auto">
+              {(
+                [
+                  { id: 'all', label: 'Todas' },
+                  { id: 'running', label: 'Running' },
+                  { id: 'walk', label: 'Caminata' },
+                  { id: 'hiit', label: 'HIIT' },
+                ] as Array<{ id: HistoryFilter; label: string }>
+              ).map(f => {
+                const active = historyFilter === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setHistoryFilter(f.id)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-primary text-on-primary'
+                        : 'text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {sortedHistory.length === 0 ? (
+            <div className="py-12 px-4 text-center border border-dashed border-outline-variant/50 rounded-xl space-y-2">
+              <span className="material-symbols-outlined text-3xl text-on-surface-variant/60">
+                directions_run
               </span>
-              <span className="material-symbols-outlined text-primary text-lg">ecg_heart</span>
+              <p className="text-sm font-semibold text-on-surface">No hay sesiones en esta vista</p>
+              <p className="text-xs text-on-surface-variant max-w-sm mx-auto">
+                Registra tu primera salida de running, caminata o sesión HIIT desde el formulario para empezar a seguir tus kilómetros y ritmos.
+              </p>
             </div>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="font-metric-xl text-metric-xl text-on-surface font-bold tracking-tight tabular-nums">
-                {metrics.totalZone2Min}
-              </span>
-              <span className="font-headline-sm text-headline-sm text-on-surface-variant font-medium tabular-nums">
-                / {metrics.z2Goal} min
-              </span>
-            </div>
-          </div>
-          <div className="mt-space-md space-y-1.5">
-            <div className="w-full bg-surface-container-high h-2 rounded-full overflow-hidden">
-              <div className="bg-primary h-full rounded-full transition-all duration-300" style={{ width: `${metrics.z2ProgressPct}%` }} />
-            </div>
-            <div className="flex justify-between items-center text-on-surface-variant font-label-sm text-label-sm">
-              <span>{metrics.z2ProgressPct}% de meta semanal</span>
-              <span className="font-semibold text-primary tabular-nums">
-                {Math.max(0, metrics.z2Goal - metrics.totalZone2Min)} min rest.
-              </span>
-            </div>
-          </div>
-        </div>
+          ) : (
+            <>
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-outline-variant/40 text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
+                      <th className="py-2.5 pr-3">Fecha</th>
+                      <th className="py-2.5 px-3">Sesión</th>
+                      <th className="py-2.5 px-3 text-right">Distancia</th>
+                      <th className="py-2.5 px-3 text-right">Duración</th>
+                      <th className="py-2.5 px-3 text-right">Ritmo / Detalle</th>
+                      <th className="py-2.5 px-3 text-center">RPE</th>
+                      <th className="py-2.5 pl-3 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-outline-variant/30 text-sm">
+                    {sortedHistory.map(session => {
+                      const mod = resolveSessionModality(session);
+                      const typeLabel = resolveSessionTypeLabel(session);
+                      const isConfirming = confirmDeleteId === session.id;
+                      const displayNotes =
+                        session.notes ||
+                        (session.details && session.details !== 'Sin notas registradas' ? session.details : '');
 
-        <div className="bg-surface-container-lowest rounded-xl p-space-md shadow-xs border border-surface-container/50 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-space-xs">
-              <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">
-                Sesiones HIIT Registradas
-              </span>
-              <span className="material-symbols-outlined text-tertiary text-lg">bolt</span>
-            </div>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="font-metric-xl text-metric-xl text-on-surface font-bold tracking-tight tabular-nums">
-                {metrics.hiitCount}
-              </span>
-              <span className="font-headline-sm text-headline-sm text-on-surface-variant font-medium">sesiones</span>
-            </div>
-          </div>
-          <p className="font-label-sm text-label-sm text-on-surface-variant mt-space-md">
-            Conteo directo sobre tu historial guardado.
-          </p>
-        </div>
-
-        <div className="bg-surface-container-lowest rounded-xl p-space-md shadow-xs border border-surface-container/50 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-space-xs">
-              <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">
-                Gasto Aeróbico Acumulado
-              </span>
-              <span className="material-symbols-outlined text-secondary text-lg">local_fire_department</span>
-            </div>
-            <div className="flex items-baseline gap-1 mt-1">
-              <span className="font-metric-xl text-metric-xl text-on-surface font-bold tracking-tight tabular-nums">
-                {metrics.totalCalories.toLocaleString()}
-              </span>
-              <span className="font-label-md text-label-md text-on-surface-variant font-medium">kcal</span>
-            </div>
-          </div>
-          <div className="mt-space-md flex items-center justify-between text-on-surface-variant font-label-sm text-label-sm bg-surface-container-low px-2 py-1 rounded border border-surface-container/40">
-            <span>Sesiones registradas</span>
-            <span className="text-on-surface font-semibold tabular-nums">{metrics.sessionsCount}</span>
-          </div>
-        </div>
-
-        <div className="bg-surface-container-lowest rounded-xl p-space-md shadow-xs border border-surface-container/50 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-space-xs">
-              <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">
-                Volumen Total Registrado
-              </span>
-              <span className="material-symbols-outlined text-primary text-lg">schedule</span>
-            </div>
-            <div className="flex items-baseline gap-1.5 mt-1">
-              <span className="font-metric-xl text-metric-xl text-on-surface font-bold tracking-tight tabular-nums">
-                {metrics.totalMinutes}
-              </span>
-              <span className="font-label-sm text-label-sm text-on-surface-variant">min totales</span>
-            </div>
-          </div>
-          <div className="mt-space-md flex items-center justify-between font-label-sm text-label-sm">
-            <span className="text-on-surface-variant">FC Máx estimada</span>
-            <span className="text-primary font-bold tabular-nums">{maxHr} bpm</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Section 2: Heart Rate Zones Map */}
-      <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-xs border border-surface-container/50 space-y-space-md">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-space-sm pb-2 border-b border-surface-container/40">
-          <div>
-            <div className="flex items-center gap-space-xs text-xs text-on-surface-variant">
-              <span className="font-semibold text-primary uppercase tracking-wider">Referencia Karvonen</span>
-              <span aria-hidden="true">/</span>
-              <span>Edad {biometrics.age || 30} años</span>
-            </div>
-            <h2 className="font-headline-sm text-headline-sm text-on-surface font-bold tracking-tight mt-0.5">
-              Zonas de Frecuencia Cardíaca (Z1–Z5)
-            </h2>
-          </div>
-
-          <div className="flex items-center gap-space-md bg-surface-container-low px-space-md py-1.5 rounded-lg border border-surface-container/40">
-            <div className="flex items-center gap-1.5">
-              <span className="font-label-sm text-label-sm text-on-surface-variant">FC Reposo:</span>
-              <span className="font-headline-sm text-headline-sm text-on-surface font-bold tabular-nums">{restingHr}</span>
-              <span className="font-label-sm text-label-sm text-on-surface-variant">bpm</span>
-            </div>
-            <span className="text-outline-variant">|</span>
-            <div className="flex items-center gap-1.5">
-              <span className="font-label-sm text-label-sm text-on-surface-variant">FC Máx:</span>
-              <span className="font-headline-sm text-headline-sm text-on-surface font-bold tabular-nums">{maxHr}</span>
-              <span className="font-label-sm text-label-sm text-on-surface-variant">bpm</span>
-            </div>
-            <span className="text-outline-variant">|</span>
-            <div className="flex items-center gap-1.5">
-              <span className="font-label-sm text-label-sm text-on-surface-variant">Zona 2:</span>
-              <span className="font-headline-sm text-headline-sm text-primary font-bold tabular-nums">
-                {zones.z2.min}–{zones.z2.max}
-              </span>
-              <span className="font-label-sm text-label-sm text-on-surface-variant">bpm</span>
-            </div>
-          </div>
-        </div>
-
-        {/* 5-Zone Continuous Progress Bar */}
-        <div className="w-full flex h-3 rounded-full overflow-hidden">
-          <div className="bg-surface-container-highest" style={{ width: '20%' }} title={`Z1: ${zones.z1.min}-${zones.z1.max} bpm`} />
-          <div className="bg-primary ring-2 ring-surface-container-lowest" style={{ width: '30%' }} title={`Z2: ${zones.z2.min}-${zones.z2.max} bpm`} />
-          <div className="bg-secondary-fixed" style={{ width: '20%' }} title={`Z3: ${zones.z3.min}-${zones.z3.max} bpm`} />
-          <div className="bg-tertiary" style={{ width: '15%' }} title={`Z4: ${zones.z4.min}-${zones.z4.max} bpm`} />
-          <div className="bg-error" style={{ width: '15%' }} title={`Z5: ${zones.z5.min}-${zones.z5.max} bpm`} />
-        </div>
-
-        {/* Zone Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-space-sm pt-space-xs">
-          {[zones.z1, zones.z2, zones.z3, zones.z4, zones.z5].map((z, i) => {
-            const isZ2 = i === 1;
-            const isZ5 = i === 4;
-            return (
-              <div
-                key={z.label}
-                className={`p-space-sm rounded-lg flex flex-col justify-between space-y-2 ${
-                  isZ2
-                    ? 'bg-primary/10 ring-1 ring-primary/40'
-                    : 'bg-surface-container-low border border-surface-container/30'
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className={`font-label-sm text-label-sm font-bold ${isZ2 ? 'text-primary' : isZ5 ? 'text-error' : 'text-on-surface'}`}>
-                      {z.label}
-                    </span>
-                    <span className={`font-code-data text-code-data tabular-nums ${isZ2 ? 'font-bold text-primary' : 'text-on-surface-variant'}`}>
-                      {z.pct}
-                    </span>
-                  </div>
-                  <p className={`font-headline-sm text-headline-sm font-bold mt-1 tabular-nums ${isZ2 ? 'text-primary' : 'text-on-surface'}`}>
-                    {z.min} - {z.max} <span className="text-xs font-normal text-on-surface-variant">bpm</span>
-                  </p>
-                  <p className="font-label-sm text-label-sm text-on-surface-variant mt-1 text-xs">
-                    {z.desc}
-                  </p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Section 3: Protocols */}
-      <div className="space-y-space-md">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-space-sm">
-          <div>
-            <h2 className="font-headline-md text-headline-md text-on-surface font-bold tracking-tight">
-              Protocolos Aeróbicos y HIIT
-            </h2>
-            <p className="font-body-md text-body-md text-on-surface-variant">
-              Selecciona una plantilla para cargarla en el formulario y registrar tu sesión real.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-space-xs bg-surface-container-lowest p-1 rounded-lg shadow-xs border border-surface-container/40">
-            {[
-              { id: 'all', label: 'Todos' },
-              { id: 'z2', label: 'Zona 2' },
-              { id: 'hiit', label: 'HIIT' },
-            ].map(tab => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveProtocolFilter(tab.id as 'all' | 'z2' | 'hiit')}
-                className={`px-3 py-1 rounded font-label-md text-label-md transition-colors cursor-pointer ${
-                  activeProtocolFilter === tab.id
-                    ? 'bg-surface-container text-on-surface font-semibold shadow-xs'
-                    : 'text-on-surface-variant hover:text-on-surface'
-                }`}
-                type="button"
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-space-md">
-          {filteredProtocols.map(p => (
-            <div
-              key={p.id}
-              className="bg-surface-container-lowest rounded-xl p-space-md shadow-xs border border-surface-container/50 flex flex-col justify-between hover:shadow-md transition-shadow"
-            >
-              <div className="space-y-space-xs">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-primary-fixed/40 text-on-primary-fixed-variant font-label-sm text-label-sm font-semibold">
-                    {p.badge}
-                  </span>
-                  <span className="material-symbols-outlined text-secondary text-lg">{p.icon}</span>
-                </div>
-                <h3 className="font-headline-sm text-headline-sm text-on-surface font-bold mt-2">
-                  {p.title}
-                </h3>
-                <p className="font-label-sm text-label-sm text-on-surface-variant text-xs">
-                  {p.desc}
-                </p>
-
-                <div className="pt-space-xs space-y-1.5 text-on-surface font-label-md text-label-md text-xs">
-                  <div className="flex justify-between py-1 bg-surface-container-low px-2 rounded border border-surface-container/30">
-                    <span className="text-on-surface-variant">Duración:</span>
-                    <span className="font-semibold">{p.duration}</span>
-                  </div>
-                  <div className="flex justify-between py-1 bg-surface-container-low px-2 rounded border border-surface-container/30">
-                    <span className="text-on-surface-variant">Intensidad:</span>
-                    <span className="font-semibold">{p.intensity}</span>
-                  </div>
-                  <div className="flex justify-between py-1 bg-surface-container-low px-2 rounded border border-surface-container/30">
-                    <span className="text-on-surface-variant">FC Objetivo:</span>
-                    <span className="font-semibold text-primary">{p.targetHr}</span>
-                  </div>
-                </div>
+                      return (
+                        <tr key={session.id} className="hover:bg-surface-container-low/50 transition-colors align-top">
+                          <td className="py-3 pr-3 whitespace-nowrap text-xs font-medium text-on-surface-variant tabular-nums">
+                            {formatDisplayDate(session.date)}
+                          </td>
+                          <td className="py-3 px-3 min-w-[170px]">
+                            <div className="flex items-center gap-2">
+                              <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-surface-container text-on-surface">
+                                {typeLabel}
+                              </span>
+                            </div>
+                            {displayNotes && (
+                              <p className="text-xs text-on-surface-variant mt-1 line-clamp-2">
+                                {displayNotes}
+                              </p>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-right whitespace-nowrap font-semibold text-on-surface tabular-nums">
+                            {session.distanceKm ? `${session.distanceKm.toFixed(2).replace(/\.00$/, '.0')} km` : '—'}
+                          </td>
+                          <td className="py-3 px-3 text-right whitespace-nowrap text-on-surface tabular-nums">
+                            {formatDuration(session.durationSeconds, session.durationMinutes)}
+                          </td>
+                          <td className="py-3 px-3 text-right whitespace-nowrap font-medium text-primary tabular-nums">
+                            {mod === 'hiit'
+                              ? session.rounds
+                                ? `${session.rounds} rondas`
+                                : 'HIIT'
+                              : formatPace(session.paceSecPerKm)}
+                          </td>
+                          <td className="py-3 px-3 text-center whitespace-nowrap tabular-nums">
+                            {session.rpe ? (
+                              <span className="text-xs font-semibold text-on-surface">{session.rpe}/10</span>
+                            ) : (
+                              <span className="text-xs text-on-surface-variant">—</span>
+                            )}
+                          </td>
+                          <td className="py-3 pl-3 text-right whitespace-nowrap">
+                            {isConfirming ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    deleteCardioSession(session.id);
+                                    setConfirmDeleteId(null);
+                                  }}
+                                  className="px-2 py-1 rounded-md bg-error text-on-error text-xs font-semibold cursor-pointer"
+                                >
+                                  Confirmar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="px-2 py-1 rounded-md bg-surface-container text-on-surface-variant text-xs font-medium cursor-pointer"
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEdit(session)}
+                                  aria-label={`Editar ${typeLabel}`}
+                                  title="Editar sesión"
+                                  className="p-1.5 rounded-md text-on-surface-variant hover:bg-surface-container hover:text-on-surface cursor-pointer"
+                                >
+                                  <span className="material-symbols-outlined text-base">edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(session.id)}
+                                  aria-label={`Eliminar ${typeLabel}`}
+                                  title="Eliminar sesión"
+                                  className="p-1.5 rounded-md text-on-surface-variant hover:bg-error-container/30 hover:text-error cursor-pointer"
+                                >
+                                  <span className="material-symbols-outlined text-base">delete</span>
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
 
-              <button
-                onClick={() => handleLoadProtocol(p)}
-                className="mt-space-md w-full py-2 bg-surface-container-low hover:bg-primary hover:text-on-primary text-on-surface rounded-lg font-label-md text-label-md font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer border border-surface-container/40"
-                type="button"
-              >
-                <span className="material-symbols-outlined text-sm">edit_note</span>
-                <span>Cargar en registro</span>
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
+              {/* Mobile Cards */}
+              <div className="md:hidden space-y-3">
+                {sortedHistory.map(session => {
+                  const mod = resolveSessionModality(session);
+                  const typeLabel = resolveSessionTypeLabel(session);
+                  const isConfirming = confirmDeleteId === session.id;
+                  const displayNotes =
+                    session.notes ||
+                    (session.details && session.details !== 'Sin notas registradas' ? session.details : '');
 
-      {/* Section 4: Cardio Session History Table */}
-      <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-xs border border-surface-container/50 space-y-space-md">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm pb-1 border-b border-surface-container/30">
-          <div>
-            <h2 className="font-headline-sm text-headline-sm text-on-surface font-bold tracking-tight">
-              Historial de Sesiones Cardiovasculares
-            </h2>
-            <p className="font-body-md text-body-md text-on-surface-variant">
-              Sesiones registradas manualmente en tu cuenta.
-            </p>
-          </div>
-          <div className="flex items-center gap-space-xs">
-            <label htmlFor="cardio-history-filter" className="font-label-sm text-label-sm text-on-surface-variant">
-              Filtrar:
-            </label>
-            <select
-              id="cardio-history-filter"
-              value={historyFilter}
-              onChange={e => setHistoryFilter(e.target.value as 'all' | 'z2' | 'hiit')}
-              className="bg-surface-container-low text-on-surface font-label-sm text-label-sm py-1.5 px-3 rounded-lg border border-surface-container focus:ring-1 focus:ring-primary cursor-pointer"
-            >
-              <option value="all">Todas las sesiones</option>
-              <option value="z2">Solo Zona 2</option>
-              <option value="hiit">Solo HIIT / Sprint</option>
-            </select>
-          </div>
-        </div>
-
-        {filteredHistory.length === 0 ? (
-          <div className="p-8 text-center text-sm text-on-surface-variant bg-surface-container-low rounded-xl border border-dashed border-outline-variant">
-            No hay sesiones registradas para este filtro. Usa el botón &quot;Registrar sesión&quot; para añadir una.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-surface-container-low text-on-surface-variant font-label-sm text-label-sm uppercase tracking-wider">
-                  <th className="py-2.5 px-3 rounded-l-lg">Fecha / Modalidad</th>
-                  <th className="py-2.5 px-3">Duración</th>
-                  <th className="py-2.5 px-3">FC Media</th>
-                  <th className="py-2.5 px-3">FC Pico</th>
-                  <th className="py-2.5 px-3">Tiempo en Zona 2</th>
-                  <th className="py-2.5 px-3">Gasto Neto</th>
-                  <th className="py-2.5 px-3 text-right rounded-r-lg">Origen</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-surface-container font-body-md text-body-md text-on-surface">
-                {filteredHistory.map(session => (
-                  <tr key={session.id} className="hover:bg-surface-container-low/40 transition-colors">
-                    <td className="py-3 px-3">
-                      <div className="flex items-center gap-2">
-                        <span className="material-symbols-outlined text-primary text-lg">
-                          {session.title.includes('Caminadora')
-                            ? 'directions_walk'
-                            : session.title.includes('Bike') || session.title.includes('Bicicleta')
-                            ? 'pedal_bike'
-                            : 'rowing'}
-                        </span>
+                  return (
+                    <article
+                      key={session.id}
+                      className="p-3.5 rounded-xl border border-outline-variant/40 bg-surface space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
                         <div>
-                          <p className="font-semibold text-on-surface">{session.title}</p>
-                          <p className="font-label-sm text-label-sm text-on-surface-variant">
-                            {session.date} · {session.details}
+                          <span className="inline-block px-2 py-0.5 rounded-md text-[11px] font-semibold bg-surface-container text-on-surface">
+                            {typeLabel}
+                          </span>
+                          <p className="text-xs text-on-surface-variant mt-1 tabular-nums">
+                            {formatDisplayDate(session.date)}
                           </p>
                         </div>
-                      </div>
-                    </td>
-                    <td className="py-3 px-3 font-code-data font-medium tabular-nums">{session.durationMinutes} min</td>
-                    <td className="py-3 px-3">
-                      <span className="font-code-data font-semibold text-primary tabular-nums">{session.avgHr} bpm</span>
-                    </td>
-                    <td className="py-3 px-3 font-code-data text-on-surface-variant tabular-nums">{session.maxHr} bpm</td>
-                    <td className="py-3 px-3">
-                      {session.zone2Percentage > 0 ? (
-                        <div className="flex items-center gap-2">
-                          <span className="font-code-data font-semibold tabular-nums">{session.zone2Minutes} min</span>
-                          <span className="text-xs text-primary font-medium tabular-nums">({session.zone2Percentage}%)</span>
+                        <div className="flex items-center gap-1">
+                          {isConfirming ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  deleteCardioSession(session.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="px-2 py-1 rounded-md bg-error text-on-error text-xs font-semibold cursor-pointer"
+                              >
+                                Eliminar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-2 py-1 rounded-md bg-surface-container text-on-surface-variant text-xs cursor-pointer"
+                              >
+                                No
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleStartEdit(session)}
+                                aria-label="Editar sesión"
+                                className="p-1.5 rounded-md text-on-surface-variant hover:bg-surface-container"
+                              >
+                                <span className="material-symbols-outlined text-base">edit</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(session.id)}
+                                aria-label="Eliminar sesión"
+                                className="p-1.5 rounded-md text-on-surface-variant hover:text-error"
+                              >
+                                <span className="material-symbols-outlined text-base">delete</span>
+                              </button>
+                            </>
+                          )}
                         </div>
-                      ) : (
-                        <span className="font-code-data text-on-surface-variant">N/A (HIIT)</span>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 pt-1 border-t border-outline-variant/30 text-xs tabular-nums">
+                        <div>
+                          <span className="block text-[11px] text-on-surface-variant">Distancia</span>
+                          <span className="font-semibold text-on-surface">
+                            {session.distanceKm ? `${session.distanceKm.toFixed(1)} km` : '—'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[11px] text-on-surface-variant">Duración</span>
+                          <span className="font-semibold text-on-surface">
+                            {formatDuration(session.durationSeconds, session.durationMinutes)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[11px] text-on-surface-variant">
+                            {mod === 'hiit' ? 'Rondas' : 'Ritmo'}
+                          </span>
+                          <span className="font-semibold text-primary">
+                            {mod === 'hiit'
+                              ? session.rounds
+                                ? `${session.rounds} rondas`
+                                : 'HIIT'
+                              : formatPace(session.paceSecPerKm)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {(displayNotes || session.rpe) && (
+                        <div className="flex items-center justify-between gap-2 text-xs text-on-surface-variant pt-1">
+                          <span className="truncate">{displayNotes || 'Sin notas'}</span>
+                          {session.rpe && (
+                            <span className="shrink-0 font-semibold text-on-surface tabular-nums">
+                              RPE {session.rpe}/10
+                            </span>
+                          )}
+                        </div>
                       )}
-                    </td>
-                    <td className="py-3 px-3 font-code-data font-semibold tabular-nums">{session.caloriesBurned} kcal</td>
-                    <td className="py-3 px-3 text-right">
-                      <span className="inline-flex items-center px-2 py-0.5 rounded bg-surface-container text-on-surface-variant text-xs font-medium">
-                        {session.device || 'Registro manual'}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                    </article>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </section>
       </div>
     </div>
   );

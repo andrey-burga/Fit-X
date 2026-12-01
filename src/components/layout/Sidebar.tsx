@@ -22,10 +22,9 @@ const nutritionNav: NavItem[] = [
 ];
 
 const workoutNav: NavItem[] = [
-  { id: 'planificador-mesociclo', label: 'Planificador & Mesociclos', icon: 'event_note' },
   { id: 'rutina-de-entrenamiento', label: 'Rutina de Entrenamiento', icon: 'fitness_center' },
   { id: 'registro-de-entrenamiento', label: 'Registro de Entrenamiento', icon: 'format_list_bulleted' },
-  { id: 'cardio-y-hiit', label: 'Cardio y HIIT', icon: 'directions_run' },
+  { id: 'cardio-y-hiit', label: 'Running & Cardio', icon: 'directions_run' },
   { id: 'progreso-del-entrenamiento', label: 'Progreso del Entrenamiento', icon: 'trending_up' },
 ];
 

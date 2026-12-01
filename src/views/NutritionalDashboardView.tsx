@@ -961,13 +961,6 @@ export const NutritionalDashboardView: React.FC = () => {
           <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
-              onClick={() => navigate('planificador-mesociclo')}
-              className="px-3 py-1.5 rounded-lg border border-surface-container bg-surface-container-low hover:bg-surface-container text-on-surface text-xs font-medium transition-colors cursor-pointer"
-            >
-              Mesociclos
-            </button>
-            <button
-              type="button"
               onClick={() => navigate('rutina-de-entrenamiento')}
               className="px-3 py-1.5 rounded-lg border border-surface-container bg-surface-container-low hover:bg-surface-container text-on-surface text-xs font-medium transition-colors cursor-pointer"
             >

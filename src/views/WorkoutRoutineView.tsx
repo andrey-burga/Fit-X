@@ -558,14 +558,6 @@ export const WorkoutRoutineView: React.FC = () => {
             </span>
             <span>{exportingRoutineId === activeRoutine.id ? 'Generando PDF...' : 'Descargar PDF'}</span>
           </button>
-          <button
-            onClick={() => navigate('planificador-mesociclo')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 font-label-md text-label-md shadow-xs transition-colors cursor-pointer border border-amber-300 font-medium whitespace-nowrap"
-            type="button"
-          >
-            <span className="material-symbols-outlined text-base">event_note</span>
-            <span>Planificador de Mesociclos</span>
-          </button>
           {currentDay && (
             <button
               onClick={() => setIsAddExerciseModalOpen(true)}

@@ -145,4 +145,7 @@ export interface ExecutedWorkout {
   sessionRpe?: number;
   notes?: string;
   exercisesSnapshot: LiveExerciseSession[];
+  sessionStartedAt?: number;
+  accumulatedPausedMs?: number;
+  pausedAt?: number | null;
 }

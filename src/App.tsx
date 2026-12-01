@@ -26,7 +26,6 @@ import { CardioHiitView } from './views/CardioHiitView';
 import { TrainingProgressView } from './views/TrainingProgressView';
 import { OnboardingView } from './views/OnboardingView';
 import { AthleteProfileView } from './views/AthleteProfileView';
-import { MesocyclePlanningView } from './views/MesocyclePlanningView';
 import { AdminUsersView } from './views/AdminUsersView';
 import { AcceptInvitationView } from './views/AcceptInvitationView';
 
@@ -154,8 +153,6 @@ const AppContent: React.FC = () => {
         return <CardioHiitView />;
       case 'progreso-del-entrenamiento':
         return <TrainingProgressView />;
-      case 'planificador-mesociclo':
-        return <MesocyclePlanningView />;
       case 'admin-usuarios':
         if (currentUserRole !== 'admin' && currentUserRole !== 'superadmin') {
           return (

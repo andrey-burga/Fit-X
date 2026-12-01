@@ -129,10 +129,10 @@ const MODULE_ITEMS = [
     number: '03',
     span: 'md:col-span-5',
     icon: CalendarRange,
-    scope: 'Asistente en 3 pasos · Bloques · Descargas',
-    title: 'Planificador de mesociclos y rutinas',
+    scope: 'Constructor propio · Plantillas base · PDF',
+    title: 'Rutinas personalizadas y plantillas',
     description:
-      'Sugiere divisiones semanales según frecuencia, experiencia y objetivo, o permite armar rutinas personalizadas con rangos de repeticiones, RIR objetivo y semanas de descarga.',
+      'Crea rutinas desde cero o clona plantillas base según tu frecuencia y objetivo, ajustando ejercicios, series, rangos de repeticiones, RIR y tiempos de descanso con exportación directa en PDF.',
   },
   {
     number: '04',
@@ -405,7 +405,7 @@ export const LandingView: React.FC = () => {
               <div className="pt-3 border-t border-outline-variant/50 grid grid-cols-3 gap-2 text-[11px] sm:text-xs text-on-surface-variant">
                 <div className="font-medium text-on-background">TDEE Mifflin-St Jeor</div>
                 <div className="font-medium text-on-background border-l border-outline-variant/50 pl-2.5">
-                  Mesociclos y 1RM
+                  Rutinas y 1RM
                 </div>
                 <div className="font-medium text-on-background border-l border-outline-variant/50 pl-2.5">
                   Acceso privado

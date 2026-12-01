@@ -229,6 +229,7 @@ export type ExtendedPreferencesPayload = PreferencesPayload & {
   mealPartition?: MealMomentPartition;
   excludedFoods?: string[];
   dailyWaterLiters?: number;
+  longRunGoalKm?: number;
   soundEnabled?: boolean;
   pushEnabled?: boolean;
 };
@@ -255,6 +256,9 @@ export function toCleanPreferences(
       typeof athletePrefs.dailyWaterLiters === 'number' && Number.isFinite(athletePrefs.dailyWaterLiters)
         ? Math.max(1, Math.min(8, Math.round(athletePrefs.dailyWaterLiters * 100) / 100))
         : 3.0,
+    ...(typeof athletePrefs.longRunGoalKm === 'number' && Number.isFinite(athletePrefs.longRunGoalKm)
+      ? { longRunGoalKm: Math.max(1, Math.min(250, Math.round(athletePrefs.longRunGoalKm * 10) / 10)) }
+      : {}),
     dietaryPreference: athletePrefs.dietaryPreference || 'omnivoro',
     onboardingStep: Math.max(1, Math.min(6, athletePrefs.onboardingStep || 1)),
     onboardingCompleted: Boolean(athletePrefs.onboardingCompleted),
@@ -301,6 +305,10 @@ export function fromCleanPreferences(
         typeof ext.dailyWaterLiters === 'number' && Number.isFinite(ext.dailyWaterLiters)
           ? ext.dailyWaterLiters
           : fallbackAthlete.dailyWaterLiters ?? 3.0,
+      longRunGoalKm:
+        typeof ext.longRunGoalKm === 'number' && Number.isFinite(ext.longRunGoalKm)
+          ? ext.longRunGoalKm
+          : fallbackAthlete.longRunGoalKm ?? 24,
       dietaryPreference: raw.dietaryPreference ?? fallbackAthlete.dietaryPreference,
       excludedFoods: Array.isArray(ext.excludedFoods) ? ext.excludedFoods : fallbackAthlete.excludedFoods,
       onboardingStep: typeof raw.onboardingStep === 'number' ? raw.onboardingStep : fallbackAthlete.onboardingStep,
@@ -895,14 +903,41 @@ export function toCleanCardioSession(session: Omit<CardioSession, 'id'>): Omit<C
   }
 
   const lowerTitle = (session.title || '').toLowerCase();
-  const protocolType: CardioSessionRecord['protocolType'] =
-    lowerTitle.includes('hiit') || lowerTitle.includes('interval')
+  const modality: CardioSessionRecord['modality'] =
+    session.modality ??
+    (lowerTitle.includes('hiit') || lowerTitle.includes('interval') || session.sessionType === 'hiit'
       ? 'hiit'
-      : lowerTitle.includes('tempo')
+      : lowerTitle.includes('caminat') || lowerTitle.includes('recuper') || session.sessionType === 'caminata'
+        ? 'walk'
+        : 'running');
+
+  const protocolType: CardioSessionRecord['protocolType'] =
+    modality === 'hiit' || session.sessionType === 'series'
+      ? 'hiit'
+      : session.sessionType === 'tempo' || lowerTitle.includes('tempo')
         ? 'tempo'
-        : lowerTitle.includes('recuper')
+        : modality === 'walk' || lowerTitle.includes('recuper')
           ? 'recovery'
           : 'zone2';
+
+  const durationSeconds =
+    typeof session.durationSeconds === 'number' && Number.isFinite(session.durationSeconds) && session.durationSeconds >= 10
+      ? Math.round(session.durationSeconds)
+      : Math.max(60, Math.round((Number(session.durationMinutes) || 30) * 60));
+
+  const durationMinutes = Number(Math.max(0.1, Math.min(600, durationSeconds / 60)).toFixed(2));
+
+  const distanceKm =
+    typeof session.distanceKm === 'number' && Number.isFinite(session.distanceKm) && session.distanceKm > 0
+      ? Number(session.distanceKm.toFixed(2))
+      : undefined;
+
+  const paceSecPerKm =
+    typeof session.paceSecPerKm === 'number' && Number.isFinite(session.paceSecPerKm) && session.paceSecPerKm >= 60
+      ? Math.round(session.paceSecPerKm)
+      : distanceKm && distanceKm > 0
+        ? Math.round(durationSeconds / distanceKm)
+        : undefined;
 
   const avgHeartRate =
     typeof session.avgHr === 'number' && session.avgHr >= 35 && session.avgHr <= 240
@@ -913,41 +948,108 @@ export function toCleanCardioSession(session: Omit<CardioSession, 'id'>): Omit<C
       ? Math.round(session.maxHr)
       : undefined;
 
+  const cleanNotes = (session.notes ?? session.details ?? '').trim().slice(0, 1000);
+
   return {
     date: isoDate,
-    title: (session.title || 'Sesión Cardio').trim().slice(0, 200),
+    title: (session.title || 'Sesión Running').trim().slice(0, 200),
     protocolType,
-    durationMinutes: Math.max(1, Math.min(600, Math.round(Number(session.durationMinutes) || 30))),
+    modality,
+    ...(session.sessionType ? { sessionType: session.sessionType } : {}),
+    ...(distanceKm !== undefined ? { distanceKm } : {}),
+    durationMinutes,
+    durationSeconds,
+    ...(paceSecPerKm !== undefined && paceSecPerKm >= 60 && paceSecPerKm <= 2400 ? { paceSecPerKm } : {}),
+    ...(typeof session.rpe === 'number' && session.rpe >= 1 && session.rpe <= 10
+      ? { rpe: Math.round(session.rpe) }
+      : {}),
+    ...(typeof session.rounds === 'number' && session.rounds >= 1 && session.rounds <= 200
+      ? { rounds: Math.round(session.rounds) }
+      : {}),
     ...(avgHeartRate !== undefined ? { avgHeartRate } : {}),
     ...(maxHeartRate !== undefined ? { maxHeartRate } : {}),
     ...(typeof session.zone2Minutes === 'number'
       ? { zone2Minutes: Math.max(0, Math.min(600, session.zone2Minutes)) }
       : {}),
-    caloriesBurned: Math.max(0, Math.min(10000, Math.round(Number(session.caloriesBurned) || 0))),
-    ...(session.details ? { notes: `${session.details}${session.device ? ` · ${session.device}` : ''}`.slice(0, 500) } : {}),
+    ...(typeof session.caloriesBurned === 'number'
+      ? { caloriesBurned: Math.max(0, Math.min(10000, Math.round(session.caloriesBurned))) }
+      : {}),
+    ...(cleanNotes ? { notes: cleanNotes } : {}),
   };
 }
 
 export function fromCleanCardioSession(rec: CardioSessionRecord & Record<string, any>): CardioSession {
-  const duration = Math.max(1, rec.durationMinutes || 1);
-  const z2Min = rec.zone2Minutes ?? (rec.protocolType === 'zone2' ? duration : 0);
-  const z2Pct =
-    typeof rec.zone2Percentage === 'number'
-      ? rec.zone2Percentage
-      : Math.min(100, Math.round((z2Min / duration) * 100));
+  const durationSeconds =
+    typeof rec.durationSeconds === 'number' && Number.isFinite(rec.durationSeconds) && rec.durationSeconds > 0
+      ? Math.round(rec.durationSeconds)
+      : Math.max(60, Math.round((rec.durationMinutes || 1) * 60));
+  const durationMinutes =
+    typeof rec.durationMinutes === 'number' && Number.isFinite(rec.durationMinutes) && rec.durationMinutes > 0
+      ? rec.durationMinutes
+      : Number((durationSeconds / 60).toFixed(2));
+  const distanceKm =
+    typeof rec.distanceKm === 'number' && Number.isFinite(rec.distanceKm) && rec.distanceKm > 0
+      ? Number(rec.distanceKm.toFixed(2))
+      : undefined;
+  const paceSecPerKm =
+    typeof rec.paceSecPerKm === 'number' && Number.isFinite(rec.paceSecPerKm) && rec.paceSecPerKm > 0
+      ? Math.round(rec.paceSecPerKm)
+      : distanceKm && distanceKm > 0
+        ? Math.round(durationSeconds / distanceKm)
+        : undefined;
+
+  const lowerTitle = String(rec.title || '').toLowerCase();
+  const modality: CardioSession['modality'] =
+    rec.modality === 'running' || rec.modality === 'walk' || rec.modality === 'hiit'
+      ? rec.modality
+      : rec.protocolType === 'hiit' || lowerTitle.includes('hiit') || lowerTitle.includes('interval')
+        ? 'hiit'
+        : rec.protocolType === 'recovery' || lowerTitle.includes('caminat') || lowerTitle.includes('recuper')
+          ? 'walk'
+          : 'running';
+
+  const allowedTypes = new Set<CardioSession['sessionType']>([
+    'fondo_largo',
+    'rodaje_suave',
+    'tempo',
+    'series',
+    'caminata',
+    'hiit',
+  ]);
+  const sessionType: CardioSession['sessionType'] =
+    rec.sessionType && allowedTypes.has(rec.sessionType as CardioSession['sessionType'])
+      ? (rec.sessionType as CardioSession['sessionType'])
+      : modality === 'hiit'
+        ? 'hiit'
+        : modality === 'walk'
+          ? 'caminata'
+          : rec.protocolType === 'tempo'
+            ? 'tempo'
+            : lowerTitle.includes('fondo')
+              ? 'fondo_largo'
+              : lowerTitle.includes('serie')
+                ? 'series'
+                : 'rodaje_suave';
+
+  const notes = (rec.notes || rec.details || '').trim();
 
   return {
     id: rec.id,
-    date: rec.date,
-    title: rec.title,
-    details: rec.notes || rec.details || rec.protocolType?.toUpperCase() || 'Sesión cardiovascular',
-    durationMinutes: duration,
-    avgHr: rec.avgHeartRate ?? rec.avgHr ?? 135,
-    maxHr: rec.maxHeartRate ?? rec.maxHr ?? 155,
-    zone2Minutes: z2Min,
-    zone2Percentage: z2Pct,
-    caloriesBurned: rec.caloriesBurned ?? 0,
-    device: rec.device || 'Sincronizado',
+    date: String(rec.date || '').slice(0, 10) || new Date().toISOString().slice(0, 10),
+    title: rec.title || 'Sesión Running',
+    details: notes || 'Sin notas registradas',
+    modality,
+    sessionType,
+    ...(distanceKm !== undefined ? { distanceKm } : {}),
+    durationMinutes,
+    durationSeconds,
+    ...(paceSecPerKm !== undefined ? { paceSecPerKm } : {}),
+    ...(typeof rec.rpe === 'number' ? { rpe: rec.rpe } : {}),
+    ...(typeof rec.rounds === 'number' ? { rounds: rec.rounds } : {}),
+    ...(notes ? { notes } : {}),
+    ...(rec.avgHeartRate !== undefined || rec.avgHr !== undefined ? { avgHr: rec.avgHeartRate ?? rec.avgHr } : {}),
+    ...(rec.maxHeartRate !== undefined || rec.maxHr !== undefined ? { maxHr: rec.maxHeartRate ?? rec.maxHr } : {}),
+    ...(rec.caloriesBurned !== undefined ? { caloriesBurned: rec.caloriesBurned } : {}),
   };
 }
 
@@ -976,7 +1078,6 @@ const NAV_TO_VIEW: Partial<Record<NavigationPath, ViewId>> = {
   sustituciones: 'recipes-substitutions',
   'lista-de-compras': 'shopping-list',
   'rutina-de-entrenamiento': 'routines-mesocycle',
-  'planificador-mesociclo': 'routines-mesocycle',
   'registro-de-entrenamiento': 'live-workout',
   'progreso-del-entrenamiento': 'training-progress',
   'cardio-y-hiit': 'cardio-hiit',

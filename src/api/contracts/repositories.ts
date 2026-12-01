@@ -212,6 +212,11 @@ export interface IAthleteWorkspaceRepository {
     actorUid: string,
     session: Omit<CardioSessionRecord, 'id'>
   ): Promise<CardioSessionRecord>;
+  updateCardioSession(
+    actorUid: string,
+    cardioId: string,
+    session: Omit<CardioSessionRecord, 'id'> & { id?: string }
+  ): Promise<CardioSessionRecord>;
   deleteCardioSession(actorUid: string, cardioId: string): Promise<void>;
 
   listNotifications(
