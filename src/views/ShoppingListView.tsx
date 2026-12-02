@@ -598,7 +598,7 @@ export const ShoppingListView: React.FC = () => {
       </div>
 
       {/* Floating Bottom Command Toolbar */}
-      <div className="fixed bottom-4 left-4 sm:left-auto sm:right-6 lg:left-80 right-4 z-30">
+      <div className="fixed bottom-20 md:bottom-4 left-4 right-4 md:left-72 lg:left-80 md:right-6 z-30">
         <div className="bg-surface-container-lowest/95 backdrop-blur-md rounded-xl p-space-xs shadow-xl border border-surface-container/60 flex flex-wrap items-center justify-between gap-space-sm max-w-4xl mx-auto">
           <div className="flex items-center gap-space-xs pl-space-xs">
             <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-primary-fixed text-on-primary-fixed">

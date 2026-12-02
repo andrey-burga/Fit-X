@@ -7,26 +7,25 @@ import { formatUserRoleLabel } from '../../utils/roleDisplay';
 interface NavItem {
   id: NavigationPath;
   label: string;
-  icon?: string;
+  icon: string;
 }
 
+const generalNav: NavItem[] = [
+  { id: 'dashboard-nutricional', label: 'Dashboard', icon: 'space_dashboard' },
+  { id: 'progreso-del-entrenamiento', label: 'Analítica', icon: 'trending_up' },
+];
+
+const trainingNav: NavItem[] = [
+  { id: 'rutina-de-entrenamiento', label: 'Mi Rutina', icon: 'fitness_center' },
+  { id: 'registro-de-entrenamiento', label: 'Registrar Entreno', icon: 'format_list_bulleted' },
+  { id: 'cardio-y-hiit', label: 'Running & Cardio', icon: 'directions_run' },
+];
+
 const nutritionNav: NavItem[] = [
-  { id: 'dashboard-nutricional', label: 'Dashboard Nutricional', icon: 'analytics' },
   { id: 'registro-diario', label: 'Registro Diario', icon: 'edit_calendar' },
   { id: 'menu-semanal', label: 'Plan Semanal & Recetas', icon: 'calendar_view_week' },
   { id: 'lista-de-compras', label: 'Lista de Compras', icon: 'shopping_cart' },
   { id: 'guia-y-ajustes', label: 'Protocolo Nutricional', icon: 'tune' },
-];
-
-const workoutNav: NavItem[] = [
-  { id: 'rutina-de-entrenamiento', label: 'Rutina de Entrenamiento', icon: 'fitness_center' },
-  { id: 'registro-de-entrenamiento', label: 'Registro de Entrenamiento', icon: 'format_list_bulleted' },
-  { id: 'cardio-y-hiit', label: 'Running & Cardio', icon: 'directions_run' },
-  { id: 'progreso-del-entrenamiento', label: 'Progreso del Entrenamiento', icon: 'trending_up' },
-];
-
-const accountNav: NavItem[] = [
-  { id: 'perfil-atleta', label: 'Perfil del Atleta', icon: 'account_circle' },
 ];
 
 export const Sidebar: React.FC = () => {
@@ -38,7 +37,6 @@ export const Sidebar: React.FC = () => {
     currentUser,
     currentUserRole,
     isAuthenticated,
-    isDemoMode,
     openAuthModal,
     logout,
     isLoggingOut,
@@ -46,49 +44,56 @@ export const Sidebar: React.FC = () => {
 
   const handleNavClick = (path: NavigationPath) => {
     navigate(path);
+    closeMobileSidebar();
   };
 
-  const renderNavSection = (title: string, items: NavItem[], icon?: string) => (
-    <>
-      <div className="px-space-sm pt-space-md pb-space-xs font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant font-semibold flex items-center gap-1.5">
-        {icon && <span className="material-symbols-outlined text-sm text-primary">{icon}</span>}
-        <span>{title}</span>
+  const renderNavSection = (title: string, items: NavItem[]) => (
+    <div className="mt-4 first:mt-2">
+      <div className="px-3 pb-1.5 text-[11px] uppercase tracking-wider text-on-surface-variant/80 font-semibold">
+        {title}
       </div>
-      {items.map(item => {
-        const isActive = currentPath === item.id;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            aria-current={isActive ? 'page' : undefined}
-            onClick={() => handleNavClick(item.id)}
-            className={`w-full text-left px-space-sm py-2.5 rounded-lg font-body-md text-body-md transition-colors flex items-center gap-space-sm cursor-pointer ${
-              isActive
-                ? 'bg-primary text-on-primary font-semibold shadow-sm'
-                : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
-            }`}
-          >
-            {item.icon && (
-              <span className={`material-symbols-outlined text-lg ${isActive ? 'text-on-primary' : 'text-on-surface-variant'}`}>
+      <div className="flex flex-col gap-0.5">
+        {items.map(item => {
+          const isActive = currentPath === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              aria-current={isActive ? 'page' : undefined}
+              onClick={() => handleNavClick(item.id)}
+              className={`w-full text-left px-3 py-2.5 rounded-xl text-sm transition-colors flex items-center gap-2.5 cursor-pointer ${
+                isActive
+                  ? 'bg-primary text-on-primary font-semibold shadow-xs'
+                  : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface font-medium'
+              }`}
+            >
+              <span
+                className={`material-symbols-outlined text-lg shrink-0 ${
+                  isActive ? 'text-on-primary' : 'text-on-surface-variant'
+                }`}
+              >
                 {item.icon}
               </span>
-            )}
-            <span className="truncate">{item.label}</span>
-          </button>
-        );
-      })}
-    </>
+              <span className="truncate">{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
+
+  const isAdmin = currentUserRole === 'admin' || currentUserRole === 'superadmin';
+  const isProfileActive = currentPath === 'perfil-atleta';
 
   const content = (
     <div className="flex flex-col h-full justify-between">
-      <div className="flex flex-col">
-        {/* Brand Lockup aligned with Public Landing */}
-        <div className="px-space-lg py-space-md flex items-center justify-between border-b border-surface-container/60">
+      <div className="flex flex-col min-h-0 flex-1 overflow-y-auto">
+        {/* Brand Header */}
+        <div className="px-4 h-14 md:h-16 flex items-center justify-between border-b border-surface-container/70 shrink-0">
           <button
             type="button"
             onClick={() => handleNavClick('dashboard-nutricional')}
-            className="flex items-center gap-space-sm text-left cursor-pointer rounded-lg py-1 pr-2 hover:opacity-90 transition-opacity"
+            className="flex items-center gap-2.5 text-left cursor-pointer rounded-lg py-1 pr-2 hover:opacity-90 transition-opacity"
           >
             <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-on-primary font-bold shadow-xs shrink-0">
               <span className="material-symbols-outlined text-xl">vital_signs</span>
@@ -102,60 +107,48 @@ export const Sidebar: React.FC = () => {
               </span>
             </div>
           </button>
+
+          <button
+            type="button"
+            onClick={closeMobileSidebar}
+            aria-label="Cerrar menú de navegación"
+            className="md:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl text-on-surface-variant hover:bg-surface-container cursor-pointer"
+          >
+            <span className="material-symbols-outlined">close</span>
+          </button>
         </div>
 
-        {/* Account Context & Return to Landing */}
-        <div className="mx-space-lg mt-space-md mb-space-xs p-space-sm bg-surface-container-low rounded-xl border border-surface-container/60 flex flex-col gap-1.5">
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="text-on-surface font-medium flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-sm text-primary">
-                {isDemoMode ? 'science' : 'cloud_done'}
-              </span>
-              <span>{isDemoMode ? 'Demostración local' : 'Cuenta sincronizada'}</span>
-            </span>
-            <span className="text-[11px] font-mono text-on-surface-variant">UTC-5</span>
-          </div>
-          <div className="flex items-center justify-between gap-2 pt-1 border-t border-surface-container/70">
-            <span className="text-[11px] text-on-surface-variant">Bogotá · Datos en SI</span>
-            <button
-              type="button"
-              onClick={() => handleNavClick('landing')}
-              className="text-[11px] font-semibold text-primary hover:underline cursor-pointer flex items-center gap-0.5 shrink-0"
-            >
-              <span>Inicio público</span>
-              <span className="material-symbols-outlined text-xs">north_east</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Navigation Lists */}
-        <nav aria-label="Navegación privada principal" className="flex flex-col px-space-md gap-0.5 pb-4">
+        {/* Clean Grouped Navigation */}
+        <nav aria-label="Navegación privada principal" className="flex flex-col px-3 py-2 pb-4">
+          {renderNavSection('General', generalNav)}
+          {renderNavSection('Entrenamiento', trainingNav)}
           {renderNavSection('Nutrición', nutritionNav)}
-          {renderNavSection('Entrenamiento', workoutNav)}
-          {renderNavSection('Cuenta y perfil', accountNav)}
 
-          {(currentUserRole === 'admin' || currentUserRole === 'superadmin') &&
-            renderNavSection(
-              'Administración',
-              [{ id: 'admin-usuarios', label: 'Gestión de Usuarios', icon: 'manage_accounts' }],
-              'shield_person'
-            )}
+          {isAdmin &&
+            renderNavSection('Administración', [
+              { id: 'admin-usuarios', label: 'Gestión de Usuarios', icon: 'manage_accounts' },
+            ])}
         </nav>
       </div>
 
-      {/* User Footer Profile */}
-      <div className="p-space-md m-space-sm bg-surface-container-low rounded-xl flex items-center justify-between border border-surface-container/60 gap-2">
+      {/* Clean Footer: Athlete Profile + Logout */}
+      <div className="p-3 border-t border-surface-container/70 bg-surface-container-lowest shrink-0 flex flex-col gap-1.5">
         <button
           type="button"
           onClick={() => {
             if (isAuthenticated) {
-              navigate('perfil-atleta');
+              handleNavClick('perfil-atleta');
             } else {
+              closeMobileSidebar();
               openAuthModal();
             }
           }}
-          className="flex items-center gap-space-sm overflow-hidden text-left cursor-pointer hover:opacity-85 transition-opacity min-w-0 flex-1 rounded-lg"
-          title={isAuthenticated ? `Abrir perfil de ${currentUser?.name}` : 'Acceder a tu cuenta'}
+          aria-current={isProfileActive ? 'page' : undefined}
+          className={`w-full flex items-center gap-2.5 p-2 rounded-xl text-left transition-colors cursor-pointer ${
+            isProfileActive
+              ? 'bg-primary/10 text-primary ring-1 ring-primary/30'
+              : 'hover:bg-surface-container-low text-on-surface'
+          }`}
         >
           {isAuthenticated && currentUser ? (
             <>
@@ -164,87 +157,69 @@ export const Sidebar: React.FC = () => {
                 avatarUrl={currentUser.avatarUrl}
                 sizeClassName="w-9 h-9"
               />
-              <div className="flex flex-col truncate min-w-0">
-                <span className="font-label-md text-label-md font-semibold text-on-surface truncate">
+              <div className="flex flex-col min-w-0 flex-1">
+                <span className="text-xs font-semibold truncate">
                   {currentUser.name}
                 </span>
-                <span className="font-label-sm text-label-sm text-on-surface-variant truncate">
-                  {formatUserRoleLabel(currentUser.role)}
+                <span className="text-[11px] text-on-surface-variant truncate">
+                  Perfil del Atleta · {formatUserRoleLabel(currentUser.role)}
                 </span>
               </div>
+              <span className="material-symbols-outlined text-base text-on-surface-variant shrink-0">
+                chevron_right
+              </span>
             </>
           ) : (
-            <div className="flex items-center gap-2">
+            <>
               <div className="w-9 h-9 rounded-full bg-surface-container flex items-center justify-center text-primary shrink-0">
                 <span className="material-symbols-outlined text-xl">account_circle</span>
               </div>
-              <div className="flex flex-col">
-                <span className="font-label-md text-label-md font-semibold text-on-surface">
-                  Iniciar Sesión
-                </span>
-                <span className="font-label-sm text-[11px] text-on-surface-variant">
-                  Acceder a tu cuenta
-                </span>
+              <div className="flex flex-col min-w-0 flex-1">
+                <span className="text-xs font-semibold text-on-surface">Iniciar Sesión</span>
+                <span className="text-[11px] text-on-surface-variant">Perfil del Atleta</span>
               </div>
-            </div>
+            </>
           )}
         </button>
-        <div className="flex items-center gap-1 shrink-0">
+
+        {isAuthenticated && (
           <button
             onClick={() => {
-              if (isAuthenticated) {
-                navigate('perfil-atleta');
-              } else {
-                openAuthModal();
-              }
+              closeMobileSidebar();
+              logout();
             }}
-            className="p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface transition-colors cursor-pointer"
-            type="button"
-            aria-label="Gestión de perfil"
-            title="Gestión de perfil"
-          >
-            <span className="material-symbols-outlined text-lg">manage_accounts</span>
-          </button>
-          <button
-            onClick={logout}
             disabled={isLoggingOut}
-            className="p-2 rounded-lg text-on-surface-variant hover:bg-error-container/30 hover:text-error transition-colors disabled:opacity-50 cursor-pointer"
+            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-on-surface-variant hover:bg-error-container/30 hover:text-error transition-colors disabled:opacity-50 cursor-pointer"
             type="button"
-            aria-label="Cerrar sesión"
-            title="Cerrar sesión"
           >
-            <span className="material-symbols-outlined text-lg">logout</span>
+            <span className="material-symbols-outlined text-lg shrink-0">logout</span>
+            <span>{isLoggingOut ? 'Cerrando sesión...' : 'Cerrar sesión'}</span>
           </button>
-        </div>
+        )}
       </div>
     </div>
   );
 
   return (
     <>
-      {/* Desktop Persistent Sidebar */}
-      <aside className="hidden lg:flex fixed left-0 top-0 h-screen w-72 bg-surface-container-lowest border-r border-surface-container/60 z-50 flex-col overflow-y-auto">
+      {/* Desktop & Tablet Persistent Sidebar */}
+      <aside className="hidden md:flex fixed left-0 top-0 h-screen w-64 lg:w-72 bg-surface-container-lowest border-r border-surface-container/70 z-50 flex-col">
         {content}
       </aside>
 
-      {/* Mobile Drawer Backdrop and Drawer */}
+      {/* Mobile Drawer Backdrop & Panel */}
       {isMobileSidebarOpen && (
-        <div className="lg:hidden fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="Menú de navegación">
+        <div
+          className="md:hidden fixed inset-0 z-50 flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menú de navegación"
+        >
           <div
             className="fixed inset-0 bg-inverse-surface/40 backdrop-blur-xs transition-opacity"
             onClick={closeMobileSidebar}
           />
-          <div className="relative flex-1 flex flex-col max-w-xs w-full bg-surface-container-lowest shadow-xl z-10 overflow-y-auto">
-            <div className="absolute top-3 right-3 z-10">
-              <button
-                type="button"
-                onClick={closeMobileSidebar}
-                aria-label="Cerrar menú de navegación"
-                className="p-2 rounded-lg text-on-surface-variant hover:bg-surface-container cursor-pointer"
-              >
-                <span className="material-symbols-outlined">close</span>
-              </button>
-            </div>
+          <div className="relative flex-1 flex flex-col max-w-xs w-full bg-surface-container-lowest shadow-xl z-10">
             {content}
           </div>
         </div>

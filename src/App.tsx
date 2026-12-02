@@ -7,6 +7,7 @@ import React, { useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
+import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { ProtectedRoute } from './components/layout/ProtectedRoute';
 import { LegalLinksFooter } from './components/layout/LegalLinksFooter';
 import { isLegalPath } from './types';
@@ -184,18 +185,21 @@ const AppContent: React.FC = () => {
         <Sidebar />
 
         {/* Main Content Area */}
-        <div className="flex-1 flex flex-col min-w-0 lg:pl-72">
+        <div className="flex-1 flex flex-col min-w-0 md:pl-64 lg:pl-72">
           {/* Top Header */}
           <Header onOpenSearch={() => setIsSearchOpen(true)} />
 
-          {/* View Content with padding for top fixed header */}
-          <main className="flex-1 pt-16">
+          {/* View Content with padding for top fixed header and mobile bottom nav */}
+          <main className="flex-1 pt-14 md:pt-16 pb-20 md:pb-6">
             {renderActiveView()}
           </main>
 
           {/* Discreet Legal & Contact Footer */}
-          <LegalLinksFooter />
+          <LegalLinksFooter className="pb-20 md:pb-5" />
         </div>
+
+        {/* Mobile Bottom Navigation (< md) */}
+        <MobileBottomNav />
 
         {/* Global Modals & Drawers */}
         <RegisterMealDrawer />
