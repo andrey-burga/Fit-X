@@ -117,6 +117,16 @@ export interface DailyLogEntry {
   updatedAt?: string;
 }
 
+export interface BiometricLogEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  recordedAt: string;
+  weightKg: number;
+  bodyFatPct?: number;
+  heightCm?: number;
+  notes?: string;
+}
+
 export interface BiometricConfig {
   weightKg: number; // 74.5
   heightCm: number; // 178

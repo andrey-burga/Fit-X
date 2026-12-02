@@ -1612,6 +1612,91 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
       };
     },
   },
+  {
+    ...specById('auth.changePassword'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const result = await ctx.authGuard.changeOwnPassword(ctx.req, actor);
+      assertStrictCookieAttributes(result.setCookieHeader, {
+        crossSiteCookies: ctx.authGuard.sessionTokens.isCrossSiteCookiesEnabled(),
+        requireSecure: ctx.authGuard.sessionTokens.isSecureCookieRequired(),
+      });
+      return {
+        status: 200,
+        headers: {
+          ...ctx.corsHeaders,
+          'Set-Cookie': result.setCookieHeader,
+          'X-Vigor-CSRF-Token': result.csrfToken,
+        },
+        body: buildUnifiedAuthBody(result.actor, {
+          sid: result.sid,
+          expiresAt: result.expiresAt,
+          expiresAtEpochSec: result.expiresAtEpochSec,
+          absoluteExpiresAtEpochSec: result.absoluteExpiresAtEpochSec,
+          csrfToken: result.csrfToken,
+        }),
+      };
+    },
+  },
+  {
+    ...specById('athlete.biometricLogs.list'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const startDate = queryStringParam(ctx.req.query, 'startDate');
+      const endDate = queryStringParam(ctx.req.query, 'endDate');
+      const limit = queryIntParam(ctx.req.query, 'limit', 1, 100);
+      const startKey = queryStringParam(ctx.req.query, 'startKey');
+      if ((startDate && !endDate) || (!startDate && endDate)) {
+        throw new DomainValidationError(
+          'INVALID_QUERY_PARAMETER',
+          'startDate and endDate must both be provided together.',
+          400
+        );
+      }
+      if (
+        startDate &&
+        endDate &&
+        (!YYYY_MM_DD_RE.test(startDate) || !YYYY_MM_DD_RE.test(endDate) || startDate > endDate)
+      ) {
+        throw new DomainValidationError(
+          'INVALID_QUERY_PARAMETER',
+          'Valid startDate and endDate (startDate <= endDate) matching YYYY-MM-DD are required.',
+          400
+        );
+      }
+      const page = await ctx.athleteService.listBiometricLogs(actor, {
+        startDate,
+        endDate,
+        limit,
+        startKey,
+      });
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          items: page.items,
+          biometricLogs: page.items.map(i => i.payload),
+          nextStartKey: page.nextStartKey,
+        },
+      };
+    },
+  },
+  {
+    ...specById('athlete.biometricLogs.create'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const logId =
+        body.id !== undefined ? validateSafeIdentifier(body.id, 'id') : generateEntityId('biolog');
+      const item = await ctx.athleteService.recordBiometricLog(actor, logId, body);
+      return {
+        status: 201,
+        headers: ctx.corsHeaders,
+        body: { success: true, biometricLog: item.payload, item },
+      };
+    },
+  },
 ];
 
 interface CompiledRouteEntry {

@@ -142,45 +142,17 @@ export const GuideSettingsView: React.FC = () => {
     updateBiometrics,
     updateAthletePreferences,
     updateAthleteProfile,
+    navigate,
     isDemoMode,
   } = useApp();
 
-  // Biometric & PAL draft state (unified inside Block 1)
-  const [weightKg, setWeightKg] = useState<number>(biometrics.weightKg || 74.5);
-  const [heightCm, setHeightCm] = useState<number>(biometrics.heightCm || 178);
-  const [age, setAge] = useState<number>(biometrics.age || 30);
-  const [sex, setSex] = useState<BiologicalSex>(biometrics.sex === 'female' ? 'female' : 'male');
-  const [palFactor, setPalFactor] = useState<number>(biometrics.palFactor || 1.55);
+  // Authoritative biometrics & PAL read directly from Perfil del Atleta
+  const weightKg = biometrics.weightKg || 74.5;
+  const heightCm = biometrics.heightCm || 178;
+  const age = biometrics.age || 30;
+  const sex: BiologicalSex = biometrics.sex === 'female' ? 'female' : 'male';
+  const palFactor = biometrics.palFactor || 1.55;
 
-  const initialBmr = computeMifflinStJeorBmr(
-    biometrics.weightKg || 74.5,
-    biometrics.heightCm || 178,
-    biometrics.age || 30,
-    biometrics.sex === 'female' ? 'female' : 'male'
-  );
-  const initialTdee = Math.round(initialBmr * (biometrics.palFactor || 1.55));
-  const initialGoal = inferProtocolGoal(biometrics.targetDeltaKcal, currentUser?.goal);
-
-  const [selectedGoal, setSelectedGoal] = useState<ProtocolGoal>(initialGoal);
-  const [targetCalories, setTargetCalories] = useState<number>(
-    biometrics.targetCalories || initialTdee + GOAL_PRESETS[initialGoal].deltaKcal
-  );
-  const [proteinG, setProteinG] = useState<number>(
-    biometrics.targetProteinG || Math.round((biometrics.weightKg || 74.5) * GOAL_PRESETS[initialGoal].proteinPerKg)
-  );
-  const [fatG, setFatG] = useState<number>(
-    biometrics.targetFatG || Math.round((biometrics.weightKg || 74.5) * GOAL_PRESETS[initialGoal].fatPerKg)
-  );
-  const [mealsPerDay, setMealsPerDay] = useState<number>(athletePreferences.mealsPerDay || 4);
-  const [dailyWaterLiters, setDailyWaterLiters] = useState<number>(
-    athletePreferences.dailyWaterLiters ?? Math.max(2.0, Math.round((biometrics.weightKg || 74.5) * 0.04 * 4) / 4)
-  );
-
-  const [isDirty, setIsDirty] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [openGuideIds, setOpenGuideIds] = useState<string[]>([]);
-
-  // Live metabolic calculation from editable biometrics & PAL
   const liveBmr = useMemo(
     () => computeMifflinStJeorBmr(weightKg, heightCm, age, sex),
     [weightKg, heightCm, age, sex]
@@ -190,6 +162,27 @@ export const GuideSettingsView: React.FC = () => {
     () => Math.round(liveBmr * (Number.isFinite(palFactor) && palFactor >= 1 ? palFactor : 1.55)),
     [liveBmr, palFactor]
   );
+
+  const initialGoal = inferProtocolGoal(biometrics.targetDeltaKcal, currentUser?.goal);
+
+  const [selectedGoal, setSelectedGoal] = useState<ProtocolGoal>(initialGoal);
+  const [targetCalories, setTargetCalories] = useState<number>(
+    biometrics.targetCalories || liveTdee + GOAL_PRESETS[initialGoal].deltaKcal
+  );
+  const [proteinG, setProteinG] = useState<number>(
+    biometrics.targetProteinG || Math.round(weightKg * GOAL_PRESETS[initialGoal].proteinPerKg)
+  );
+  const [fatG, setFatG] = useState<number>(
+    biometrics.targetFatG || Math.round(weightKg * GOAL_PRESETS[initialGoal].fatPerKg)
+  );
+  const [mealsPerDay, setMealsPerDay] = useState<number>(athletePreferences.mealsPerDay || 4);
+  const [dailyWaterLiters, setDailyWaterLiters] = useState<number>(
+    athletePreferences.dailyWaterLiters ?? Math.max(2.0, Math.round(weightKg * 0.04 * 4) / 4)
+  );
+
+  const [isDirty, setIsDirty] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [openGuideIds, setOpenGuideIds] = useState<string[]>([]);
 
   // Sync draft when remote biometrics/preferences hydrate (unless user has unsaved edits)
   useEffect(() => {
@@ -203,11 +196,6 @@ export const GuideSettingsView: React.FC = () => {
     const nextTdee = Math.round(nextBmr * nextPal);
     const inferred = inferProtocolGoal(biometrics.targetDeltaKcal, currentUser?.goal);
 
-    setWeightKg(nextWeight);
-    setHeightCm(nextHeight);
-    setAge(nextAge);
-    setSex(nextSex);
-    setPalFactor(nextPal);
     setSelectedGoal(inferred);
     setTargetCalories(biometrics.targetCalories || nextTdee + GOAL_PRESETS[inferred].deltaKcal);
     setProteinG(biometrics.targetProteinG || Math.round(nextWeight * GOAL_PRESETS[inferred].proteinPerKg));
@@ -320,24 +308,9 @@ export const GuideSettingsView: React.FC = () => {
   const handleSaveSettings = async () => {
     if (isSaving) return;
 
-    if (!Number.isFinite(weightKg) || weightKg < 25 || weightKg > 300) {
-      showToast('Ingresa un peso válido entre 25 y 300 kg.', 'warning');
-      return;
-    }
-    if (!Number.isFinite(heightCm) || heightCm < 100 || heightCm > 250) {
-      showToast('Ingresa una altura válida entre 100 y 250 cm.', 'warning');
-      return;
-    }
-    if (!Number.isFinite(age) || age < 14 || age > 100) {
-      showToast('Ingresa una edad válida entre 14 y 100 años.', 'warning');
-      return;
-    }
-
     setIsSaving(true);
     try {
-      const cleanWeight = Math.round(weightKg * 10) / 10;
-      const cleanHeight = Math.round(heightCm);
-      const cleanAge = Math.round(age);
+      const cleanWeight = Math.max(25, Math.round(weightKg * 10) / 10);
       const proteinPerKg = Math.max(0.5, Math.min(4.5, Math.round((proteinG / cleanWeight) * 100) / 100));
       const fatPerKg = Math.max(0.3, Math.min(3.0, Math.round((fatG / cleanWeight) * 100) / 100));
       const targetDeltaKcal = Math.max(-2000, Math.min(2000, Math.round(targetCalories - liveTdee)));
@@ -346,11 +319,6 @@ export const GuideSettingsView: React.FC = () => {
       const [bioRes, prefRes, profileRes] = await Promise.all([
         updateBiometrics(
           {
-            weightKg: cleanWeight,
-            heightCm: cleanHeight,
-            age: cleanAge,
-            sex,
-            palFactor,
             bmr: liveBmr,
             tdee: liveTdee,
             targetDeltaKcal,
@@ -374,7 +342,7 @@ export const GuideSettingsView: React.FC = () => {
       ]);
 
       if (!bioRes.success) {
-        showToast(bioRes.error || 'No se pudieron guardar tu biometría, calorías y macros.', 'warning');
+        showToast(bioRes.error || 'No se pudieron guardar tus calorías y macros.', 'warning');
         return;
       }
       if (!prefRes.success) {
@@ -389,8 +357,8 @@ export const GuideSettingsView: React.FC = () => {
       setIsDirty(false);
       showToast(
         isDemoMode
-          ? 'Protocolo nutricional y biometría guardados en modo local'
-          : 'Protocolo nutricional y biometría guardados correctamente',
+          ? 'Protocolo nutricional guardado en modo local'
+          : 'Protocolo nutricional guardado correctamente',
         'success'
       );
     } finally {
@@ -417,180 +385,101 @@ export const GuideSettingsView: React.FC = () => {
           Guía y Ajustes del Protocolo Nutricional
         </h1>
         <p className="font-body-md text-body-md text-on-surface-variant">
-          Configura tu biometría, nivel de actividad (PAL), calorías y macronutrientes en un solo lugar, junto con tus preferencias diarias y pautas prácticas.
+          Calcula y ajusta tus calorías objetivo y reparto de macronutrientes (g y g/kg) a partir de los datos biométricos registrados en tu Perfil del Atleta.
         </p>
       </header>
 
-      {/* BLOQUE 1 — CONFIGURACIÓN DEL PROTOCOLO (BIOMETRÍA + METABOLISMO + MACROS) */}
+      {/* BLOQUE 1 — RESUMEN BIOMÉTRICO DEL PERFIL + METABOLISMO + MACROS */}
       <section className="bg-surface-container-lowest rounded-2xl border border-surface-container p-5 sm:p-space-lg flex flex-col gap-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-surface-container/70">
           <div className="flex flex-col gap-0.5">
             <h2 className="font-headline-sm text-lg font-bold text-on-surface">
-              Configuración del Protocolo y Metabolismo
+              Cálculo Calórico y Macronutrientes
             </h2>
             <p className="text-xs text-on-surface-variant">
-              Actualiza tus datos biométricos y factor de actividad para calcular tu TMB y GET (Mifflin-St Jeor) en tiempo real.
+              TMB y GET calculados automáticamente (Mifflin-St Jeor) con tu biometría actual del Perfil.
             </p>
           </div>
-          <span className="text-xs font-semibold text-on-surface-variant tabular-nums shrink-0">
-            Atleta: <strong className="text-on-surface">{currentUser?.name || 'Atleta'}</strong>
-          </span>
+          <button
+            type="button"
+            onClick={() => navigate('perfil-atleta')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container text-xs font-bold text-primary transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start md:self-auto"
+          >
+            <span className="material-symbols-outlined text-base">person</span>
+            <span>Actualizar biometría en Perfil</span>
+          </button>
         </div>
 
-        {/* 1.1 Biometric Inputs & PAL Selector */}
-        <div className="flex flex-col gap-4">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="p-3.5 rounded-xl bg-surface-container-low/50 border border-surface-container flex flex-col gap-1.5">
-              <label htmlFor="bio-weight" className="text-xs font-semibold text-on-surface-variant">
-                Peso actual (kg)
-              </label>
-              <input
-                id="bio-weight"
-                type="number"
-                step="0.1"
-                min={25}
-                max={300}
-                value={weightKg}
-                onChange={e => {
-                  setWeightKg(parseFloat(e.target.value) || 0);
-                  setIsDirty(true);
-                }}
-                className="w-full px-3 py-2 rounded-lg bg-surface-container-lowest border border-surface-container font-mono text-base font-bold text-on-surface tabular-nums focus:outline-none focus:border-primary"
-              />
+        {/* 1.1 Read-Only Profile Biometrics Summary + Live TMB & GET Readout */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+          <div className="lg:col-span-5 p-4 rounded-xl bg-surface-container-low/50 border border-surface-container flex flex-col justify-between gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-on-surface-variant">
+                Resumen Biométrico del Perfil
+              </span>
+              <span className="text-[11px] font-semibold text-on-surface-variant truncate">
+                {currentUser?.name || 'Atleta'}
+              </span>
             </div>
-
-            <div className="p-3.5 rounded-xl bg-surface-container-low/50 border border-surface-container flex flex-col gap-1.5">
-              <label htmlFor="bio-height" className="text-xs font-semibold text-on-surface-variant">
-                Altura (cm)
-              </label>
-              <input
-                id="bio-height"
-                type="number"
-                step="1"
-                min={100}
-                max={250}
-                value={heightCm}
-                onChange={e => {
-                  setHeightCm(parseFloat(e.target.value) || 0);
-                  setIsDirty(true);
-                }}
-                className="w-full px-3 py-2 rounded-lg bg-surface-container-lowest border border-surface-container font-mono text-base font-bold text-on-surface tabular-nums focus:outline-none focus:border-primary"
-              />
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-surface-container-low/50 border border-surface-container flex flex-col gap-1.5">
-              <label htmlFor="bio-age" className="text-xs font-semibold text-on-surface-variant">
-                Edad (años)
-              </label>
-              <input
-                id="bio-age"
-                type="number"
-                step="1"
-                min={14}
-                max={100}
-                value={age}
-                onChange={e => {
-                  setAge(parseInt(e.target.value, 10) || 0);
-                  setIsDirty(true);
-                }}
-                className="w-full px-3 py-2 rounded-lg bg-surface-container-lowest border border-surface-container font-mono text-base font-bold text-on-surface tabular-nums focus:outline-none focus:border-primary"
-              />
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-surface-container-low/50 border border-surface-container flex flex-col gap-1.5">
-              <span className="text-xs font-semibold text-on-surface-variant">Sexo (ecuación)</span>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-surface-container-lowest rounded-lg border border-surface-container">
-                {(
-                  [
-                    { id: 'male', label: 'Hombre' },
-                    { id: 'female', label: 'Mujer' },
-                  ] as Array<{ id: BiologicalSex; label: string }>
-                ).map(opt => {
-                  const active = sex === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        setSex(opt.id);
-                        setIsDirty(true);
-                      }}
-                      className={`py-1.5 px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-primary text-on-primary'
-                          : 'text-on-surface-variant hover:text-on-surface'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs tabular-nums">
+              <div>
+                <span className="text-[11px] text-on-surface-variant block">Peso</span>
+                <span className="font-mono font-bold text-on-surface">{weightKg.toFixed(1)} kg</span>
+              </div>
+              <div>
+                <span className="text-[11px] text-on-surface-variant block">Altura</span>
+                <span className="font-mono font-bold text-on-surface">{Math.round(heightCm)} cm</span>
+              </div>
+              <div>
+                <span className="text-[11px] text-on-surface-variant block">Edad / Sexo</span>
+                <span className="font-mono font-bold text-on-surface">
+                  {age}a · {sex === 'female' ? 'Mujer' : 'Hombre'}
+                </span>
+              </div>
+              <div className="col-span-2 sm:col-span-3 pt-1 border-t border-surface-container/60 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-on-surface-variant">Factor PAL activo</span>
+                <span className="font-mono font-semibold text-primary">
+                  {PAL_OPTIONS.find(p => Math.abs(p.value - palFactor) < 0.02)?.shortLabel || `PAL ${palFactor}`}
+                </span>
               </div>
             </div>
           </div>
 
-          {/* PAL Selector + Transparent TMB & GET/TDEE Readout */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
-            <div className="lg:col-span-5 p-3.5 rounded-xl bg-surface-container-low/50 border border-surface-container flex flex-col justify-between gap-2">
-              <label htmlFor="select-pal-unified" className="text-xs font-semibold text-on-surface-variant">
-                Factor de Actividad Física (PAL)
-              </label>
-              <select
-                id="select-pal-unified"
-                value={palFactor}
-                onChange={e => {
-                  setPalFactor(parseFloat(e.target.value));
-                  setIsDirty(true);
-                }}
-                className="w-full px-3 py-2.5 rounded-lg bg-surface-container-lowest border border-surface-container text-sm font-medium text-on-surface focus:outline-none focus:border-primary cursor-pointer"
-              >
-                {PAL_OPTIONS.map(opt => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <span className="text-[11px] text-on-surface-variant">
-                Multiplica tu TMB para obtener tu gasto calórico diario estimado.
+          <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="p-4 rounded-xl bg-surface-container-low/50 border border-surface-container flex flex-col justify-between gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider">
+                  TMB (Basal)
+                </span>
+                <span className="text-[11px] font-mono text-on-surface-variant">Mifflin-St Jeor</span>
+              </div>
+              <div className="flex items-baseline gap-1.5 tabular-nums">
+                <span className="font-headline-sm text-2xl font-bold text-on-surface">
+                  {liveBmr.toLocaleString('es-ES')}
+                </span>
+                <span className="text-xs font-medium text-on-surface-variant">kcal / día</span>
+              </div>
+              <span className="text-[11px] font-mono text-on-surface-variant tabular-nums truncate">
+                (10×{weightKg || 0}) + (6.25×{heightCm || 0}) − (5×{age || 0}) {sexFormulaSuffix}
               </span>
             </div>
 
-            <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="p-3.5 rounded-xl bg-surface-container-low/50 border border-surface-container flex flex-col justify-between gap-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider">
-                    TMB (Basal)
-                  </span>
-                  <span className="text-[11px] font-mono text-on-surface-variant">Mifflin-St Jeor</span>
-                </div>
-                <div className="flex items-baseline gap-1.5 tabular-nums">
-                  <span className="font-headline-sm text-2xl font-bold text-on-surface">
-                    {liveBmr.toLocaleString('es-ES')}
-                  </span>
-                  <span className="text-xs font-medium text-on-surface-variant">kcal / día</span>
-                </div>
-                <span className="text-[11px] font-mono text-on-surface-variant tabular-nums truncate">
-                  (10×{weightKg || 0}) + (6.25×{heightCm || 0}) − (5×{age || 0}) {sexFormulaSuffix}
+            <div className="p-4 rounded-xl bg-primary/6 border border-primary/40 flex flex-col justify-between gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-primary uppercase tracking-wider">
+                  GET / TDEE
                 </span>
+                <span className="text-[11px] font-mono font-semibold text-primary">Gasto Total</span>
               </div>
-
-              <div className="p-3.5 rounded-xl bg-primary/6 border border-primary/40 flex flex-col justify-between gap-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-primary uppercase tracking-wider">
-                    GET / TDEE
-                  </span>
-                  <span className="text-[11px] font-mono font-semibold text-primary">Gasto Total</span>
-                </div>
-                <div className="flex items-baseline gap-1.5 tabular-nums">
-                  <span className="font-headline-sm text-2xl font-bold text-on-surface">
-                    {liveTdee.toLocaleString('es-ES')}
-                  </span>
-                  <span className="text-xs font-medium text-on-surface-variant">kcal / día</span>
-                </div>
-                <span className="text-[11px] font-mono text-on-surface-variant tabular-nums truncate">
-                  TMB ({liveBmr}) × PAL ({palFactor}) = {liveTdee} kcal
+              <div className="flex items-baseline gap-1.5 tabular-nums">
+                <span className="font-headline-sm text-2xl font-bold text-on-surface">
+                  {liveTdee.toLocaleString('es-ES')}
                 </span>
+                <span className="text-xs font-medium text-on-surface-variant">kcal / día</span>
               </div>
+              <span className="text-[11px] font-mono text-on-surface-variant tabular-nums truncate">
+                TMB ({liveBmr}) × PAL ({palFactor}) = {liveTdee} kcal
+              </span>
             </div>
           </div>
         </div>
@@ -736,11 +625,11 @@ export const GuideSettingsView: React.FC = () => {
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-on-surface">Proteína</span>
                 <span className="font-mono text-xs font-semibold text-primary tabular-nums">
-                  {macroBreakdown.proteinPct}% · {macroBreakdown.proteinPerKg} g/kg
+                  {macroBreakdown.proteinPct}% · {macroBreakdown.proteinKcal} kcal
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-baseline gap-1.5">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="flex items-baseline gap-1">
                   <input
                     type="number"
                     min={40}
@@ -748,13 +637,26 @@ export const GuideSettingsView: React.FC = () => {
                     value={proteinG}
                     onChange={e => handleProteinChange(Number(e.target.value))}
                     aria-label="Gramos diarios de proteína"
-                    className="w-20 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-surface-container font-mono text-lg font-bold text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-surface-container font-mono text-base font-bold text-on-surface tabular-nums focus:outline-none focus:border-primary"
                   />
-                  <span className="text-xs font-semibold text-on-surface-variant">g</span>
+                  <span className="text-xs font-semibold text-on-surface-variant shrink-0">g</span>
                 </div>
-                <span className="font-mono text-xs text-on-surface-variant tabular-nums">
-                  {macroBreakdown.proteinKcal} kcal
-                </span>
+                <div className="flex items-baseline gap-1">
+                  <input
+                    type="number"
+                    step="0.1"
+                    min={0.8}
+                    max={4.0}
+                    value={macroBreakdown.proteinPerKg}
+                    onChange={e => {
+                      const ratio = Math.max(0.8, Math.min(4.0, parseFloat(e.target.value) || 0));
+                      handleProteinChange(Math.round(ratio * (weightKg || 70)));
+                    }}
+                    aria-label="Gramos de proteína por kg"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-surface-container font-mono text-sm font-bold text-primary tabular-nums focus:outline-none focus:border-primary"
+                  />
+                  <span className="text-[11px] font-semibold text-on-surface-variant shrink-0">g/kg</span>
+                </div>
               </div>
               <input
                 type="range"
@@ -784,7 +686,7 @@ export const GuideSettingsView: React.FC = () => {
                     value={carbsG}
                     onChange={e => handleCarbsChange(Number(e.target.value))}
                     aria-label="Gramos diarios de carbohidratos"
-                    className="w-20 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-surface-container font-mono text-lg font-bold text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                    className="w-24 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-surface-container font-mono text-base font-bold text-on-surface tabular-nums focus:outline-none focus:border-primary"
                   />
                   <span className="text-xs font-semibold text-on-surface-variant">g</span>
                 </div>
@@ -793,7 +695,7 @@ export const GuideSettingsView: React.FC = () => {
                 </span>
               </div>
               <span className="text-[11px] text-on-surface-variant">
-                Se ajusta automáticamente al modificar calorías, proteína o grasas.
+                Se ajusta automáticamente con el presupuesto calórico restante.
               </span>
             </div>
 
@@ -802,11 +704,11 @@ export const GuideSettingsView: React.FC = () => {
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-on-surface">Grasas</span>
                 <span className="font-mono text-xs font-semibold text-on-surface-variant tabular-nums">
-                  {macroBreakdown.fatPct}% · {macroBreakdown.fatPerKg} g/kg
+                  {macroBreakdown.fatPct}% · {macroBreakdown.fatKcal} kcal
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-baseline gap-1.5">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="flex items-baseline gap-1">
                   <input
                     type="number"
                     min={25}
@@ -814,13 +716,26 @@ export const GuideSettingsView: React.FC = () => {
                     value={fatG}
                     onChange={e => handleFatChange(Number(e.target.value))}
                     aria-label="Gramos diarios de grasas"
-                    className="w-20 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-surface-container font-mono text-lg font-bold text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-surface-container font-mono text-base font-bold text-on-surface tabular-nums focus:outline-none focus:border-primary"
                   />
-                  <span className="text-xs font-semibold text-on-surface-variant">g</span>
+                  <span className="text-xs font-semibold text-on-surface-variant shrink-0">g</span>
                 </div>
-                <span className="font-mono text-xs text-on-surface-variant tabular-nums">
-                  {macroBreakdown.fatKcal} kcal
-                </span>
+                <div className="flex items-baseline gap-1">
+                  <input
+                    type="number"
+                    step="0.05"
+                    min={0.4}
+                    max={2.0}
+                    value={macroBreakdown.fatPerKg}
+                    onChange={e => {
+                      const ratio = Math.max(0.4, Math.min(2.0, parseFloat(e.target.value) || 0));
+                      handleFatChange(Math.round(ratio * (weightKg || 70)));
+                    }}
+                    aria-label="Gramos de grasas por kg"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-surface-container font-mono text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                  />
+                  <span className="text-[11px] font-semibold text-on-surface-variant shrink-0">g/kg</span>
+                </div>
               </div>
               <input
                 type="range"
@@ -839,8 +754,8 @@ export const GuideSettingsView: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-surface-container/70">
           <span className="text-xs text-on-surface-variant">
             {isDirty
-              ? 'Tienes cambios pendientes por guardar (biometría, actividad, calorías y preferencias).'
-              : 'Tu biometría, protocolo nutricional y preferencias están sincronizados con tu cuenta.'}
+              ? 'Tienes cambios pendientes en tus metas calóricas, macros o preferencias diarias.'
+              : 'Tus calorías, macronutrientes y preferencias están sincronizados con tu Perfil del Atleta.'}
           </span>
           <button
             type="button"

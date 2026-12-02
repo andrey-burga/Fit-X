@@ -12,6 +12,7 @@ import type {
   AdminInvitationModel,
   AdminStatsModel,
   AuditLogModel,
+  BiometricLogRecord,
   BiometricsPayload,
   CardioSessionRecord,
   DailyLogRecord,
@@ -112,6 +113,7 @@ export interface CleanSlateWorkspaceSnapshot {
   cardioSessions: CardioSessionRecord[];
   notifications: NotificationRecord[];
   dailyLogs?: DailyLogRecord[];
+  biometricLogs?: BiometricLogRecord[];
 }
 
 export interface OnboardingCompletionInput {
@@ -134,7 +136,19 @@ export interface IAthleteWorkspaceRepository {
     actorUid: string,
     input: OnboardingCompletionInput
   ): Promise<{ profile: UserAccountModel; biometrics: BiometricsPayload; preferences: PreferencesPayload }>;
-  saveBiometrics(actorUid: string, payload: BiometricsPayload): Promise<BiometricsPayload>;
+  saveBiometrics(
+    actorUid: string,
+    payload: BiometricsPayload,
+    options?: { recordHistory?: boolean; logDate?: string; logNotes?: string }
+  ): Promise<BiometricsPayload>;
+  listBiometricLogs(
+    actorUid: string,
+    options?: { startDate?: string; endDate?: string; limit?: number; startKey?: string }
+  ): Promise<{ items: BiometricLogRecord[]; nextStartKey?: string }>;
+  addBiometricLog(
+    actorUid: string,
+    input: { date?: string; weightKg: number; bodyFatPct?: number; heightCm?: number; notes?: string; id?: string }
+  ): Promise<BiometricLogRecord>;
   savePreferences(actorUid: string, payload: PreferencesPayload): Promise<PreferencesPayload>;
 
   logMeal(actorUid: string, meal: Omit<MealLogRecord, 'id'> & { id?: string }): Promise<MealLogRecord>;

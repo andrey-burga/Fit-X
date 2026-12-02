@@ -7,6 +7,7 @@
  */
 
 import type {
+  BiometricLogRecord,
   BiometricsPayload,
   CardioSessionRecord,
   DailyLogRecord,
@@ -26,6 +27,7 @@ import type {
 } from '../api/contracts/cleanSlateModels';
 import type {
   BiometricConfig,
+  BiometricLogEntry,
   CardioSession,
   DailyLogEntry,
   GroceryDepartment,
@@ -138,6 +140,7 @@ export function fromCleanProfile(model: UserAccountModel): UserProfile {
     onboardingCompleted: Boolean(model.onboardingCompleted),
     onboardingStep: typeof model.onboardingStep === 'number' ? model.onboardingStep : 1,
     goal: (model.goal as AthleteGoal | undefined) || 'ganancia_muscular',
+    ...(model.accepted_terms_at ? { acceptedTermsAt: model.accepted_terms_at } : {}),
   };
 }
 
@@ -226,6 +229,25 @@ export function toCleanBiometrics(bio: BiometricConfig): BiometricsPayload {
           },
         }
       : {}),
+  };
+}
+
+export function fromCleanBiometricLog(rec: BiometricLogRecord & Record<string, any>): BiometricLogEntry {
+  const fallbackDate = getTodayLocalDateString();
+  const rawDate = String(rec.date || rec.recordedAt || fallbackDate).slice(0, 10);
+  const weightKg = Math.round(Number(rec.weightKg || 70) * 10) / 10;
+  return {
+    id: String(rec.id || `biolog_${Date.now()}`),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : fallbackDate,
+    recordedAt: String(rec.recordedAt || rec.createdAt || new Date().toISOString()),
+    weightKg: Number.isFinite(weightKg) ? weightKg : 70,
+    ...(typeof rec.bodyFatPct === 'number' && Number.isFinite(rec.bodyFatPct)
+      ? { bodyFatPct: Math.round(rec.bodyFatPct * 10) / 10 }
+      : {}),
+    ...(typeof rec.heightCm === 'number' && Number.isFinite(rec.heightCm)
+      ? { heightCm: Math.round(rec.heightCm) }
+      : {}),
+    ...(typeof rec.notes === 'string' && rec.notes.trim() ? { notes: rec.notes.trim() } : {}),
   };
 }
 

@@ -43,6 +43,7 @@ import {
 import { CatalystTimeoutError, type ICleanSlateNoSQLAdapter } from '../nosql/cleanSlateEngine.js';
 import { hashPasswordScrypt, verifyPasswordScrypt } from './passwordHash.js';
 import {
+  changeUserPasswordInPg,
   findUserAuthRecordByEmail,
   registerOrActivateInvitedUserInPg,
   updateUserLastSignInAndPasswordIfNeeded,
@@ -1930,6 +1931,103 @@ export class CleanSlateAuthGuard {
     }
 
     return { revokedAll: true, targetUid, newSessionEpoch: nextEpoch };
+  }
+
+  /**
+   * Changes the authenticated user's password after verifying currentPassword via `crypto.scryptSync`
+   * + `timingSafeEqual`, bumps `sessionEpoch` to revoke other sessions, and issues a fresh session.
+   */
+  async changeOwnPassword(
+    req: IncomingHttpRequest,
+    actor: AuthoritativeActor
+  ): Promise<{
+    actor: AuthoritativeActor;
+    signedSessionCookie: string;
+    setCookieHeader: string;
+    sid: string;
+    expiresAt: string;
+    expiresAtEpochSec: number;
+    absoluteExpiresAtEpochSec: number;
+    csrfToken: string;
+  }> {
+    assertNoIdentitySpoofing(req, false);
+    const body =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : {};
+    const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+    const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+
+    if (!currentPassword) {
+      throw new AuthGuardError(400, 'CURRENT_PASSWORD_REQUIRED', 'Debes ingresar tu contraseña actual.');
+    }
+    if (newPassword.length < 8 || newPassword.length > 256) {
+      throw new AuthGuardError(
+        400,
+        'INVALID_PASSWORD_POLICY',
+        'La nueva contraseña debe tener entre 8 y 256 caracteres.'
+      );
+    }
+    if (newPassword === currentPassword) {
+      throw new AuthGuardError(
+        400,
+        'SAME_PASSWORD_REJECTED',
+        'La nueva contraseña debe ser distinta a la actual.'
+      );
+    }
+
+    let updatedUser: UserAccountItem;
+    try {
+      updatedUser = await changeUserPasswordInPg({
+        uid: actor.catalystUserId,
+        currentPassword,
+        newPassword,
+      });
+    } catch (err) {
+      const errObj = err as { statusCode?: unknown; code?: unknown; message?: unknown };
+      const statusCode =
+        errObj.statusCode === 400 ||
+        errObj.statusCode === 401 ||
+        errObj.statusCode === 403 ||
+        errObj.statusCode === 404
+          ? errObj.statusCode
+          : 503;
+      const code = typeof errObj.code === 'string' ? errObj.code : 'PASSWORD_CHANGE_FAILED';
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof errObj.message === 'string'
+            ? errObj.message
+            : 'No se pudo actualizar la contraseña.';
+      throw new AuthGuardError(statusCode, code, msg);
+    }
+
+    const updatedActor: AuthoritativeActor = {
+      catalystUserId: updatedUser.uid,
+      email: updatedUser.email,
+      normalizedEmail: updatedUser.normalizedEmail,
+      displayName: updatedUser.displayName,
+      role: updatedUser.role,
+      roleVersion: updatedUser.roleVersion,
+      sessionEpoch: updatedUser.sessionEpoch,
+      accountStatus: updatedUser.accountStatus,
+      isConfirmed: actor.isConfirmed,
+    };
+    const issued = await this.issueSignedSession(updatedActor);
+    return {
+      actor: {
+        ...updatedActor,
+        sessionId: issued.sid,
+        sessionExpiresAtEpochSec: issued.expiresAtEpochSec,
+      },
+      sid: issued.sid,
+      expiresAt: issued.expiresAt,
+      expiresAtEpochSec: issued.expiresAtEpochSec,
+      absoluteExpiresAtEpochSec: issued.absoluteExpiresAtEpochSec,
+      signedSessionCookie: issued.token,
+      setCookieHeader: issued.setCookieHeader,
+      csrfToken: issued.csrfToken,
+    };
   }
 
   /**

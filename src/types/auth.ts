@@ -11,6 +11,7 @@ export interface UserProfile {
   onboardingCompleted?: boolean;
   onboardingStep?: number;
   goal?: AthleteGoal;
+  acceptedTermsAt?: string;
 }
 
 export type WeightUnit = 'kg' | 'lbs';

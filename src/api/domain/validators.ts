@@ -113,6 +113,28 @@ export function validateBiometricsInput(payload: Record<string, unknown>): void 
   }
 }
 
+export function validateBiometricLogInput(payload: Record<string, unknown>): void {
+  if (
+    payload.date !== undefined &&
+    (!isNonEmptyString(payload.date, 20) || !/^\d{4}-\d{2}-\d{2}$/.test(String(payload.date)))
+  ) {
+    throw new CleanSlateRepositoryError('INVALID_BIOMETRIC_LOG', 'La fecha debe cumplir el formato YYYY-MM-DD.', 400);
+  }
+  if (!isFiniteNumber(payload.weightKg, 20, 350)) {
+    throw new CleanSlateRepositoryError('INVALID_BIOMETRIC_LOG', 'El peso corporal debe estar entre 20 y 350 kg.', 400);
+  }
+  if (payload.bodyFatPct !== undefined && !isFiniteNumber(payload.bodyFatPct, 2, 70)) {
+    throw new CleanSlateRepositoryError('INVALID_BIOMETRIC_LOG', 'El % de grasa corporal debe estar entre 2% y 70%.', 400);
+  }
+  if (payload.heightCm !== undefined && !isFiniteNumber(payload.heightCm, 90, 260)) {
+    throw new CleanSlateRepositoryError('INVALID_BIOMETRIC_LOG', 'La estatura debe estar entre 90 y 260 cm.', 400);
+  }
+  if (payload.notes !== undefined && (typeof payload.notes !== 'string' || payload.notes.length > 500)) {
+    throw new CleanSlateRepositoryError('INVALID_BIOMETRIC_LOG', 'La nota no puede superar 500 caracteres.', 400);
+  }
+  assertPayloadSizeBudget(payload);
+}
+
 export function validateMealLogInput(payload: Record<string, unknown>): void {
   if (!isNonEmptyString(payload.dateTime, 40) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(payload.dateTime))) {
     throw new CleanSlateRepositoryError('INVALID_MEAL_LOG', 'La fecha y hora deben cumplir el formato YYYY-MM-DDTHH:mm.', 400);

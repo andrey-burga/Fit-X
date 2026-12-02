@@ -27,7 +27,8 @@ export type UserDataEntityType =
   | 'WORKOUT_SET'
   | 'CARDIO_SESSION'
   | 'NOTIFICATION'
-  | 'DAILY_LOG';
+  | 'DAILY_LOG'
+  | 'biometric_log';
 
 export const CATALYST_BUDGET_LIMITS = {
   MAX_ITEM_BYTES: 400 * 1024,
@@ -116,6 +117,16 @@ export interface BiometricsPayload {
       targetDeltaKcal: number;
     };
   };
+}
+
+export interface BiometricLogRecord {
+  id: string;
+  date: string;
+  recordedAt: string;
+  weightKg: number;
+  bodyFatPct?: number;
+  heightCm?: number;
+  notes?: string;
 }
 
 export interface NotificationPreferencesModel {

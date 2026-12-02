@@ -7,7 +7,7 @@
  */
 
 import crypto from 'node:crypto';
-import { hashPasswordScrypt } from '../auth/passwordHash.js';
+import { hashPasswordScrypt, verifyPasswordScrypt } from '../auth/passwordHash.js';
 import {
   KeyBuilders,
   type AdminInvitationItem,
@@ -625,5 +625,168 @@ export async function seedInitialSuperadminIfEmpty(): Promise<{
       })
     );
     return { seeded: true, email: rawEmail };
+  });
+}
+
+export async function changeUserPasswordInPg(params: {
+  uid: string;
+  currentPassword: string;
+  newPassword: string;
+}): Promise<UserAccountItem> {
+  if (!isDatabaseConfigured()) {
+    throw Object.assign(new Error('Base de datos no configurada para cambio de contraseña.'), {
+      code: 'DATABASE_UNAVAILABLE',
+      statusCode: 503,
+    });
+  }
+
+  const cleanUid = params.uid.trim();
+  if (!cleanUid) {
+    throw Object.assign(new Error('Usuario inválido.'), {
+      code: 'INVALID_USER',
+      statusCode: 400,
+    });
+  }
+  if (typeof params.currentPassword !== 'string' || params.currentPassword.length === 0) {
+    throw Object.assign(new Error('Debes ingresar tu contraseña actual.'), {
+      code: 'CURRENT_PASSWORD_REQUIRED',
+      statusCode: 400,
+    });
+  }
+  if (
+    typeof params.newPassword !== 'string' ||
+    params.newPassword.length < 8 ||
+    params.newPassword.length > 256
+  ) {
+    throw Object.assign(new Error('La nueva contraseña debe tener entre 8 y 256 caracteres.'), {
+      code: 'INVALID_PASSWORD_POLICY',
+      statusCode: 400,
+    });
+  }
+  if (params.newPassword === params.currentPassword) {
+    throw Object.assign(new Error('La nueva contraseña debe ser diferente a la contraseña actual.'), {
+      code: 'SAME_PASSWORD_REJECTED',
+      statusCode: 400,
+    });
+  }
+
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  return withTransaction(async client => {
+    const res = await client.query<{
+      uid: string;
+      email: string;
+      password_hash: string | null;
+      display_name: string;
+      role: string;
+      role_version: number;
+      session_epoch: number;
+      status: string;
+      email_verified: boolean;
+      profile_json: Record<string, any> | null;
+      created_at: Date;
+      updated_at: Date;
+    }>(
+      `SELECT uid, email, password_hash, display_name, role, role_version, session_epoch,
+              status, email_verified, profile_json, created_at, updated_at
+       FROM users
+       WHERE uid = $1
+       LIMIT 1
+       FOR UPDATE`,
+      [cleanUid]
+    );
+
+    if (res.rows.length === 0) {
+      throw Object.assign(new Error('Cuenta de usuario no encontrada.'), {
+        code: 'USER_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+
+    const row = res.rows[0];
+    if (String(row.status || 'active') !== 'active') {
+      throw Object.assign(new Error('La cuenta está suspendida.'), {
+        code: 'ACCOUNT_SUSPENDED',
+        statusCode: 403,
+      });
+    }
+
+    if (typeof row.password_hash !== 'string' || !row.password_hash) {
+      throw Object.assign(
+        new Error('Esta cuenta usa autenticación externa y no tiene contraseña local configurable.'),
+        {
+          code: 'PASSWORD_AUTH_NOT_CONFIGURED',
+          statusCode: 400,
+        }
+      );
+    }
+
+    const currentValid = verifyPasswordScrypt(params.currentPassword, row.password_hash);
+    if (!currentValid) {
+      throw Object.assign(new Error('La contraseña actual es incorrecta.'), {
+        code: 'INVALID_CURRENT_PASSWORD',
+        statusCode: 401,
+      });
+    }
+
+    const newHash = hashPasswordScrypt(params.newPassword);
+    const nextEpoch = Number(row.session_epoch || 1) + 1;
+    const prevJson = row.profile_json && typeof row.profile_json === 'object' ? { ...row.profile_json } : {};
+    const nextProfileJson: Record<string, any> = {
+      ...prevJson,
+      sessionEpoch: nextEpoch,
+      updatedAt: nowIso,
+    };
+
+    await client.query(
+      `UPDATE users
+       SET password_hash = $1,
+           session_epoch = $2,
+           profile_json = $3::jsonb,
+           updated_at = $4::timestamptz
+       WHERE uid = $5`,
+      [newHash, nextEpoch, JSON.stringify(nextProfileJson), nowIso, cleanUid]
+    );
+
+    const eventId = `aud_${nowMs}_${crypto.randomBytes(4).toString('hex')}`;
+    const safeUser = hydrateSafeUserAccount({
+      ...row,
+      session_epoch: nextEpoch,
+      profile_json: nextProfileJson,
+      updated_at: nowIso,
+    });
+    const auditItem: AuditLogItem = {
+      pk: KeyBuilders.auditPk(nowIso),
+      sk: KeyBuilders.auditSk(nowMs, eventId),
+      auditPeriodBucket: KeyBuilders.auditPeriodBucket(nowIso),
+      globalChronologyKey: `${nowIso}#${eventId}`,
+      eventId,
+      action: 'password_changed',
+      actorUid: safeUser.uid,
+      actorRole: safeUser.role,
+      actorEmail: safeUser.email,
+      targetUid: safeUser.uid,
+      targetEmail: safeUser.email,
+      timestamp: nowIso,
+      reason: 'Cambio voluntario de contraseña desde Perfil del Atleta',
+    };
+
+    await client.query(
+      `INSERT INTO audit_logs (
+         event_id, month_key, actor_uid, target_uid, action, payload, created_at
+       ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::timestamptz)`,
+      [
+        eventId,
+        nowIso.slice(0, 7),
+        safeUser.uid,
+        safeUser.uid,
+        'password_changed',
+        JSON.stringify(auditItem),
+        nowIso,
+      ]
+    );
+
+    return safeUser;
   });
 }

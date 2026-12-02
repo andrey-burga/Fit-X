@@ -25,6 +25,7 @@ import {
   assertExecutedWorkoutMutable,
   DomainValidationError,
   normalizeMealLogInput,
+  validateBiometricLogPayload,
   validateBiometricsPayload,
   validateCardioPayload,
   validateDailyLogPayload,
@@ -48,6 +49,7 @@ import {
 export interface HydratedDashboardSnapshot {
   profile: UserAccountItem;
   biometrics: Record<string, unknown> | null;
+  biometricLogs: UserDataItem[];
   preferences: Record<string, unknown> | null;
   groceries: UserDataItem[];
   mealLogs: UserDataItem[];
@@ -231,9 +233,14 @@ export class AthleteDataService {
       .filter(i => i.entityType === 'training_routine' || i.entityType === 'WORKOUT_ROUTINE')
       .map(item => this.normalizeRoutineItem(item));
 
+    const biometricLogs = byType('biometric_log').sort((a, b) =>
+      String(b.payload?.date || b.createdAt).localeCompare(String(a.payload?.date || a.createdAt))
+    );
+
     return {
       profile,
       biometrics: byType('BIOMETRICS')[0]?.payload ?? null,
+      biometricLogs,
       preferences: byType('PREFERENCES')[0]?.payload ?? null,
       groceries: byType('GROCERY'),
       mealLogs: byType('MEAL_LOG'),
@@ -1493,13 +1500,102 @@ export class AthleteDataService {
     return { deleted: res.deleted, routineId: safeId };
   }
 
+  async listBiometricLogs(
+    actor: AuthoritativeActor,
+    options: { startDate?: string; endDate?: string; limit?: number; startKey?: string } = {}
+  ): Promise<QueryPageResult<UserDataItem>> {
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const safeLimit = clampQueryLimit(options.limit);
+    if (options.startDate || options.endDate) {
+      if (!options.startDate || !options.endDate || options.startDate > options.endDate) {
+        throw new DomainValidationError(
+          'INVALID_BIOMETRIC_LOG_QUERY',
+          'Valid startDate and endDate (startDate <= endDate) are required.',
+          400
+        );
+      }
+      return this.db.queryTable<UserDataItem>('UserData', {
+        partitionKeyValue: pk,
+        sortKeyBetween: [`BIOLOG#${options.startDate}`, `BIOLOG#${options.endDate}\uffff`],
+        scanDescending: true,
+        limit: safeLimit,
+        startKey: options.startKey,
+        consistent_read: true,
+      });
+    }
+    return this.db.queryTable<UserDataItem>('UserData', {
+      partitionKeyValue: pk,
+      sortKeyPrefix: 'BIOLOG#',
+      scanDescending: true,
+      limit: safeLimit,
+      startKey: options.startKey,
+      consistent_read: true,
+    });
+  }
+
+  async recordBiometricLog(
+    actor: AuthoritativeActor,
+    logId: string,
+    payload: Record<string, unknown>
+  ): Promise<UserDataItem> {
+    const safeId = validateSafeIdentifier(logId, 'logId');
+    validateBiometricLogPayload(payload);
+    const nowIso = new Date().toISOString();
+    const safeDate =
+      typeof payload.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(payload.date.trim())
+        ? payload.date.trim()
+        : nowIso.slice(0, 10);
+    const weightKg = Math.round(Number(payload.weightKg) * 10) / 10;
+    const bodyFatPct =
+      typeof payload.bodyFatPct === 'number' && Number.isFinite(payload.bodyFatPct)
+        ? Math.round(payload.bodyFatPct * 10) / 10
+        : undefined;
+    const heightCm =
+      typeof payload.heightCm === 'number' && Number.isFinite(payload.heightCm)
+        ? Math.round(payload.heightCm)
+        : undefined;
+    const notes = typeof payload.notes === 'string' && payload.notes.trim() ? payload.notes.trim().slice(0, 500) : undefined;
+
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const sk = KeyBuilders.biometricLogSk(safeDate, safeId);
+    const item: UserDataItem = {
+      pk,
+      sk,
+      uid: actor.catalystUserId,
+      entityType: 'biometric_log',
+      entityId: safeId,
+      entityDateKey: `biometric_log#${safeDate}#${safeId}`,
+      payload: {
+        id: safeId,
+        date: safeDate,
+        recordedAt: nowIso,
+        weightKg,
+        ...(bodyFatPct !== undefined ? { bodyFatPct } : {}),
+        ...(heightCm !== undefined ? { heightCm } : {}),
+        ...(notes ? { notes } : {}),
+      },
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      version: 1,
+    };
+    await this.db.insertItem('UserData', item);
+    return item;
+  }
+
   async saveBiometrics(actor: AuthoritativeActor, payload: Record<string, unknown>): Promise<UserDataItem> {
     validateBiometricsPayload(payload);
     const pk = KeyBuilders.userPk(actor.catalystUserId);
     const sk = KeyBuilders.biometricsSk();
     const existing = await this.db.fetchItem<UserDataItem>('UserData', { pk, sk }, { consistent_read: true });
     const nowIso = new Date().toISOString();
-    const enrichedPayload = normalizeAndEnrichBiometrics(payload);
+
+    const {
+      recordHistory,
+      logDate,
+      logNotes,
+      ...cleanBiometricsInput
+    } = payload as Record<string, unknown>;
+    const enrichedPayload = normalizeAndEnrichBiometrics(cleanBiometricsInput);
     const item: UserDataItem = {
       pk,
       sk,
@@ -1513,6 +1609,22 @@ export class AthleteDataService {
       version: (existing?.version ?? 0) + 1,
     };
     await this.db.insertItem('UserData', item);
+
+    const prevWeight = Number(existing?.payload?.weightKg);
+    const nextWeight = Number(enrichedPayload.weightKg);
+    const weightChanged =
+      !existing || !Number.isFinite(prevWeight) || Math.abs(prevWeight - nextWeight) >= 0.05;
+    if (recordHistory === true || weightChanged) {
+      const autoLogId = `bio_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      await this.recordBiometricLog(actor, autoLogId, {
+        date: typeof logDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(logDate) ? logDate : nowIso.slice(0, 10),
+        weightKg: nextWeight,
+        ...(typeof enrichedPayload.bodyFatPct === 'number' ? { bodyFatPct: enrichedPayload.bodyFatPct } : {}),
+        ...(typeof enrichedPayload.heightCm === 'number' ? { heightCm: enrichedPayload.heightCm } : {}),
+        ...(typeof logNotes === 'string' && logNotes.trim() ? { notes: logNotes.trim() } : {}),
+      });
+    }
+
     return item;
   }
 

@@ -308,6 +308,25 @@ export function validateDailyLogPayload(payload: Record<string, unknown>): void 
   assertPayloadSizeBudget(payload);
 }
 
+export function validateBiometricLogPayload(payload: Record<string, unknown>): void {
+  if (payload.date !== undefined && (!isNonEmptyString(payload.date, 20) || !/^\d{4}-\d{2}-\d{2}$/.test(payload.date))) {
+    throw new DomainValidationError('INVALID_BIOMETRIC_LOG', 'date must match YYYY-MM-DD.');
+  }
+  if (!isFiniteNumber(payload.weightKg, 20, 350)) {
+    throw new DomainValidationError('INVALID_BIOMETRIC_LOG', 'weightKg must be in [20, 350].');
+  }
+  if (payload.bodyFatPct !== undefined && payload.bodyFatPct !== null && !isFiniteNumber(payload.bodyFatPct, 2, 70)) {
+    throw new DomainValidationError('INVALID_BIOMETRIC_LOG', 'bodyFatPct must be in [2, 70].');
+  }
+  if (payload.heightCm !== undefined && payload.heightCm !== null && !isFiniteNumber(payload.heightCm, 90, 260)) {
+    throw new DomainValidationError('INVALID_BIOMETRIC_LOG', 'heightCm must be in [90, 260].');
+  }
+  if (payload.notes !== undefined && (typeof payload.notes !== 'string' || payload.notes.length > 500)) {
+    throw new DomainValidationError('INVALID_BIOMETRIC_LOG', 'notes must be <= 500 characters.');
+  }
+  assertPayloadSizeBudget(payload);
+}
+
 export function validateCardioPayload(payload: Record<string, unknown>): void {
   if (!isNonEmptyString(payload.date, 40) || !/^\d{4}-\d{2}-\d{2}/.test(payload.date)) {
     throw new DomainValidationError('INVALID_CARDIO', 'Cardio date (YYYY-MM-DD) is required.');

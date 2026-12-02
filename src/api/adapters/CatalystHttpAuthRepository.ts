@@ -478,6 +478,62 @@ export class CatalystHttpAuthRepository {
     return (res.data ?? {}) as Record<string, unknown>;
   }
 
+  async changePassword(currentPassword: string, newPassword: string): Promise<HttpAuthSessionResult> {
+    if (!currentPassword) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_PASSWORD',
+        'Ingresa tu contraseña actual.',
+        400,
+        { origin: 'client_synthetic' }
+      );
+    }
+    if (!newPassword || newPassword.length < 8 || newPassword.length > 256) {
+      throw new CleanSlateRepositoryError(
+        'WEAK_PASSWORD',
+        'La nueva contraseña debe tener entre 8 y 256 caracteres.',
+        400,
+        { origin: 'client_synthetic' }
+      );
+    }
+    if (currentPassword === newPassword) {
+      throw new CleanSlateRepositoryError(
+        'PASSWORD_UNCHANGED',
+        'La nueva contraseña debe ser diferente a la contraseña actual.',
+        400,
+        { origin: 'client_synthetic' }
+      );
+    }
+
+    const res = await this.transport.request<Record<string, unknown>>({
+      method: 'POST',
+      path: '/api/v1/auth/change-password',
+      body: { currentPassword, newPassword },
+    });
+
+    const normalized = normalizeAuthPayload(res.data);
+    if (!normalized.actor || !normalized.uid || !normalized.sid) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_SESSION_RESPONSE',
+        'POST /api/v1/auth/change-password no devolvió la sesión renovada.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+
+    const csrfToken = this.captureCsrf(res.headers, normalized);
+    return {
+      uid: normalized.uid,
+      userId: normalized.userId,
+      user: normalized.user!,
+      actor: normalized.actor,
+      sid: normalized.sid,
+      expiresAt: normalized.expiresAt,
+      expiresAtEpochSec: normalized.expiresAtEpochSec,
+      absoluteExpiresAtEpochSec: normalized.absoluteExpiresAtEpochSec,
+      csrfToken,
+    };
+  }
+
   async redeemInvitation(
     inviteId: string,
     token: string

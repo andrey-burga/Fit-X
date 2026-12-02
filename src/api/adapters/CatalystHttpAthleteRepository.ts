@@ -14,6 +14,7 @@
 
 import {
   CATALYST_BUDGET_LIMITS,
+  type BiometricLogRecord,
   type BiometricsPayload,
   type CardioSessionRecord,
   type DailyLogRecord,
@@ -36,6 +37,7 @@ import {
   type OnboardingCompletionInput,
 } from '../contracts/repositories';
 import {
+  validateBiometricLogInput,
   validateBiometricsInput,
   validateCardioInput,
   validateDailyLogInput,
@@ -139,6 +141,7 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
       cardioSessions: unwrapItemList<CardioSessionRecord>(raw.cardioSessions),
       notifications: unwrapItemList<NotificationRecord>(raw.notifications),
       dailyLogs: unwrapItemList<DailyLogRecord>(raw.dailyLogs),
+      biometricLogs: unwrapItemList<BiometricLogRecord>(raw.biometricLogs),
     };
   }
 
@@ -833,14 +836,75 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
 
   // ==================== PHASE 4.2.3: 11 RECONCILED ATHLETE ENDPOINTS ====================
 
-  async saveBiometrics(_actorUid: string, payload: BiometricsPayload): Promise<BiometricsPayload> {
+  async saveBiometrics(
+    _actorUid: string,
+    payload: BiometricsPayload,
+    options?: { recordHistory?: boolean; logDate?: string; logNotes?: string }
+  ): Promise<BiometricsPayload> {
     validateBiometricsInput(payload as unknown as Record<string, unknown>);
+    const body: Record<string, unknown> = {
+      ...payload,
+      ...(options?.recordHistory !== undefined ? { recordHistory: options.recordHistory } : {}),
+      ...(options?.logDate ? { logDate: options.logDate } : {}),
+      ...(options?.logNotes ? { logNotes: options.logNotes } : {}),
+    };
     const res = await this.transport.request<{ item?: unknown; biometrics?: BiometricsPayload }>({
       method: 'PUT',
       path: '/api/v1/athlete/biometrics',
-      body: payload,
+      body,
     });
     return res.data?.biometrics ?? unwrapSinglePayload<BiometricsPayload>(res.data?.item) ?? payload;
+  }
+
+  async listBiometricLogs(
+    _actorUid: string,
+    options: { startDate?: string; endDate?: string; limit?: number; startKey?: string } = {}
+  ): Promise<{ items: BiometricLogRecord[]; nextStartKey?: string }> {
+    const res = await this.transport.request<{
+      items?: unknown[];
+      biometricLogs?: unknown[];
+      nextStartKey?: string;
+    }>({
+      method: 'GET',
+      path: '/api/v1/athlete/biometric-logs',
+      query: {
+        startDate: options.startDate,
+        endDate: options.endDate,
+        limit: Math.min(CATALYST_BUDGET_LIMITS.MAX_QUERY_READ_ITEMS, options.limit ?? 100),
+        startKey: options.startKey,
+      },
+    });
+    const rawList = res.data?.items ?? res.data?.biometricLogs;
+    return {
+      items: unwrapItemList<BiometricLogRecord>(rawList),
+      nextStartKey: res.data?.nextStartKey,
+    };
+  }
+
+  async addBiometricLog(
+    _actorUid: string,
+    input: { date?: string; weightKg: number; bodyFatPct?: number; heightCm?: number; notes?: string; id?: string }
+  ): Promise<BiometricLogRecord> {
+    if (input.id !== undefined) {
+      assertSafeIdentifier(input.id, 'biometricLog.id');
+    }
+    validateBiometricLogInput(input as unknown as Record<string, unknown>);
+    const res = await this.transport.request<{ item?: unknown; biometricLog?: BiometricLogRecord }>({
+      method: 'POST',
+      path: '/api/v1/athlete/biometric-logs',
+      body: input,
+    });
+    const unwrapped =
+      res.data?.biometricLog ?? unwrapSinglePayload<BiometricLogRecord>(res.data?.item);
+    if (!unwrapped) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_BIOMETRIC_LOG_RESPONSE',
+        'POST /api/v1/athlete/biometric-logs no devolvió el registro biométrico creado.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+    return unwrapped;
   }
 
   async savePreferences(_actorUid: string, payload: PreferencesPayload): Promise<PreferencesPayload> {

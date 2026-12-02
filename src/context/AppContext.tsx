@@ -9,6 +9,7 @@ import {
   MealLogItem,
   DailyLogEntry,
   BiometricConfig,
+  BiometricLogEntry,
   MealMomentPartition,
   WorkoutExercise,
   WorkoutSessionRecord,
@@ -107,6 +108,7 @@ import {
   DEFAULT_AVATAR_URL,
   buildProfileSelfPatch,
   fromCleanBiometrics,
+  fromCleanBiometricLog,
   fromCleanCardioSession,
   fromCleanDailyLog,
   fromCleanExecutedWorkout,
@@ -161,6 +163,7 @@ interface AppContextType {
   }) => Promise<{ success: boolean; assignedRole?: UserRole; error?: string }>;
   registerWithEmail: (email: string, password: string, fullName: string, role?: 'Atleta Pro' | 'Coach' | 'Nutricionista') => Promise<{ success: boolean; error?: string }>;
   resetPassword: (email: string) => Promise<{ success: boolean; error?: string }>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<{ success: boolean; error?: string }>;
   checkEmailVerification: () => Promise<{ verified: boolean; error?: string }>;
   sendVerificationEmail: () => Promise<{ success: boolean; error?: string }>;
   startDemoMode: (role?: 'Atleta Pro' | 'Coach' | 'Nutricionista', name?: string, email?: string) => void;
@@ -200,7 +203,18 @@ interface AppContextType {
 
   // Biometrics & Nutrition Target
   biometrics: BiometricConfig;
-  updateBiometrics: (updates: Partial<BiometricConfig>, options?: { silent?: boolean }) => Promise<{ success: boolean; error?: string }>;
+  biometricLogs: BiometricLogEntry[];
+  updateBiometrics: (
+    updates: Partial<BiometricConfig>,
+    options?: { silent?: boolean; recordHistory?: boolean; logDate?: string; logNotes?: string }
+  ) => Promise<{ success: boolean; error?: string }>;
+  recordBiometricLog: (input: {
+    date?: string;
+    weightKg: number;
+    bodyFatPct?: number;
+    heightCm?: number;
+    notes?: string;
+  }) => Promise<{ success: boolean; error?: string }>;
   resetBiometricsToExcel: () => void;
   revertToPreviousBiometrics: () => Promise<boolean>;
   mealPartition: MealMomentPartition;
@@ -828,6 +842,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Biometrics & Nutrition
   const [biometrics, setBiometrics] = useState<BiometricConfig>(defaultBiometrics);
+  const [biometricLogs, setBiometricLogs] = useState<BiometricLogEntry[]>(() => {
+    const isDemo = localStorage.getItem('vigor_is_demo') === 'true';
+    if (!isDemo) return [];
+    const savedUser = localStorage.getItem('vigor_auth_user') || localStorage.getItem('vigor_demo_user');
+    let uid = 'demo_camilo';
+    if (savedUser) {
+      try {
+        const parsed = JSON.parse(savedUser);
+        if (parsed?.id) uid = parsed.id;
+      } catch {}
+    }
+    try {
+      const saved = localStorage.getItem(`vigor_biometric_logs_${uid}`);
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return [
+      { id: 'bio_seed_4', date: '2024-10-24', recordedAt: '2024-10-24T08:00:00.000Z', weightKg: 74.5, bodyFatPct: 15.2, heightCm: 178, notes: 'Control matutino en ayunas' },
+      { id: 'bio_seed_3', date: '2024-10-17', recordedAt: '2024-10-17T08:00:00.000Z', weightKg: 74.9, bodyFatPct: 15.5, heightCm: 178 },
+      { id: 'bio_seed_2', date: '2024-10-10', recordedAt: '2024-10-10T08:00:00.000Z', weightKg: 75.4, bodyFatPct: 15.8, heightCm: 178 },
+      { id: 'bio_seed_1', date: '2024-10-03', recordedAt: '2024-10-03T08:00:00.000Z', weightKg: 76.0, bodyFatPct: 16.1, heightCm: 178 },
+    ];
+  });
   const [mealPartition, setMealPartition] = useState<MealMomentPartition>(() => {
     const isDemo = localStorage.getItem('vigor_is_demo') === 'true';
     const savedUser = localStorage.getItem('vigor_auth_user');
@@ -1395,6 +1431,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setBiometrics(defaultBiometrics);
       setHasBiometricsConfigured(false);
     }
+
+    const mappedBiometricLogs = (snap.biometricLogs || [])
+      .map(fromCleanBiometricLog)
+      .sort((a, b) => (b.date !== a.date ? b.date.localeCompare(a.date) : b.recordedAt.localeCompare(a.recordedAt)));
+    setBiometricLogs(mappedBiometricLogs);
 
     const fallbackNotif = loadScopedPreference(
       'vigor_notif_prefs',
@@ -2021,6 +2062,39 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
   };
 
+  const changePassword = async (
+    currentPassword: string,
+    newPassword: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (isDemoMode || !sessionUid) {
+      return {
+        success: false,
+        error: 'El cambio de contraseña requiere una sesión autenticada con contraseña.',
+      };
+    }
+    if (currentUser?.authProvider === 'google.com') {
+      return {
+        success: false,
+        error: 'Tu cuenta está vinculada con Google y no usa contraseña local.',
+      };
+    }
+    try {
+      const result = await authRepo.changePassword(currentPassword, newPassword);
+      const updatedUser = result.user ?? result.actor;
+      if (updatedUser) {
+        setCurrentUser(prev => ({
+          ...fromCleanProfile(updatedUser as unknown as UserAccountModel),
+          ...(prev?.acceptedTermsAt ? { acceptedTermsAt: prev.acceptedTermsAt } : {}),
+        }));
+      }
+      showToast('Contraseña actualizada de forma segura', 'success');
+      return { success: true };
+    } catch (err: any) {
+      const message = err?.message || 'No se pudo actualizar la contraseña.';
+      return { success: false, error: message };
+    }
+  };
+
   const checkEmailVerification = async (): Promise<{ verified: boolean; error?: string }> => {
     try {
       const me = await authRepo.getMe();
@@ -2135,6 +2209,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     setHasBiometricsConfigured(true);
+    const savedBioLogs = localStorage.getItem(`vigor_biometric_logs_${demoId}`);
+    if (savedBioLogs) {
+      try {
+        setBiometricLogs(JSON.parse(savedBioLogs));
+      } catch {
+        setBiometricLogs([]);
+      }
+    } else {
+      const seededLogs: BiometricLogEntry[] = [
+        { id: 'bio_seed_4', date: '2024-10-24', recordedAt: '2024-10-24T08:00:00.000Z', weightKg: 74.5, bodyFatPct: 15.2, heightCm: 178, notes: 'Control matutino en ayunas' },
+        { id: 'bio_seed_3', date: '2024-10-17', recordedAt: '2024-10-17T08:00:00.000Z', weightKg: 74.9, bodyFatPct: 15.5, heightCm: 178 },
+        { id: 'bio_seed_2', date: '2024-10-10', recordedAt: '2024-10-10T08:00:00.000Z', weightKg: 75.4, bodyFatPct: 15.8, heightCm: 178 },
+        { id: 'bio_seed_1', date: '2024-10-03', recordedAt: '2024-10-03T08:00:00.000Z', weightKg: 76.0, bodyFatPct: 16.1, heightCm: 178 },
+      ];
+      setBiometricLogs(seededLogs);
+      localStorage.setItem(`vigor_biometric_logs_${demoId}`, JSON.stringify(seededLogs));
+    }
     setSelectedDate('2024-10-24');
 
     localStorage.setItem('vigor_demo_user', JSON.stringify(demoProfile));
@@ -2191,6 +2282,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setRecipes([]);
       setMealPlans({});
       setNotifications([]);
+      setBiometricLogs([]);
       setHasBiometricsConfigured(false);
 
       setRedirectPath(null);
@@ -2344,8 +2436,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // Biometrics calculation logic & Neon DB Persist
   const updateBiometrics = async (
     updates: Partial<BiometricConfig>,
-    options?: { silent?: boolean }
+    options?: { silent?: boolean; recordHistory?: boolean; logDate?: string; logNotes?: string }
   ): Promise<{ success: boolean; error?: string }> => {
+    const prevWeightKg = biometrics.weightKg;
     const merged = { ...biometrics, ...updates };
     const sexOffset = merged.sex === 'female' ? -161 : 5;
     const bmr = Math.round(10 * merged.weightKg + 6.25 * merged.heightCm - 5 * merged.age + sexOffset);
@@ -2368,20 +2461,113 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       targetCarbsG,
     };
 
+    const weightChanged =
+      !Number.isFinite(prevWeightKg) || Math.abs(prevWeightKg - calculated.weightKg) >= 0.05;
+    const shouldRecordLog = Boolean(options?.recordHistory || weightChanged);
+
     setBiometrics(calculated);
     setHasBiometricsConfigured(true);
     if (!options?.silent) {
-      showToast('Parámetros recalculados');
+      showToast(shouldRecordLog ? 'Biometría actualizada y peso registrado' : 'Parámetros recalculados');
     }
 
     if (sessionUid && !isDemoMode) {
       try {
-        await athleteRepo.saveBiometrics(sessionUid, toCleanBiometrics(calculated));
+        await athleteRepo.saveBiometrics(sessionUid, toCleanBiometrics(calculated), {
+          recordHistory: options?.recordHistory,
+          logDate: options?.logDate,
+          logNotes: options?.logNotes,
+        });
+        if (shouldRecordLog) {
+          const logsRes = await athleteRepo.listBiometricLogs(sessionUid, { limit: 100 });
+          const mappedLogs = logsRes.items
+            .map(fromCleanBiometricLog)
+            .sort((a, b) => (b.date !== a.date ? b.date.localeCompare(a.date) : b.recordedAt.localeCompare(a.recordedAt)));
+          setBiometricLogs(mappedLogs);
+        }
       } catch (err: any) {
         console.warn('Error guardando biometría:', err);
         return { success: false, error: err?.message || 'No se pudo guardar la configuración calórica.' };
       }
+    } else if (shouldRecordLog) {
+      const nowIso = new Date().toISOString();
+      const logDate =
+        options?.logDate && /^\d{4}-\d{2}-\d{2}$/.test(options.logDate)
+          ? options.logDate
+          : getTodayLocalDateString();
+      const newEntry: BiometricLogEntry = {
+        id: `biolog_${Date.now()}`,
+        date: logDate,
+        recordedAt: nowIso,
+        weightKg: Math.round(calculated.weightKg * 10) / 10,
+        ...(typeof calculated.bodyFatPct === 'number'
+          ? { bodyFatPct: Math.round(calculated.bodyFatPct * 10) / 10 }
+          : {}),
+        heightCm: Math.round(calculated.heightCm),
+        ...(options?.logNotes?.trim() ? { notes: options.logNotes.trim() } : {}),
+      };
+      setBiometricLogs(prev => [newEntry, ...prev]);
     }
+    return { success: true };
+  };
+
+  const recordBiometricLog = async (input: {
+    date?: string;
+    weightKg: number;
+    bodyFatPct?: number;
+    heightCm?: number;
+    notes?: string;
+  }): Promise<{ success: boolean; error?: string }> => {
+    const safeDate =
+      input.date && /^\d{4}-\d{2}-\d{2}$/.test(input.date)
+        ? input.date
+        : getTodayLocalDateString();
+    const cleanWeight = Math.round(Number(input.weightKg) * 10) / 10;
+    const cleanBodyFat =
+      typeof input.bodyFatPct === 'number' && Number.isFinite(input.bodyFatPct)
+        ? Math.round(input.bodyFatPct * 10) / 10
+        : undefined;
+    const cleanHeight =
+      typeof input.heightCm === 'number' && Number.isFinite(input.heightCm)
+        ? Math.round(input.heightCm)
+        : undefined;
+    const cleanNotes = input.notes?.trim() ? input.notes.trim().slice(0, 500) : undefined;
+
+    if (sessionUid && !isDemoMode) {
+      try {
+        const created = await athleteRepo.addBiometricLog(sessionUid, {
+          date: safeDate,
+          weightKg: cleanWeight,
+          ...(cleanBodyFat !== undefined ? { bodyFatPct: cleanBodyFat } : {}),
+          ...(cleanHeight !== undefined ? { heightCm: cleanHeight } : {}),
+          ...(cleanNotes ? { notes: cleanNotes } : {}),
+        });
+        const mapped = fromCleanBiometricLog(created);
+        setBiometricLogs(prev =>
+          [mapped, ...prev.filter(entry => entry.id !== mapped.id)].sort((a, b) =>
+            b.date !== a.date ? b.date.localeCompare(a.date) : b.recordedAt.localeCompare(a.recordedAt)
+          )
+        );
+        return { success: true };
+      } catch (err: any) {
+        return { success: false, error: err?.message || 'No se pudo registrar el pesaje histórico.' };
+      }
+    }
+
+    const demoEntry: BiometricLogEntry = {
+      id: `biolog_${Date.now()}`,
+      date: safeDate,
+      recordedAt: new Date().toISOString(),
+      weightKg: cleanWeight,
+      ...(cleanBodyFat !== undefined ? { bodyFatPct: cleanBodyFat } : {}),
+      ...(cleanHeight !== undefined ? { heightCm: cleanHeight } : {}),
+      ...(cleanNotes ? { notes: cleanNotes } : {}),
+    };
+    setBiometricLogs(prev =>
+      [demoEntry, ...prev].sort((a, b) =>
+        b.date !== a.date ? b.date.localeCompare(a.date) : b.recordedAt.localeCompare(a.recordedAt)
+      )
+    );
     return { success: true };
   };
 
@@ -2809,6 +2995,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       localStorage.setItem(`vigor_daily_logs_${currentUser.id}`, JSON.stringify(dailyLogsByDate));
     } catch {}
   }, [isDemoMode, currentUser?.id, dailyLogsByDate]);
+
+  useEffect(() => {
+    if (!isDemoMode || !currentUser?.id) return;
+    try {
+      localStorage.setItem(`vigor_biometric_logs_${currentUser.id}`, JSON.stringify(biometricLogs));
+    } catch {}
+  }, [isDemoMode, currentUser?.id, biometricLogs]);
 
   // Meal Logs CRUD
   const addMealLog = async (itemData: Omit<MealLogItem, 'id'>): Promise<MealLogItem | null> => {
@@ -5185,6 +5378,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         registerWithInvitation,
         registerWithEmail,
         resetPassword,
+        changePassword,
         checkEmailVerification,
         sendVerificationEmail,
         startDemoMode,
@@ -5220,7 +5414,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         completeOnboarding,
 
         biometrics,
+        biometricLogs,
         updateBiometrics,
+        recordBiometricLog,
         resetBiometricsToExcel,
         revertToPreviousBiometrics,
         mealPartition,
