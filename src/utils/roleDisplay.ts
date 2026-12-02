@@ -34,7 +34,6 @@ export const PRIVATE_ROUTE_META: Partial<Record<NavigationPath, PrivateRouteMeta
   'perfil-atleta': { title: 'Perfil del Atleta', section: 'Cuenta' },
   'dashboard-nutricional': { title: 'Dashboard Nutricional', section: 'Nutrición' },
   'menu-semanal': { title: 'Menú Semanal', section: 'Nutrición' },
-  'registro-de-comidas': { title: 'Registro de Comidas', section: 'Nutrición' },
   'registro-diario': { title: 'Registro Diario', section: 'Nutrición' },
   'lista-de-compras': { title: 'Lista de Compras', section: 'Nutrición' },
   sustituciones: { title: 'Sustituciones Alimentarias', section: 'Nutrición' },

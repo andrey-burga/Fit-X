@@ -1126,7 +1126,7 @@ export function fromCleanCardioSession(rec: CardioSessionRecord & Record<string,
 const VIEW_TO_NAV: Partial<Record<ViewId, NavigationPath>> = {
   dashboard: 'dashboard-nutricional',
   'profile-biometrics': 'perfil-atleta',
-  'nutrition-log': 'registro-de-comidas',
+  'nutrition-log': 'registro-diario',
   'meal-plan': 'menu-semanal',
   'recipes-substitutions': 'sustituciones',
   'shopping-list': 'lista-de-compras',
@@ -1141,7 +1141,6 @@ const VIEW_TO_NAV: Partial<Record<ViewId, NavigationPath>> = {
 const NAV_TO_VIEW: Partial<Record<NavigationPath, ViewId>> = {
   'dashboard-nutricional': 'dashboard',
   'perfil-atleta': 'profile-biometrics',
-  'registro-de-comidas': 'nutrition-log',
   'registro-diario': 'nutrition-log',
   'menu-semanal': 'meal-plan',
   sustituciones: 'recipes-substitutions',

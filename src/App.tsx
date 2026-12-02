@@ -17,7 +17,6 @@ import { LegalView } from './views/LegalView';
 // Views
 import { NutritionalDashboardView } from './views/NutritionalDashboardView';
 import { WeeklyMenuView } from './views/WeeklyMenuView';
-import { MealLogView } from './views/MealLogView';
 import { DailyLogView } from './views/DailyLogView';
 import { ShoppingListView } from './views/ShoppingListView';
 import { SubstitutionsView } from './views/SubstitutionsView';
@@ -146,8 +145,6 @@ const AppContent: React.FC = () => {
         return <NutritionalDashboardView />;
       case 'menu-semanal':
         return <WeeklyMenuView />;
-      case 'registro-de-comidas':
-        return <MealLogView />;
       case 'registro-diario':
         return <DailyLogView />;
       case 'lista-de-compras':

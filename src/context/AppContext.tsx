@@ -705,6 +705,8 @@ const LEGACY_NAVIGATION_REDIRECTS: Record<string, NavigationPath> = {
   'planificador-mesociclo': 'rutina-de-entrenamiento',
   planificador: 'rutina-de-entrenamiento',
   'configuracion-nutricional': 'guia-y-ajustes',
+  'registro-de-comidas': 'registro-diario',
+  'registro-comidas': 'registro-diario',
   'aviso-legal': 'legal',
 };
 

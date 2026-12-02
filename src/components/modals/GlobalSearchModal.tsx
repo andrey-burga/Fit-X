@@ -63,18 +63,6 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         },
       },
       {
-        id: 'v-4',
-        category: 'vista',
-        title: 'Registro de Comidas',
-        subtitle: 'Historial granular, filtros por momento, duplicar registros y exportación CSV',
-        badge: 'Vista',
-        icon: 'restaurant',
-        action: () => {
-          navigate('registro-de-comidas');
-          onClose();
-        },
-      },
-      {
         id: 'v-5',
         category: 'vista',
         title: 'Registro Diario (Protocolo 180 días)',
@@ -348,7 +336,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         badge: 'Registro',
         icon: 'receipt_long',
         action: () => {
-          navigate('registro-de-comidas');
+          navigate('registro-diario');
           onClose();
         },
       });

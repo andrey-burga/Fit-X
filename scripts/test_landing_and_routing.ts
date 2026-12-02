@@ -42,7 +42,6 @@ function runLandingAndRoutingTests() {
     'perfil-atleta',
     'dashboard-nutricional',
     'menu-semanal',
-    'registro-de-comidas',
     'registro-diario',
     'lista-de-compras',
     'sustituciones',

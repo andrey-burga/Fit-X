@@ -1496,10 +1496,10 @@ export const NutritionalDashboardView: React.FC = () => {
                       </div>
                     </div>
                     <button
-                      onClick={() => navigate('registro-de-comidas')}
+                      onClick={() => navigate('registro-diario')}
                       className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface self-end sm:self-center transition-colors cursor-pointer"
                       type="button"
-                      title="Ver y editar en Registro de Comidas"
+                      title="Ver y editar en Registro Diario"
                     >
                       <span className="material-symbols-outlined text-base">edit</span>
                     </button>
