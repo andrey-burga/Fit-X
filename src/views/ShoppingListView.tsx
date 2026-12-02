@@ -2,6 +2,13 @@ import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { GroceryDepartment, GroceryItem } from '../types';
 import { EditGroceryModal } from '../components/modals/EditGroceryModal';
+import {
+  FoodSubstitutionModal,
+  RecipeSubstitutePayload,
+  SubstitutionSourceItem,
+} from '../components/modals/FoodSubstitutionModal';
+import { NUTRITION_CATALOG } from '../data/nutritionCatalog';
+import { getFoodById } from '../services/nutritionMath';
 import { getWeekStartEnd } from '../services/dateUtils';
 
 export const ShoppingListView: React.FC = () => {
@@ -26,6 +33,44 @@ export const ShoppingListView: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<GroceryItem | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [substitutingGrocery, setSubstitutingGrocery] = useState<GroceryItem | null>(null);
+
+  const grocerySubstitutionSource = useMemo((): SubstitutionSourceItem | null => {
+    if (!substitutingGrocery) return null;
+    const rawQty = Number(substitutingGrocery.quantity) || 100;
+    const unitLower = (substitutingGrocery.unit || '').toLowerCase();
+    const grams = unitLower === 'kg' ? rawQty * 1000 : unitLower === 'g' ? rawQty : 100;
+    const catalogFood =
+      (substitutingGrocery.foodId ? getFoodById(substitutingGrocery.foodId) : undefined) ||
+      NUTRITION_CATALOG.find(f =>
+        f.name.toLowerCase().includes(substitutingGrocery.name.toLowerCase()) ||
+        substitutingGrocery.name.toLowerCase().includes(f.name.toLowerCase().split(',')[0])
+      );
+    const factor = grams / 100;
+    return {
+      foodId: catalogFood?.id,
+      name: substitutingGrocery.name,
+      grams,
+      calories: catalogFood ? Math.round(catalogFood.caloriesPer100g * factor) : 200,
+      protein: catalogFood ? Math.round(catalogFood.proteinPer100g * factor * 10) / 10 : 20,
+      carbs: catalogFood ? Math.round(catalogFood.carbsPer100g * factor * 10) / 10 : 15,
+      fats: catalogFood ? Math.round(catalogFood.fatsPer100g * factor * 10) / 10 : 5,
+    };
+  }, [substitutingGrocery]);
+
+  const handleApplyGrocerySubstitution = async (sub: RecipeSubstitutePayload) => {
+    if (!substitutingGrocery) return;
+    await editGrocery(
+      substitutingGrocery.id,
+      sub.foodName,
+      sub.grams,
+      'g',
+      substitutingGrocery.department,
+      `Sustitución de ${substitutingGrocery.name}`
+    );
+    showToast(`Lista actualizada: ${sub.grams} g de ${sub.foodName}`, 'info');
+    setSubstitutingGrocery(null);
+  };
 
   const weekRange = useMemo(() => getWeekStartEnd(activeWeekStart), [activeWeekStart]);
 
@@ -516,10 +561,7 @@ export const ShoppingListView: React.FC = () => {
                         <div className="flex items-center gap-space-xs opacity-90 group-hover:opacity-100 transition-opacity">
                           {!isCompleted && (
                             <button
-                              onClick={() => {
-                                showToast(`Abriendo sustitutos para: ${item.name}`);
-                                navigate('sustituciones');
-                              }}
+                              onClick={() => setSubstitutingGrocery(item)}
                               className="px-space-xs py-1 text-on-surface-variant hover:text-primary hover:bg-surface-container rounded font-label-sm text-label-sm flex items-center gap-1 transition-colors cursor-pointer"
                               title="Sustituir ingrediente"
                               type="button"
@@ -618,6 +660,14 @@ export const ShoppingListView: React.FC = () => {
         onClose={() => setIsModalOpen(false)}
         onSave={handleSaveModal}
         initialItem={editingItem}
+      />
+
+      <FoodSubstitutionModal
+        isOpen={Boolean(substitutingGrocery)}
+        onClose={() => setSubstitutingGrocery(null)}
+        initialSource={grocerySubstitutionSource}
+        onCustomApply={handleApplyGrocerySubstitution}
+        customApplyLabel="Reemplazar en lista"
       />
     </div>
   );

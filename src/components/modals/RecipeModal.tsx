@@ -19,6 +19,11 @@ import {
   normalizeDecimalDraft,
   parseLocaleNumber,
 } from '../../utils/numberInput';
+import {
+  FoodSubstitutionModal,
+  RecipeSubstitutePayload,
+  SubstitutionSourceItem,
+} from './FoodSubstitutionModal';
 
 const CATEGORY_LABELS: Record<FoodCategory, string> = {
   carnes_aves: 'Carnes y Aves',
@@ -101,6 +106,10 @@ export const RecipeModal: React.FC = () => {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Food substitution modal state for recipe ingredients
+  const [isSubstitutionOpen, setIsSubstitutionOpen] = useState(false);
+  const [substitutionIngredientIdx, setSubstitutionIngredientIdx] = useState<number | null>(null);
+
   // Initialize form when opening
   useEffect(() => {
     if (isRecipeModalOpen) {
@@ -145,6 +154,8 @@ export const RecipeModal: React.FC = () => {
       setManualCarbs('');
       setManualFats('');
       setIsSubmitting(false);
+      setIsSubstitutionOpen(false);
+      setSubstitutionIngredientIdx(null);
     }
   }, [isRecipeModalOpen, isEditing, isCloning, sourceRecipe, recipeModalData]);
 
@@ -167,6 +178,64 @@ export const RecipeModal: React.FC = () => {
   const roundedPerServing = useMemo(() => {
     return roundNutrients(calculatedNutrients.perServing, 1);
   }, [calculatedNutrients.perServing]);
+
+  const substitutionSourceItem = useMemo((): SubstitutionSourceItem | null => {
+    if (substitutionIngredientIdx === null) return null;
+    const ing = calculatedNutrients.ingredientsBreakdown[substitutionIngredientIdx];
+    const draft = ingredients[substitutionIngredientIdx];
+    if (!ing || !draft) return null;
+    return {
+      foodId: draft.isCustom ? undefined : ing.foodId,
+      name: ing.foodName,
+      grams: ing.grams > 0 ? ing.grams : 100,
+      calories: ing.nutrients.calories || 0,
+      protein: ing.nutrients.protein || 0,
+      carbs: ing.nutrients.carbs || 0,
+      fats: ing.nutrients.fats || 0,
+      fiber: ing.nutrients.fiber || 0,
+    };
+  }, [substitutionIngredientIdx, calculatedNutrients.ingredientsBreakdown, ingredients]);
+
+  const handleOpenSubstitution = (idx: number | null) => {
+    setSubstitutionIngredientIdx(idx);
+    setIsSubstitutionOpen(true);
+  };
+
+  const handleApplySubstituteToRecipe = (sub: RecipeSubstitutePayload) => {
+    const newEntry: IngredientDraft = {
+      foodId: sub.foodId,
+      foodName: sub.foodName,
+      grams: sub.grams,
+      isCustom: sub.isCustom,
+      preparationState: sub.preparationState,
+      sourceFdcId: sub.sourceFdcId,
+      nutrients: sub.nutrients,
+    };
+
+    if (substitutionIngredientIdx !== null && ingredients[substitutionIngredientIdx]) {
+      const oldName =
+        calculatedNutrients.ingredientsBreakdown[substitutionIngredientIdx]?.foodName ||
+        ingredients[substitutionIngredientIdx].foodName;
+      setIngredients(prev =>
+        prev.map((item, idx) => (idx === substitutionIngredientIdx ? newEntry : item))
+      );
+      showToast(`${oldName} sustituido por ${sub.grams} g de ${sub.foodName}`, 'info');
+    } else {
+      setIngredients(prev => {
+        const existingIdx = prev.findIndex(i => i.foodId === sub.foodId && !i.isCustom);
+        if (existingIdx >= 0) {
+          return prev.map((item, idx) =>
+            idx === existingIdx
+              ? { ...item, grams: Math.round((item.grams + sub.grams) * 10) / 10 }
+              : item
+          );
+        }
+        return [...prev, newEntry];
+      });
+      showToast(`${sub.grams} g de ${sub.foodName} añadidos a la receta`, 'info');
+    }
+    setSubstitutionIngredientIdx(null);
+  };
 
   if (!isRecipeModalOpen) return null;
 
@@ -505,29 +574,40 @@ export const RecipeModal: React.FC = () => {
                 </span>
               </div>
 
-              <div className="inline-flex bg-surface-container-lowest p-1 rounded-xl border border-surface-container self-start sm:self-auto">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setIngredientMode('catalog')}
-                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    ingredientMode === 'catalog'
-                      ? 'bg-primary text-on-primary'
-                      : 'text-on-surface-variant hover:text-on-surface'
-                  }`}
+                  onClick={() => handleOpenSubstitution(null)}
+                  className="px-3 py-1.5 rounded-xl bg-surface-container-lowest hover:bg-surface-container border border-surface-container text-on-surface text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  Catálogo USDA ({NUTRITION_CATALOG.length})
+                  <span className="material-symbols-outlined text-sm text-primary">swap_horiz</span>
+                  <span>Sustituir / Equivalencias</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setIngredientMode('manual')}
-                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    ingredientMode === 'manual'
-                      ? 'bg-primary text-on-primary'
-                      : 'text-on-surface-variant hover:text-on-surface'
-                  }`}
-                >
-                  Manual / Personalizado
-                </button>
+
+                <div className="inline-flex bg-surface-container-lowest p-1 rounded-xl border border-surface-container self-start sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => setIngredientMode('catalog')}
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      ingredientMode === 'catalog'
+                        ? 'bg-primary text-on-primary'
+                        : 'text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    Catálogo USDA ({NUTRITION_CATALOG.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIngredientMode('manual')}
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      ingredientMode === 'manual'
+                        ? 'bg-primary text-on-primary'
+                        : 'text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    Manual / Personalizado
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -791,6 +871,16 @@ export const RecipeModal: React.FC = () => {
 
                         <button
                           type="button"
+                          onClick={() => handleOpenSubstitution(idx)}
+                          className="px-2 py-1 text-on-surface-variant hover:text-primary hover:bg-surface-container rounded-lg transition-colors cursor-pointer flex items-center gap-1 text-xs font-medium shrink-0"
+                          title="Sustituir por alimento equivalente"
+                        >
+                          <span className="material-symbols-outlined text-base">swap_horiz</span>
+                          <span className="hidden sm:inline">Sustituir</span>
+                        </button>
+
+                        <button
+                          type="button"
                           onClick={() => handleRemoveIngredient(ing.foodId)}
                           className="p-1.5 text-on-surface-variant hover:text-error hover:bg-error-container/20 rounded-lg transition-colors cursor-pointer"
                           title="Eliminar ingrediente"
@@ -931,6 +1021,17 @@ export const RecipeModal: React.FC = () => {
           </button>
         </footer>
       </div>
+
+      <FoodSubstitutionModal
+        isOpen={isSubstitutionOpen}
+        onClose={() => {
+          setIsSubstitutionOpen(false);
+          setSubstitutionIngredientIdx(null);
+        }}
+        initialSource={substitutionSourceItem}
+        mode="recipe-ingredient"
+        onApplyToRecipe={handleApplySubstituteToRecipe}
+      />
     </div>
   );
 };

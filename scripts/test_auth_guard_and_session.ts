@@ -425,7 +425,6 @@ async function runAuthSecurityAndOfflineQueueTests() {
     'registro-de-comidas',
     'registro-diario',
     'lista-de-compras',
-    'sustituciones',
     'guia-y-ajustes',
     'rutina-de-entrenamiento',
     'registro-de-entrenamiento',

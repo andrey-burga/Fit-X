@@ -53,8 +53,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
       {
         id: 'v-3',
         category: 'vista',
-        title: 'Menú Semanal Planificado',
-        subtitle: 'Planificación de 7 días, momentos de comida y correspondencia con despensa',
+        title: 'Plan Semanal & Recetas',
+        subtitle: 'Planificación de 7 días, recetas propias y sincronización con despensa',
         badge: 'Vista',
         icon: 'calendar_view_week',
         action: () => {
@@ -66,7 +66,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         id: 'v-5',
         category: 'vista',
         title: 'Registro Diario (Protocolo 180 días)',
-        subtitle: 'Línea de tiempo, adherencia calórica, registros vacíos sin ceros ficticios',
+        subtitle: 'Línea de tiempo, adherencia calórica, equivalencias y control hídrico',
         badge: 'Vista',
         icon: 'edit_calendar',
         action: () => {
@@ -83,18 +83,6 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         icon: 'shopping_cart',
         action: () => {
           navigate('lista-de-compras');
-          onClose();
-        },
-      },
-      {
-        id: 'v-7',
-        category: 'vista',
-        title: 'Sustituciones Alimentarias',
-        subtitle: 'Matriz bidireccional isocalórica y calculadora dinámica de equivalencias',
-        badge: 'Vista',
-        icon: 'swap_horiz',
-        action: () => {
-          navigate('sustituciones');
           onClose();
         },
       },
@@ -254,7 +242,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         badge: 'Alimento',
         icon: 'restaurant',
         action: () => {
-          navigate('sustituciones');
+          openMealDrawer();
           onClose();
         },
       },
@@ -266,7 +254,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         badge: 'Alimento',
         icon: 'restaurant',
         action: () => {
-          navigate('sustituciones');
+          openMealDrawer();
           onClose();
         },
       },
@@ -290,7 +278,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         badge: 'Alimento',
         icon: 'opacity',
         action: () => {
-          navigate('sustituciones');
+          openMealDrawer();
           onClose();
         },
       },
@@ -302,7 +290,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         badge: 'Alimento',
         icon: 'restaurant',
         action: () => {
-          navigate('sustituciones');
+          openMealDrawer();
           onClose();
         },
       },

@@ -707,6 +707,8 @@ const LEGACY_NAVIGATION_REDIRECTS: Record<string, NavigationPath> = {
   'configuracion-nutricional': 'guia-y-ajustes',
   'registro-de-comidas': 'registro-diario',
   'registro-comidas': 'registro-diario',
+  sustituciones: 'registro-diario',
+  equivalencias: 'registro-diario',
   'aviso-legal': 'legal',
 };
 

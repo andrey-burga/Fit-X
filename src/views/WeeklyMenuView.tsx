@@ -10,6 +10,7 @@ import {
   getLocalDateString,
   getTodayLocalDateString,
 } from '../services/dateUtils';
+import { FoodSubstitutionModal } from '../components/modals/FoodSubstitutionModal';
 
 const MOMENT_ICONS: Record<MealMoment, string> = {
   desayuno: 'wb_twilight',
@@ -59,6 +60,8 @@ export const WeeklyMenuView: React.FC = () => {
     mealLogs,
     setSelectedDate,
   } = useApp();
+
+  const [isSubstitutionModalOpen, setIsSubstitutionModalOpen] = useState(false);
 
   const [viewMode, setViewMode] = useState<'detail' | 'matrix' | 'recipes'>('detail');
   const [isSyncingGroceries, setIsSyncingGroceries] = useState(false);
@@ -1290,18 +1293,24 @@ export const WeeklyMenuView: React.FC = () => {
             Calcula sustituciones exactas entre proteínas, carbohidratos o grasas manteniendo tus macros diarios.
           </p>
           <button
-            onClick={() => navigate('sustituciones')}
+            onClick={() => setIsSubstitutionModalOpen(true)}
             className="w-full flex items-center justify-between px-space-md py-2 bg-surface-container-low hover:bg-surface-container text-on-surface rounded-xl font-label-md text-label-md font-medium transition-colors cursor-pointer"
             type="button"
           >
             <span className="flex items-center gap-1.5">
               <span className="material-symbols-outlined text-base text-primary">tune</span>
-              <span>Abrir Sustituciones</span>
+              <span>Calcular Equivalencias</span>
             </span>
-            <span className="material-symbols-outlined text-base">arrow_forward</span>
+            <span className="material-symbols-outlined text-base">swap_horiz</span>
           </button>
         </div>
       </section>
+
+      <FoodSubstitutionModal
+        isOpen={isSubstitutionModalOpen}
+        onClose={() => setIsSubstitutionModalOpen(false)}
+        mode="daily-log"
+      />
     </div>
   );
 };

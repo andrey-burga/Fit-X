@@ -19,7 +19,6 @@ import { NutritionalDashboardView } from './views/NutritionalDashboardView';
 import { WeeklyMenuView } from './views/WeeklyMenuView';
 import { DailyLogView } from './views/DailyLogView';
 import { ShoppingListView } from './views/ShoppingListView';
-import { SubstitutionsView } from './views/SubstitutionsView';
 import { GuideSettingsView } from './views/GuideSettingsView';
 import { WorkoutRoutineView } from './views/WorkoutRoutineView';
 import { WorkoutLogView } from './views/WorkoutLogView';
@@ -149,8 +148,6 @@ const AppContent: React.FC = () => {
         return <DailyLogView />;
       case 'lista-de-compras':
         return <ShoppingListView />;
-      case 'sustituciones':
-        return <SubstitutionsView />;
       case 'guia-y-ajustes':
         return <GuideSettingsView />;
       case 'rutina-de-entrenamiento':

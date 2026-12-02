@@ -13,6 +13,10 @@ import {
   shiftDate,
   shiftWeek,
 } from '../services/dateUtils';
+import {
+  FoodSubstitutionModal,
+  SubstitutionSourceItem,
+} from '../components/modals/FoodSubstitutionModal';
 
 const MEAL_MOMENTS: Array<{
   id: MealMoment;
@@ -132,6 +136,32 @@ export const DailyLogView: React.FC = () => {
   const [isSavingWater, setIsSavingWater] = useState(false);
   const [noteDraft, setNoteDraft] = useState<string>(dailyLogsByDate[selectedDate]?.notes ?? '');
   const [isSavingMeta, setIsSavingMeta] = useState(false);
+
+  // Food substitution modal state
+  const [isSubstitutionModalOpen, setIsSubstitutionModalOpen] = useState(false);
+  const [substitutionTarget, setSubstitutionTarget] = useState<SubstitutionSourceItem | null>(null);
+
+  const openSubstitutionForNew = () => {
+    setSubstitutionTarget(null);
+    setIsSubstitutionModalOpen(true);
+  };
+
+  const openSubstitutionForItem = (item: MealLogItem) => {
+    setSubstitutionTarget({
+      mealId: item.id,
+      foodId: item.foodId,
+      name: item.title,
+      grams: item.grams && item.grams > 0 ? item.grams : 100,
+      calories: item.calories || 0,
+      protein: item.protein || 0,
+      carbs: item.carbs || 0,
+      fats: item.fats || 0,
+      fiber: item.fiber || 0,
+      moment: item.moment,
+      dateTime: item.dateTime,
+    });
+    setIsSubstitutionModalOpen(true);
+  };
 
   useEffect(() => {
     setNoteDraft(dailyLogsByDate[selectedDate]?.notes ?? '');
@@ -1030,6 +1060,15 @@ export const DailyLogView: React.FC = () => {
               <span className="material-symbols-outlined text-base">bolt</span>
               <span>Comidas frecuentes</span>
             </button>
+
+            <button
+              type="button"
+              onClick={openSubstitutionForNew}
+              className="px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container text-on-surface font-label-md text-label-md font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <span className="material-symbols-outlined text-base text-primary">swap_horiz</span>
+              <span>Sustituir / Equivalencias</span>
+            </button>
           </div>
 
           <button
@@ -1319,7 +1358,7 @@ export const DailyLogView: React.FC = () => {
                 />
                 {filteredRecipes.length === 0 ? (
                   <p className="text-sm text-on-surface-variant py-3">
-                    No hay recetas coincidentes. Puedes crear recetas en la sección Recetas &amp; Sustituciones.
+                    No hay recetas coincidentes. Puedes crear recetas en Plan Semanal &amp; Recetas.
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -1751,6 +1790,15 @@ export const DailyLogView: React.FC = () => {
                           <div className="flex items-center gap-1 self-end sm:self-center shrink-0">
                             <button
                               type="button"
+                              onClick={() => openSubstitutionForItem(item)}
+                              className="px-2 py-1 rounded-lg text-on-surface-variant hover:text-primary hover:bg-surface-container transition-colors cursor-pointer flex items-center gap-1 text-xs font-medium"
+                              title="Sustituir por alimento equivalente"
+                            >
+                              <span className="material-symbols-outlined text-base">swap_horiz</span>
+                              <span className="hidden sm:inline">Sustituir</span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => startEditingMeal(item)}
                               className="p-1.5 rounded-lg text-on-surface-variant hover:text-primary hover:bg-surface-container transition-colors cursor-pointer"
                               title="Editar porción o macros"
@@ -1927,6 +1975,18 @@ export const DailyLogView: React.FC = () => {
           </div>
         </div>
       </section>
+
+      <FoodSubstitutionModal
+        isOpen={isSubstitutionModalOpen}
+        onClose={() => {
+          setIsSubstitutionModalOpen(false);
+          setSubstitutionTarget(null);
+        }}
+        initialSource={substitutionTarget}
+        targetDate={selectedDate}
+        defaultMoment={composerMoment}
+        mode="daily-log"
+      />
     </div>
   );
 };

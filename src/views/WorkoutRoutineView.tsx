@@ -948,14 +948,13 @@ export const WorkoutRoutineView: React.FC = () => {
                             onClick={() => {
                               if (exercise?.variants && exercise.variants.length > 0) {
                                 showToast(
-                                  `Variantes recomendadas para ${resolved.name}: ${exercise.variants
+                                  `Variantes biomecánicas para ${resolved.name}: ${exercise.variants
                                     .map(v => getExerciseById(v)?.name || v)
                                     .join(', ')}`
                                 );
                               } else {
-                                showToast(`Explorando catálogo para sustituciones de ${resolved.name}`);
+                                showToast(`Sin variantes alternativas registradas para ${resolved.name}`);
                               }
-                              navigate('sustituciones');
                             }}
                             className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors cursor-pointer"
                             title="Sustituciones biomecánicas"

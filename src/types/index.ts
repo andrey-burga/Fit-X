@@ -11,7 +11,6 @@ export type NavigationPath =
   | 'menu-semanal'
   | 'registro-diario'
   | 'lista-de-compras'
-  | 'sustituciones'
   | 'guia-y-ajustes'
   | 'rutina-de-entrenamiento'
   | 'registro-de-entrenamiento'
@@ -31,7 +30,6 @@ export const PRIVATE_NAVIGATION_PATHS: NavigationPath[] = [
   'menu-semanal',
   'registro-diario',
   'lista-de-compras',
-  'sustituciones',
   'guia-y-ajustes',
   'rutina-de-entrenamiento',
   'registro-de-entrenamiento',

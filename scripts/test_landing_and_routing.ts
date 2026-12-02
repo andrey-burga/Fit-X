@@ -44,7 +44,6 @@ function runLandingAndRoutingTests() {
     'menu-semanal',
     'registro-diario',
     'lista-de-compras',
-    'sustituciones',
     'guia-y-ajustes',
     'rutina-de-entrenamiento',
     'registro-de-entrenamiento',
