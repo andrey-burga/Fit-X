@@ -202,11 +202,16 @@ export interface RecipeIngredient {
   protein: number;
   carbs: number;
   fat: number;
+  fiber?: number;
+  preparationState?: string;
+  sourceFdcId?: number;
+  isCustom?: boolean;
 }
 
 export interface RecipeRecord {
   id: string;
   name: string;
+  description?: string;
   suggestedMoment: MealMoment;
   servings: number;
   prepTimeMinutes: number;
@@ -216,8 +221,12 @@ export interface RecipeRecord {
     protein: number;
     carbs: number;
     fat: number;
+    fiber?: number;
   };
   instructions?: string;
+  imageUrl?: string;
+  isCustom?: boolean;
+  createdAt?: string;
   updatedAt: string;
 }
 
@@ -229,12 +238,27 @@ export interface PlannedMealSlot {
   carbs: number;
   fat: number;
   servings: number;
+  imageUrl?: string;
+  prepTimeMinutes?: number;
+  ingredients?: Array<{
+    foodId: string;
+    foodName: string;
+    grams: number;
+    state?: string;
+    nutrients?: {
+      calories: number;
+      protein: number;
+      carbs: number;
+      fats: number;
+      fiber?: number;
+    };
+  }>;
 }
 
 export interface DayMealPlan {
   date: string; // YYYY-MM-DD
   dayLabel: string;
-  dayType?: 'alta_demanda' | 'estandar' | 'descanso';
+  dayType?: string;
   meals: Partial<Record<MealMoment, PlannedMealSlot>>;
 }
 

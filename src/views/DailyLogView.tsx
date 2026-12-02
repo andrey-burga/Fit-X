@@ -316,6 +316,7 @@ export const DailyLogView: React.FC = () => {
     const recipe = recipes.find(r => r.id === recipeId);
     if (!recipe) return;
     const servings = recipeServings[recipeId] ?? 1;
+    const scale = servings / Math.max(1, recipe.servings || 1);
     setIsSubmittingMeal(true);
     try {
       const momentInfo = MEAL_MOMENTS.find(m => m.id === composerMoment);
@@ -324,7 +325,7 @@ export const DailyLogView: React.FC = () => {
           ? getCurrentTimeHHmm()
           : momentInfo?.defaultTime || '12:00';
       const baseGrams = recipe.ingredients.reduce((acc, ing) => acc + (ing.grams || 0), 0);
-      const totalGrams = Math.round(baseGrams * servings);
+      const totalGrams = Math.round(baseGrams * scale);
 
       await addMealLog({
         dateTime: `${selectedDate}T${timeStr}`,
@@ -332,10 +333,11 @@ export const DailyLogView: React.FC = () => {
         title: recipe.name,
         description: `${servings} porción(es) de ${recipe.name}`,
         portion: totalGrams > 0 ? `${servings} porc. (${totalGrams} g)` : `${servings} porción`,
-        calories: Math.round((recipe.totalNutrients.calories || 0) * servings),
-        protein: Math.round((recipe.totalNutrients.protein || 0) * servings * 10) / 10,
-        carbs: Math.round((recipe.totalNutrients.carbs || 0) * servings * 10) / 10,
-        fats: Math.round((recipe.totalNutrients.fats || 0) * servings * 10) / 10,
+        calories: Math.round((recipe.totalNutrients.calories || 0) * scale),
+        protein: Math.round((recipe.totalNutrients.protein || 0) * scale * 10) / 10,
+        carbs: Math.round((recipe.totalNutrients.carbs || 0) * scale * 10) / 10,
+        fats: Math.round((recipe.totalNutrients.fats || 0) * scale * 10) / 10,
+        fiber: Math.round((recipe.totalNutrients.fiber || 0) * scale * 10) / 10,
         source: 'Receta',
         verified: true,
         grams: totalGrams > 0 ? totalGrams : undefined,
@@ -1323,6 +1325,7 @@ export const DailyLogView: React.FC = () => {
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {filteredRecipes.map(recipe => {
                       const mult = recipeServings[recipe.id] ?? 1;
+                      const scale = mult / Math.max(1, recipe.servings || 1);
                       return (
                         <div
                           key={recipe.id}
@@ -1333,10 +1336,10 @@ export const DailyLogView: React.FC = () => {
                               {recipe.name}
                             </h4>
                             <p className="font-label-sm text-xs text-on-surface-variant tabular-nums mt-0.5">
-                              {Math.round((recipe.totalNutrients.calories || 0) * mult)} kcal ·{' '}
-                              {Math.round((recipe.totalNutrients.protein || 0) * mult * 10) / 10}g P ·{' '}
-                              {Math.round((recipe.totalNutrients.carbs || 0) * mult * 10) / 10}g C ·{' '}
-                              {Math.round((recipe.totalNutrients.fats || 0) * mult * 10) / 10}g G
+                              {Math.round((recipe.totalNutrients.calories || 0) * scale)} kcal ·{' '}
+                              {Math.round((recipe.totalNutrients.protein || 0) * scale * 10) / 10}g P ·{' '}
+                              {Math.round((recipe.totalNutrients.carbs || 0) * scale * 10) / 10}g C ·{' '}
+                              {Math.round((recipe.totalNutrients.fats || 0) * scale * 10) / 10}g G
                             </p>
                           </div>
                           <div className="flex items-center justify-between gap-2">

@@ -266,13 +266,21 @@ export function formatNutrientValue(
   return `${rounded} ${unit}`;
 }
 
+export interface RecipeIngredientCalcInput {
+  foodId: string;
+  foodName?: string;
+  grams: number;
+  nutrients?: Partial<NutritionalBreakdown>;
+  sourceFdcId?: number;
+  isCustom?: boolean;
+}
+
 /**
  * Calcula los nutrientes exactos de una receta a partir de sus ingredientes y número de porciones.
- *
- * @throws {Error} Si algún ingrediente no existe en el catálogo o si los gramos son inválidos.
+ * Soporta tanto ingredientes del catálogo USDA como ingredientes manuales personalizados.
  */
 export function calculateRecipeNutrients(
-  ingredients: Array<{ foodId: string; grams: number }>,
+  ingredients: RecipeIngredientCalcInput[],
   servings: number = 1
 ): {
   total: NutritionalBreakdown;
@@ -288,8 +296,36 @@ export function calculateRecipeNutrients(
   const ingredientsBreakdown: CalculatedFoodPortion[] = [];
 
   for (const ing of ingredients) {
-    const portion = calculatePortionNutrients(ing.foodId, ing.grams);
-    ingredientsBreakdown.push(portion);
+    const validatedGrams = validateGrams(ing.grams);
+    const catalogFood = !ing.isCustom ? getFoodById(ing.foodId) : undefined;
+    if (catalogFood) {
+      const nutrients = calculateNutrients(catalogFood, validatedGrams);
+      ingredientsBreakdown.push({
+        foodId: catalogFood.id,
+        foodName: catalogFood.name,
+        grams: validatedGrams,
+        nutrients,
+        sourceFdcId: catalogFood.source.fdcId,
+      });
+    } else if (ing.nutrients || ing.isCustom) {
+      const n = ing.nutrients || {};
+      ingredientsBreakdown.push({
+        foodId: ing.foodId || `custom_${Date.now()}`,
+        foodName: (ing.foodName || 'Ingrediente manual').trim() || 'Ingrediente manual',
+        grams: validatedGrams,
+        nutrients: {
+          calories: Math.max(0, Number(n.calories) || 0),
+          protein: Math.max(0, Number(n.protein) || 0),
+          carbs: Math.max(0, Number(n.carbs) || 0),
+          fats: Math.max(0, Number(n.fats) || 0),
+          fiber: Math.max(0, Number(n.fiber) || 0),
+        },
+        sourceFdcId: ing.sourceFdcId ?? 0,
+      });
+    } else {
+      const portion = calculatePortionNutrients(ing.foodId, validatedGrams);
+      ingredientsBreakdown.push(portion);
+    }
   }
 
   const total = sumNutrients(ingredientsBreakdown.map(ib => ib.nutrients));

@@ -159,22 +159,36 @@ export function aggregateWeeklyMealPlan(
       const momentLabel = `${day.dayLabel || day.date} (${m})`;
       const servings = slot.servings && slot.servings > 0 ? slot.servings : 1;
 
-      // Obtener ingredientes: priorizar la definición actualizada de la receta en recipeMap
-      // escalada por las porciones del slot, o caer a slot.ingredients si la receta no está en la biblioteca
       let ingredientsToProcess: Array<{
         foodId: string;
         foodName: string;
         grams: number;
         state?: string;
+        nutrients?: {
+          calories: number;
+          protein: number;
+          carbs: number;
+          fats: number;
+        };
       }> = [];
 
       if (slot.recipeId && recipeMap.has(slot.recipeId)) {
         const recipe = recipeMap.get(slot.recipeId)!;
+        const baseServings = recipe.servings > 0 ? recipe.servings : 1;
+        const scale = servings / baseServings;
         ingredientsToProcess = recipe.ingredients.map(ing => ({
           foodId: ing.foodId,
           foodName: ing.foodName,
-          grams: ing.grams * servings,
+          grams: ing.grams * scale,
           state: ing.preparationState,
+          nutrients: ing.nutrients
+            ? {
+                calories: (ing.nutrients.calories || 0) * scale,
+                protein: (ing.nutrients.protein || 0) * scale,
+                carbs: (ing.nutrients.carbs || 0) * scale,
+                fats: (ing.nutrients.fats || 0) * scale,
+              }
+            : undefined,
         }));
       } else if (slot.ingredients && slot.ingredients.length > 0) {
         ingredientsToProcess = slot.ingredients.map(ing => ({
@@ -182,6 +196,7 @@ export function aggregateWeeklyMealPlan(
           foodName: ing.foodName,
           grams: ing.grams,
           state: ing.state,
+          nutrients: ing.nutrients,
         }));
       }
 
@@ -208,6 +223,10 @@ export function aggregateWeeklyMealPlan(
           protG = food.proteinPer100g * factor;
           carbG = food.carbsPer100g * factor;
           fatG = food.fatsPer100g * factor;
+        } else if (ing.nutrients) {
+          protG = ing.nutrients.protein || 0;
+          carbG = ing.nutrients.carbs || 0;
+          fatG = ing.nutrients.fats || 0;
         }
 
         const existing = map.get(key);

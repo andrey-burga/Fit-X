@@ -344,12 +344,14 @@ interface AppContextType {
   assignRecipeToSlot: (date: string, moment: MealMoment, recipeId: string, servings?: number) => Promise<void>;
   removeSlotFromPlan: (date: string, moment: MealMoment) => Promise<void>;
   logPlannedMeal: (date: string, moment: MealMoment, recipeId: string) => Promise<void>;
+  logRecipeToday: (recipeId: string, servings?: number, moment?: MealMoment) => Promise<void>;
+  logDayMenuToDailyLog: (date: string) => Promise<{ loggedCount: number; skippedCount: number }>;
   syncMealPlanToGroceries: (weekPlan?: WeeklyMealPlan) => Promise<SyncSummary>;
 
   // Modals for Recipes & Assigning
   isRecipeModalOpen: boolean;
-  recipeModalData: { mode: 'create' | 'edit'; recipe?: Recipe; initialMoment?: MealMoment } | null;
-  openRecipeModal: (options?: { recipe?: Recipe; initialMoment?: MealMoment }) => void;
+  recipeModalData: { mode: 'create' | 'edit' | 'clone'; recipe?: Recipe; initialMoment?: MealMoment } | null;
+  openRecipeModal: (options?: { mode?: 'create' | 'edit' | 'clone'; recipe?: Recipe; initialMoment?: MealMoment }) => void;
   closeRecipeModal: () => void;
 
   isAssignModalOpen: boolean;
@@ -1098,7 +1100,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const saved = localStorage.getItem('vigor_recipes_demo');
       if (saved) {
         try {
-          return JSON.parse(saved);
+          const parsed = JSON.parse(saved) as Recipe[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const templateIds = new Set(TEMPLATE_RECIPES.map(t => t.id));
+            const savedMap = new Map(parsed.map(r => [r.id, r]));
+            const mergedTemplates = TEMPLATE_RECIPES.map(tpl => {
+              const savedTpl = savedMap.get(tpl.id);
+              return savedTpl
+                ? { ...savedTpl, isBaseTemplate: true, isCustom: false }
+                : { ...tpl, isBaseTemplate: true, isCustom: false };
+            });
+            const customSaved = parsed
+              .filter(r => !templateIds.has(r.id))
+              .map(r => ({ ...r, isCustom: true, isBaseTemplate: false }));
+            return [...customSaved, ...mergedTemplates];
+          }
         } catch {}
       }
     }
@@ -1106,22 +1122,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   });
 
   const [activeWeekStart, setActiveWeekStart] = useState<string>(() => {
-    const { weekStart } = getWeekStartEnd('2024-10-24');
+    const { weekStart } = getWeekStartEnd(getTodayLocalDateString());
     return weekStart;
   });
 
   const [mealPlans, setMealPlans] = useState<Record<string, WeeklyMealPlan>>(() => {
-    const default2024 = createDefaultWeeklyPlan('2024-10-21', '2024-10-27', 'usr_camilo_demo', TEMPLATE_RECIPES);
+    const isDemo = localStorage.getItem('vigor_is_demo') === 'true';
+    if (isDemo) {
+      const saved = localStorage.getItem('vigor_meal_plans_demo');
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved) as Record<string, WeeklyMealPlan>;
+          if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+            return parsed;
+          }
+        } catch {}
+      }
+    }
+    const { weekStart, weekEnd } = getWeekStartEnd(getTodayLocalDateString());
+    const defaultPlan = createDefaultWeeklyPlan(weekStart, weekEnd, 'usr_camilo_demo', TEMPLATE_RECIPES);
     return {
-      '2024-10-21': default2024,
-      [default2024.id]: default2024,
+      [weekStart]: defaultPlan,
+      [defaultPlan.id]: defaultPlan,
     };
   });
 
   // Modals
   const [isRecipeModalOpen, setIsRecipeModalOpen] = useState(false);
   const [recipeModalData, setRecipeModalData] = useState<{
-    mode: 'create' | 'edit';
+    mode: 'create' | 'edit' | 'clone';
     recipe?: Recipe;
     initialMoment?: MealMoment;
   } | null>(null);
@@ -1413,11 +1442,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     setDailyLogsByDate(mappedDailyLogs);
     setSelectedDate(prev => (prev === '2024-10-24' ? getTodayLocalDateString() : prev));
-    setActiveWeekStart(prev =>
-      prev === '2024-10-21' ? getWeekStartEnd(getTodayLocalDateString()).weekStart : prev
-    );
+    const currentWeekStart = getWeekStartEnd(getTodayLocalDateString()).weekStart;
+    setActiveWeekStart(prev => (prev === '2024-10-21' ? currentWeekStart : prev));
 
-    const mappedRecipes = snap.recipes.length > 0 ? snap.recipes.map(r => fromCleanRecipe(r, uid)) : TEMPLATE_RECIPES;
+    const templateIds = new Set(TEMPLATE_RECIPES.map(t => t.id));
+    const dbRecipes = snap.recipes.map(r => fromCleanRecipe(r, uid));
+    const dbRecipeMap = new Map(dbRecipes.map(r => [r.id, r]));
+    const mergedTemplates = TEMPLATE_RECIPES.map(tpl => {
+      const override = dbRecipeMap.get(tpl.id);
+      return override
+        ? { ...override, isBaseTemplate: true, isCustom: false }
+        : { ...tpl, isBaseTemplate: true, isCustom: false };
+    });
+    const customDbRecipes = dbRecipes
+      .filter(r => !templateIds.has(r.id))
+      .map(r => ({ ...r, isCustom: true, isBaseTemplate: false }));
+    const mappedRecipes = [...customDbRecipes, ...mergedTemplates];
     setRecipes(mappedRecipes);
 
     const mappedPlans: Record<string, WeeklyMealPlan> = {};
@@ -3029,6 +3069,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const selectedDateFormatted = formatSpanishDate(selectedDate);
 
   // Recipe Library & Weekly Meal Plans
+  useEffect(() => {
+    if (!isDemoMode) return;
+    try {
+      localStorage.setItem('vigor_recipes_demo', JSON.stringify(recipes));
+    } catch {}
+  }, [isDemoMode, recipes]);
+
+  useEffect(() => {
+    if (!isDemoMode) return;
+    try {
+      localStorage.setItem('vigor_meal_plans_demo', JSON.stringify(mealPlans));
+    } catch {}
+  }, [isDemoMode, mealPlans]);
+
   const currentMealPlan = useMemo<WeeklyMealPlan>(() => {
     if (mealPlans[activeWeekStart]) {
       return mealPlans[activeWeekStart];
@@ -3049,117 +3103,156 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       ...recipeData,
       id,
       userId: currentUser?.id,
+      isCustom: true,
+      isBaseTemplate: false,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
 
+    const previousRecipes = recipes;
     setRecipes(prev => [newRecipe, ...prev]);
-    showToast(`Receta "${newRecipe.name}" guardada con éxito`, 'success');
 
     if (sessionUid && !isDemoMode) {
       try {
-        await athleteRepo.saveRecipe(sessionUid, toCleanRecipe(newRecipe));
-      } catch (err) {
-        console.warn('Error guardando receta en Catalyst:', err);
+        const saved = await athleteRepo.saveRecipe(sessionUid, toCleanRecipe(newRecipe));
+        const mapped = { ...fromCleanRecipe(saved, sessionUid), isCustom: true, isBaseTemplate: false };
+        setRecipes(prev => prev.map(r => (r.id === id ? mapped : r)));
+      } catch (err: any) {
+        setRecipes(previousRecipes);
+        showToast(err?.message || 'Error al guardar la receta en Neon DB.', 'warning');
+        throw err;
       }
-    } else {
-      localStorage.setItem('vigor_recipes_demo', JSON.stringify([newRecipe, ...recipes]));
     }
 
+    showToast(`Receta "${newRecipe.name}" guardada con éxito`, 'success');
     return id;
   };
 
   const updateRecipe = async (id: string, updates: Partial<Recipe>): Promise<void> => {
     const nowIso = new Date().toISOString();
-    const fullUpdates = { ...updates, updatedAt: nowIso };
     const targetExisting = recipes.find(r => r.id === id);
+    if (!targetExisting) {
+      showToast('Receta no encontrada.', 'warning');
+      return;
+    }
 
-    setRecipes(prev => prev.map(r => (r.id === id ? { ...r, ...fullUpdates } : r)));
+    const updatedRecipe: Recipe = {
+      ...targetExisting,
+      ...updates,
+      id,
+      updatedAt: nowIso,
+    };
 
-    setMealPlans(prevPlans => {
-      const updated = { ...prevPlans };
-      let anyPlanChanged = false;
+    const previousRecipes = recipes;
+    const previousMealPlans = mealPlans;
+    setRecipes(prev => prev.map(r => (r.id === id ? updatedRecipe : r)));
 
-      for (const [key, plan] of Object.entries(updated)) {
-        if (!plan?.days) continue;
-        let planModified = false;
-        const newDays = { ...plan.days };
+    const baseServings = Math.max(1, updatedRecipe.servings || 1);
+    const modifiedPlansByWeek = new Map<string, WeeklyMealPlan>();
+    const nextMealPlans = { ...mealPlans };
 
-        for (const [dayKey, dayPlan] of Object.entries(newDays)) {
-          if (!dayPlan?.meals) continue;
-          let dayModified = false;
-          const newMeals = { ...dayPlan.meals };
+    for (const [key, plan] of Object.entries(nextMealPlans)) {
+      if (!plan?.days) continue;
+      let planModified = false;
+      const newDays = { ...plan.days };
 
-          for (const [mKey, slot] of Object.entries(newMeals)) {
-            if (slot && slot.recipeId === id) {
-              const servings = slot.servings || 1;
-              const newIngredients = updates.ingredients
-                ? updates.ingredients.map(ing => ({
-                    foodId: ing.foodId,
-                    foodName: ing.foodName,
-                    grams: ing.grams * servings,
-                    state: ing.preparationState,
-                  }))
-                : slot.ingredients;
+      for (const [dayKey, dayPlan] of Object.entries(newDays)) {
+        if (!dayPlan?.meals) continue;
+        let dayModified = false;
+        const newMeals = { ...dayPlan.meals };
 
-              newMeals[mKey as MealMoment] = {
-                ...slot,
-                recipeName: updates.name || slot.recipeName,
-                imageUrl: updates.imageUrl !== undefined ? updates.imageUrl : slot.imageUrl,
-                prepTimeMinutes: updates.prepTimeMinutes !== undefined ? updates.prepTimeMinutes : slot.prepTimeMinutes,
-                calories: updates.totalNutrients ? Math.round(updates.totalNutrients.calories * servings) : slot.calories,
-                protein: updates.totalNutrients ? Math.round(updates.totalNutrients.protein * servings * 10) / 10 : slot.protein,
-                carbs: updates.totalNutrients ? Math.round(updates.totalNutrients.carbs * servings * 10) / 10 : slot.carbs,
-                fats: updates.totalNutrients ? Math.round(updates.totalNutrients.fats * servings * 10) / 10 : slot.fats,
-                ingredients: newIngredients,
-              };
-              dayModified = true;
-            }
-          }
-
-          if (dayModified) {
-            newDays[dayKey] = { ...dayPlan, meals: newMeals };
-            planModified = true;
+        for (const [mKey, slot] of Object.entries(newMeals)) {
+          if (slot && slot.recipeId === id) {
+            const slotServings = slot.servings || 1;
+            const scale = slotServings / baseServings;
+            newMeals[mKey as MealMoment] = {
+              ...slot,
+              recipeName: updatedRecipe.name,
+              imageUrl: updatedRecipe.imageUrl,
+              prepTimeMinutes: updatedRecipe.prepTimeMinutes,
+              calories: Math.round(updatedRecipe.totalNutrients.calories * scale),
+              protein: Math.round(updatedRecipe.totalNutrients.protein * scale * 10) / 10,
+              carbs: Math.round(updatedRecipe.totalNutrients.carbs * scale * 10) / 10,
+              fats: Math.round(updatedRecipe.totalNutrients.fats * scale * 10) / 10,
+              ingredients: updatedRecipe.ingredients.map(ing => ({
+                foodId: ing.foodId,
+                foodName: ing.foodName,
+                grams: Math.round((ing.grams || 0) * scale * 10) / 10,
+                state: ing.preparationState,
+                nutrients: ing.nutrients
+                  ? {
+                      calories: Math.round((ing.nutrients.calories || 0) * scale * 10) / 10,
+                      protein: Math.round((ing.nutrients.protein || 0) * scale * 10) / 10,
+                      carbs: Math.round((ing.nutrients.carbs || 0) * scale * 10) / 10,
+                      fats: Math.round((ing.nutrients.fats || 0) * scale * 10) / 10,
+                      fiber: Math.round((ing.nutrients.fiber || 0) * scale * 10) / 10,
+                    }
+                  : undefined,
+              })),
+            };
+            dayModified = true;
           }
         }
 
-        if (planModified) {
-          updated[key] = { ...plan, days: newDays, updatedAt: nowIso };
-          anyPlanChanged = true;
+        if (dayModified) {
+          newDays[dayKey] = { ...dayPlan, meals: newMeals };
+          planModified = true;
         }
       }
 
-      return anyPlanChanged ? updated : prevPlans;
-    });
+      if (planModified) {
+        const updatedPlan: WeeklyMealPlan = { ...plan, days: newDays, updatedAt: nowIso };
+        nextMealPlans[key] = updatedPlan;
+        modifiedPlansByWeek.set(updatedPlan.weekStart, updatedPlan);
+      }
+    }
+
+    if (modifiedPlansByWeek.size > 0) {
+      for (const updatedPlan of modifiedPlansByWeek.values()) {
+        nextMealPlans[updatedPlan.weekStart] = updatedPlan;
+        nextMealPlans[updatedPlan.id] = updatedPlan;
+      }
+      setMealPlans(nextMealPlans);
+    }
+
+    if (sessionUid && !isDemoMode) {
+      try {
+        await athleteRepo.saveRecipe(sessionUid, toCleanRecipe(updatedRecipe));
+        for (const plan of modifiedPlansByWeek.values()) {
+          await athleteRepo.saveMealPlan(sessionUid, toCleanMealPlan(plan));
+        }
+      } catch (err: any) {
+        setRecipes(previousRecipes);
+        setMealPlans(previousMealPlans);
+        showToast(err?.message || 'Error al actualizar la receta en Neon DB.', 'warning');
+        throw err;
+      }
+    }
 
     showToast('Receta actualizada con éxito', 'success');
-
-    if (sessionUid && !isDemoMode && targetExisting) {
-      try {
-        await athleteRepo.saveRecipe(sessionUid, toCleanRecipe({ ...targetExisting, ...fullUpdates }));
-      } catch (err) {
-        console.warn('Error actualizando receta en Catalyst:', err);
-      }
-    } else {
-      const updatedList = recipes.map(r => (r.id === id ? { ...r, ...fullUpdates } : r));
-      localStorage.setItem('vigor_recipes_demo', JSON.stringify(updatedList));
-    }
   };
 
   const deleteRecipe = async (id: string): Promise<void> => {
+    const isBase = TEMPLATE_RECIPES.some(t => t.id === id);
+    if (isBase) {
+      showToast('Las recetas base no se eliminan; puedes clonarlas para personalizarlas.', 'info');
+      return;
+    }
+
+    const previousRecipes = recipes;
     setRecipes(prev => prev.filter(r => r.id !== id));
-    showToast('Receta eliminada de la biblioteca');
 
     if (sessionUid && !isDemoMode) {
       try {
         await athleteRepo.deleteRecipe(sessionUid, id);
-      } catch (err) {
-        console.warn('Error eliminando receta en Catalyst:', err);
+      } catch (err: any) {
+        setRecipes(previousRecipes);
+        showToast(err?.message || 'No se pudo eliminar la receta en Neon DB.', 'warning');
+        return;
       }
-    } else {
-      const filtered = recipes.filter(r => r.id !== id);
-      localStorage.setItem('vigor_recipes_demo', JSON.stringify(filtered));
     }
+
+    showToast('Receta eliminada de tu biblioteca');
   };
 
   const assignRecipeToSlot = async (
@@ -3187,21 +3280,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       meals: {},
     };
 
+    const scale = servings / Math.max(1, recipe.servings || 1);
+
     const slot: PlannedMealSlot = {
       recipeId: recipe.id,
       recipeName: recipe.name,
-      calories: Math.round(recipe.totalNutrients.calories * servings),
-      protein: Math.round(recipe.totalNutrients.protein * servings * 10) / 10,
-      carbs: Math.round(recipe.totalNutrients.carbs * servings * 10) / 10,
-      fats: Math.round(recipe.totalNutrients.fats * servings * 10) / 10,
+      calories: Math.round(recipe.totalNutrients.calories * scale),
+      protein: Math.round(recipe.totalNutrients.protein * scale * 10) / 10,
+      carbs: Math.round(recipe.totalNutrients.carbs * scale * 10) / 10,
+      fats: Math.round(recipe.totalNutrients.fats * scale * 10) / 10,
       servings,
       imageUrl: recipe.imageUrl,
       prepTimeMinutes: recipe.prepTimeMinutes,
       ingredients: recipe.ingredients.map(ing => ({
         foodId: ing.foodId,
         foodName: ing.foodName,
-        grams: ing.grams * servings,
+        grams: Math.round((ing.grams || 0) * scale * 10) / 10,
         state: ing.preparationState,
+        nutrients: ing.nutrients
+          ? {
+              calories: Math.round((ing.nutrients.calories || 0) * scale * 10) / 10,
+              protein: Math.round((ing.nutrients.protein || 0) * scale * 10) / 10,
+              carbs: Math.round((ing.nutrients.carbs || 0) * scale * 10) / 10,
+              fats: Math.round((ing.nutrients.fats || 0) * scale * 10) / 10,
+              fiber: Math.round((ing.nutrients.fiber || 0) * scale * 10) / 10,
+            }
+          : undefined,
       })),
     };
 
@@ -3224,20 +3328,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       },
     };
 
+    const previousMealPlans = mealPlans;
     setMealPlans(prev => ({
       ...prev,
       [weekStart]: updatedPlan,
       [planId]: updatedPlan,
     }));
-    showToast(`"${recipe.name}" asignada a ${moment}`, 'success');
 
     if (sessionUid && !isDemoMode) {
       try {
         await athleteRepo.saveMealPlan(sessionUid, toCleanMealPlan(updatedPlan));
-      } catch (err) {
-        console.warn('Error guardando plan semanal en Catalyst:', err);
+      } catch (err: any) {
+        setMealPlans(previousMealPlans);
+        showToast(err?.message || 'Error al guardar el plan semanal en Neon DB.', 'warning');
+        throw err;
       }
     }
+
+    showToast(`"${recipe.name}" asignada a ${moment}`, 'success');
   };
 
   const removeSlotFromPlan = async (date: string, moment: MealMoment): Promise<void> => {
@@ -3270,34 +3378,42 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       },
     };
 
+    const previousMealPlans = mealPlans;
     setMealPlans(prev => ({
       ...prev,
       [weekStart]: updatedPlan,
       [planId]: updatedPlan,
     }));
-    showToast(`Horario ${moment} desasignado`);
 
     if (sessionUid && !isDemoMode) {
       try {
         await athleteRepo.saveMealPlan(sessionUid, toCleanMealPlan(updatedPlan));
-      } catch (err) {
-        console.warn('Error actualizando plan semanal en Catalyst:', err);
+      } catch (err: any) {
+        setMealPlans(previousMealPlans);
+        showToast(err?.message || 'Error al actualizar el plan semanal en Neon DB.', 'warning');
+        throw err;
       }
     }
+
+    showToast(`Horario ${moment} desasignado`);
   };
 
   const logPlannedMeal = async (date: string, moment: MealMoment, recipeId: string): Promise<void> => {
     const recipe = recipes.find(r => r.id === recipeId);
-    if (!recipe) {
+    const { weekStart } = getWeekStartEnd(date);
+    const slot = mealPlans[weekStart]?.days?.[date]?.meals?.[moment] || currentMealPlan?.days?.[date]?.meals?.[moment];
+
+    if (!recipe && !slot) {
       showToast('Receta no encontrada en la biblioteca', 'warning');
       return;
     }
 
+    const title = slot?.recipeName || recipe?.name || 'Comida del plan';
     const isAlreadyLogged = mealLogs.some(
-      m => getLocalDateString(m.dateTime) === date && m.moment === moment && m.title === recipe.name
+      m => getLocalDateString(m.dateTime) === date && m.moment === moment && m.title === title
     );
     if (isAlreadyLogged) {
-      showToast(`"${recipe.name}" ya se encuentra registrada como consumida en tu diario para ${moment}.`, 'info');
+      showToast(`"${title}" ya se encuentra registrada como consumida en tu diario para ${moment}.`, 'info');
       return;
     }
 
@@ -3310,22 +3426,173 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
 
     const dateTime = `${date}T${defaultTimes[moment] || '12:00'}`;
-    const totalGrams = Math.round(recipe.ingredients.reduce((acc, i) => acc + i.grams, 0));
+    const slotServings = slot?.servings || 1;
+    const scale = recipe ? slotServings / Math.max(1, recipe.servings || 1) : 1;
+
+    const calories = slot
+      ? Math.round(slot.calories)
+      : Math.round((recipe?.totalNutrients.calories || 0) * scale);
+    const protein = slot
+      ? Math.round(slot.protein * 10) / 10
+      : Math.round((recipe?.totalNutrients.protein || 0) * scale * 10) / 10;
+    const carbs = slot
+      ? Math.round(slot.carbs * 10) / 10
+      : Math.round((recipe?.totalNutrients.carbs || 0) * scale * 10) / 10;
+    const fats = slot
+      ? Math.round(slot.fats * 10) / 10
+      : Math.round((recipe?.totalNutrients.fats || 0) * scale * 10) / 10;
+    const fiber = recipe
+      ? Math.round((recipe.totalNutrients.fiber || 0) * scale * 10) / 10
+      : undefined;
+
+    const totalGrams = slot?.ingredients?.length
+      ? Math.round(slot.ingredients.reduce((acc, i) => acc + (i.grams || 0), 0))
+      : Math.round((recipe?.ingredients.reduce((acc, i) => acc + (i.grams || 0), 0) || 0) * scale);
 
     await addMealLog({
       dateTime,
       moment,
-      title: recipe.name,
-      description: recipe.description || `Preparación de receta: ${recipe.name}`,
-      portion: `${recipe.servings} porción (${totalGrams} g)`,
-      calories: Math.round(recipe.totalNutrients.calories),
-      protein: Math.round(recipe.totalNutrients.protein * 10) / 10,
-      carbs: Math.round(recipe.totalNutrients.carbs * 10) / 10,
-      fats: Math.round(recipe.totalNutrients.fats * 10) / 10,
+      title,
+      description: recipe?.description || `Preparación de receta: ${title}`,
+      portion: totalGrams > 0 ? `${slotServings} porción (${totalGrams} g)` : `${slotServings} porción`,
+      calories,
+      protein,
+      carbs,
+      fats,
+      fiber,
       source: 'Receta',
       verified: true,
-      grams: totalGrams,
+      grams: totalGrams > 0 ? totalGrams : undefined,
     });
+  };
+
+  const logRecipeToday = async (
+    recipeId: string,
+    servings: number = 1,
+    moment?: MealMoment
+  ): Promise<void> => {
+    const recipe = recipes.find(r => r.id === recipeId);
+    if (!recipe) {
+      showToast('Receta no encontrada en la biblioteca', 'warning');
+      return;
+    }
+
+    const today = getTodayLocalDateString();
+    const targetMoment = moment || recipe.suggestedMoment || 'almuerzo';
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    const safeServings = servings > 0 ? servings : 1;
+    const scale = safeServings / Math.max(1, recipe.servings || 1);
+
+    const totalGrams = Math.round(
+      recipe.ingredients.reduce((acc, i) => acc + (i.grams || 0), 0) * scale
+    );
+
+    const created = await addMealLog({
+      dateTime: `${today}T${timeStr}`,
+      moment: targetMoment,
+      title: recipe.name,
+      description: recipe.description || `${safeServings} porción(es) de ${recipe.name}`,
+      portion: totalGrams > 0 ? `${safeServings} porc. (${totalGrams} g)` : `${safeServings} porción`,
+      calories: Math.round((recipe.totalNutrients.calories || 0) * scale),
+      protein: Math.round((recipe.totalNutrients.protein || 0) * scale * 10) / 10,
+      carbs: Math.round((recipe.totalNutrients.carbs || 0) * scale * 10) / 10,
+      fats: Math.round((recipe.totalNutrients.fats || 0) * scale * 10) / 10,
+      fiber: Math.round((recipe.totalNutrients.fiber || 0) * scale * 10) / 10,
+      source: 'Receta',
+      verified: true,
+      grams: totalGrams > 0 ? totalGrams : undefined,
+    });
+
+    if (created) {
+      setSelectedDate(today);
+    }
+  };
+
+  const logDayMenuToDailyLog = async (
+    date: string
+  ): Promise<{ loggedCount: number; skippedCount: number }> => {
+    const { weekStart, weekEnd } = getWeekStartEnd(date);
+    const plan =
+      mealPlans[weekStart] ||
+      createDefaultWeeklyPlan(weekStart, weekEnd, currentUser?.id || 'demo_user', recipes);
+    const dayPlan = plan.days?.[date];
+    if (!dayPlan?.meals) {
+      showToast('No hay comidas planificadas para ese día.', 'info');
+      return { loggedCount: 0, skippedCount: 0 };
+    }
+
+    const momentsOrder: MealMoment[] = ['desayuno', 'almuerzo', 'merienda', 'cena', 'snack'];
+    const defaultTimes: Record<MealMoment, string> = {
+      desayuno: '08:00',
+      almuerzo: '13:00',
+      merienda: '17:00',
+      cena: '20:30',
+      snack: '11:00',
+    };
+
+    let loggedCount = 0;
+    let skippedCount = 0;
+
+    for (const m of momentsOrder) {
+      const slot = dayPlan.meals[m];
+      if (!slot) continue;
+
+      const alreadyLogged = mealLogs.some(
+        log =>
+          getLocalDateString(log.dateTime) === date &&
+          log.moment === m &&
+          log.title.trim().toLowerCase() === slot.recipeName.trim().toLowerCase()
+      );
+      if (alreadyLogged) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const linkedRecipe = recipes.find(r => r.id === slot.recipeId);
+      const slotServings = slot.servings || 1;
+      const scale = linkedRecipe ? slotServings / Math.max(1, linkedRecipe.servings || 1) : 1;
+      const totalGrams = slot.ingredients?.length
+        ? Math.round(slot.ingredients.reduce((acc, i) => acc + (i.grams || 0), 0))
+        : Math.round((linkedRecipe?.ingredients.reduce((acc, i) => acc + (i.grams || 0), 0) || 0) * scale);
+
+      const saved = await addMealLog({
+        dateTime: `${date}T${defaultTimes[m]}`,
+        moment: m,
+        title: slot.recipeName,
+        description: linkedRecipe?.description || `Menú planificado · ${slot.recipeName}`,
+        portion: totalGrams > 0 ? `${slotServings} porción (${totalGrams} g)` : `${slotServings} porción`,
+        calories: Math.round(slot.calories || 0),
+        protein: Math.round((slot.protein || 0) * 10) / 10,
+        carbs: Math.round((slot.carbs || 0) * 10) / 10,
+        fats: Math.round((slot.fats || 0) * 10) / 10,
+        fiber: linkedRecipe
+          ? Math.round((linkedRecipe.totalNutrients.fiber || 0) * scale * 10) / 10
+          : undefined,
+        source: 'Receta',
+        verified: true,
+        grams: totalGrams > 0 ? totalGrams : undefined,
+      });
+
+      if (saved) {
+        loggedCount += 1;
+      }
+    }
+
+    setSelectedDate(date);
+    if (loggedCount > 0) {
+      showToast(
+        `${loggedCount} comida(s) pasadas al Registro Diario${skippedCount > 0 ? ` (${skippedCount} ya registradas)` : ''}.`,
+        'success'
+      );
+    } else if (skippedCount > 0) {
+      showToast('Todas las comidas planificadas de este día ya estaban registradas en tu diario.', 'info');
+    } else {
+      showToast('No había comidas asignadas para registrar en este día.', 'info');
+    }
+
+    return { loggedCount, skippedCount };
   };
 
   const syncMealPlanToGroceries = async (planToSync?: WeeklyMealPlan): Promise<SyncSummary> => {
@@ -3345,6 +3612,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const aggregated = aggregateWeeklyMealPlan(targetPlan, recipes);
     const { updatedGroceries, syncSummary } = computeIdempotentGrocerySync(groceries, aggregated);
 
+    const previousGroceries = groceries;
     setGroceries(updatedGroceries);
 
     if (sessionUid && !isDemoMode) {
@@ -3354,8 +3622,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           updatedGroceries.map(toCleanGrocery),
           { replaceExisting: true }
         );
-      } catch (err) {
-        console.warn('Error sincronizando compras en Catalyst:', err);
+      } catch (err: any) {
+        setGroceries(previousGroceries);
+        showToast(err?.message || 'Error al sincronizar la lista de compras en Neon DB.', 'warning');
+        throw err;
       }
     } else if (currentUser?.id) {
       localStorage.setItem(`vigor_groceries_${currentUser.id}`, JSON.stringify(updatedGroceries));
@@ -3376,9 +3646,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return syncSummary;
   };
 
-  const openRecipeModal = (options?: { recipe?: Recipe; initialMoment?: MealMoment }) => {
+  const openRecipeModal = (options?: {
+    mode?: 'create' | 'edit' | 'clone';
+    recipe?: Recipe;
+    initialMoment?: MealMoment;
+  }) => {
     if (options?.recipe) {
-      setRecipeModalData({ mode: 'edit', recipe: options.recipe });
+      const inferredMode = options.mode || (options.recipe.isBaseTemplate ? 'clone' : 'edit');
+      setRecipeModalData({ mode: inferredMode, recipe: options.recipe });
     } else {
       setRecipeModalData({ mode: 'create', initialMoment: options?.initialMoment });
     }
@@ -5056,6 +5331,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         assignRecipeToSlot,
         removeSlotFromPlan,
         logPlannedMeal,
+        logRecipeToday,
+        logDayMenuToDailyLog,
         syncMealPlanToGroceries,
 
         isRecipeModalOpen,

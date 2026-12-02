@@ -200,6 +200,8 @@ export function buildTemplateRecipes(ownerUserId?: string): Recipe[] {
       totalNutrients: roundNutrients(total, 1),
       instructions: def.instructions,
       imageUrl: def.imageUrl,
+      isCustom: false,
+      isBaseTemplate: true,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -207,6 +209,37 @@ export function buildTemplateRecipes(ownerUserId?: string): Recipe[] {
 }
 
 export const TEMPLATE_RECIPES: Recipe[] = buildTemplateRecipes();
+
+function buildSingleServingSlot(recipe: Recipe | undefined): WeeklyMealPlan['days'][string]['meals']['desayuno'] {
+  if (!recipe) return undefined;
+  const scale = 1 / Math.max(1, recipe.servings || 1);
+  return {
+    recipeId: recipe.id,
+    recipeName: recipe.name,
+    calories: Math.round((recipe.totalNutrients.calories || 0) * scale),
+    protein: Math.round((recipe.totalNutrients.protein || 0) * scale * 10) / 10,
+    carbs: Math.round((recipe.totalNutrients.carbs || 0) * scale * 10) / 10,
+    fats: Math.round((recipe.totalNutrients.fats || 0) * scale * 10) / 10,
+    servings: 1,
+    imageUrl: recipe.imageUrl,
+    prepTimeMinutes: recipe.prepTimeMinutes,
+    ingredients: recipe.ingredients.map(ing => ({
+      foodId: ing.foodId,
+      foodName: ing.foodName,
+      grams: Math.round((ing.grams || 0) * scale * 10) / 10,
+      state: ing.preparationState,
+      nutrients: ing.nutrients
+        ? {
+            calories: Math.round((ing.nutrients.calories || 0) * scale * 10) / 10,
+            protein: Math.round((ing.nutrients.protein || 0) * scale * 10) / 10,
+            carbs: Math.round((ing.nutrients.carbs || 0) * scale * 10) / 10,
+            fats: Math.round((ing.nutrients.fats || 0) * scale * 10) / 10,
+            fiber: Math.round((ing.nutrients.fiber || 0) * scale * 10) / 10,
+          }
+        : undefined,
+    })),
+  };
+}
 
 /**
  * Genera un plan semanal base dinámico asignando recetas a los días de la semana especificada.
@@ -254,82 +287,10 @@ export function createDefaultWeeklyPlan(
       dayLabel: dayItem.dayLabel,
       dayType: trainingDayTypes[index] || 'Día Regular',
       meals: {
-        desayuno: b
-          ? {
-              recipeId: b.id,
-              recipeName: b.name,
-              calories: b.totalNutrients.calories,
-              protein: b.totalNutrients.protein,
-              carbs: b.totalNutrients.carbs,
-              fats: b.totalNutrients.fats,
-              servings: 1,
-              imageUrl: b.imageUrl,
-              prepTimeMinutes: b.prepTimeMinutes,
-              ingredients: b.ingredients.map(ing => ({
-                foodId: ing.foodId,
-                foodName: ing.foodName,
-                grams: ing.grams,
-                state: ing.preparationState,
-              })),
-            }
-          : undefined,
-        almuerzo: l
-          ? {
-              recipeId: l.id,
-              recipeName: l.name,
-              calories: l.totalNutrients.calories,
-              protein: l.totalNutrients.protein,
-              carbs: l.totalNutrients.carbs,
-              fats: l.totalNutrients.fats,
-              servings: 1,
-              imageUrl: l.imageUrl,
-              prepTimeMinutes: l.prepTimeMinutes,
-              ingredients: l.ingredients.map(ing => ({
-                foodId: ing.foodId,
-                foodName: ing.foodName,
-                grams: ing.grams,
-                state: ing.preparationState,
-              })),
-            }
-          : undefined,
-        merienda: s
-          ? {
-              recipeId: s.id,
-              recipeName: s.name,
-              calories: s.totalNutrients.calories,
-              protein: s.totalNutrients.protein,
-              carbs: s.totalNutrients.carbs,
-              fats: s.totalNutrients.fats,
-              servings: 1,
-              imageUrl: s.imageUrl,
-              prepTimeMinutes: s.prepTimeMinutes,
-              ingredients: s.ingredients.map(ing => ({
-                foodId: ing.foodId,
-                foodName: ing.foodName,
-                grams: ing.grams,
-                state: ing.preparationState,
-              })),
-            }
-          : undefined,
-        cena: d
-          ? {
-              recipeId: d.id,
-              recipeName: d.name,
-              calories: d.totalNutrients.calories,
-              protein: d.totalNutrients.protein,
-              carbs: d.totalNutrients.carbs,
-              fats: d.totalNutrients.fats,
-              servings: 1,
-              imageUrl: d.imageUrl,
-              prepTimeMinutes: d.prepTimeMinutes,
-              ingredients: d.ingredients.map(ing => ({
-                foodId: ing.foodId,
-                foodName: ing.foodName,
-                grams: ing.grams,
-                state: ing.preparationState,
-              })),
-            }
-          : undefined,
+        desayuno: buildSingleServingSlot(b),
+        almuerzo: buildSingleServingSlot(l),
+        merienda: buildSingleServingSlot(s),
+        cena: buildSingleServingSlot(d),
       },
     };
   });

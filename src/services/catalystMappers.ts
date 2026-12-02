@@ -468,6 +468,10 @@ export function toCleanRecipe(recipe: Recipe): RecipeRecord {
           protein: Math.round((ing.nutrients?.protein ?? 0) * 10) / 10,
           carbs: Math.round((ing.nutrients?.carbs ?? 0) * 10) / 10,
           fat: Math.round((ing.nutrients?.fats ?? 0) * 10) / 10,
+          fiber: Math.round((ing.nutrients?.fiber ?? 0) * 10) / 10,
+          ...(ing.preparationState ? { preparationState: ing.preparationState } : {}),
+          ...(typeof ing.sourceFdcId === 'number' ? { sourceFdcId: ing.sourceFdcId } : {}),
+          ...(ing.isCustom !== undefined ? { isCustom: Boolean(ing.isCustom) } : {}),
         }))
       : [
           {
@@ -478,12 +482,15 @@ export function toCleanRecipe(recipe: Recipe): RecipeRecord {
             protein: Math.round((recipe.totalNutrients?.protein ?? 0) * 10) / 10,
             carbs: Math.round((recipe.totalNutrients?.carbs ?? 0) * 10) / 10,
             fat: Math.round((recipe.totalNutrients?.fats ?? 0) * 10) / 10,
+            fiber: Math.round((recipe.totalNutrients?.fiber ?? 0) * 10) / 10,
+            isCustom: true,
           },
         ];
 
   return {
     id: recipe.id,
     name: (recipe.name || 'Receta').trim().slice(0, 200),
+    ...(recipe.description ? { description: recipe.description.trim().slice(0, 1000) } : {}),
     suggestedMoment: recipe.suggestedMoment || 'almuerzo',
     servings: Math.max(1, Number(recipe.servings) || 1),
     prepTimeMinutes: Math.max(1, Number(recipe.prepTimeMinutes) || 15),
@@ -493,8 +500,12 @@ export function toCleanRecipe(recipe: Recipe): RecipeRecord {
       protein: Math.round((recipe.totalNutrients?.protein ?? 0) * 10) / 10,
       carbs: Math.round((recipe.totalNutrients?.carbs ?? 0) * 10) / 10,
       fat: Math.round((recipe.totalNutrients?.fats ?? 0) * 10) / 10,
+      fiber: Math.round((recipe.totalNutrients?.fiber ?? 0) * 10) / 10,
     },
     ...(recipe.instructions ? { instructions: recipe.instructions } : {}),
+    ...(recipe.imageUrl && recipe.imageUrl.startsWith('https://') ? { imageUrl: recipe.imageUrl } : {}),
+    ...(recipe.isCustom !== undefined ? { isCustom: Boolean(recipe.isCustom) } : {}),
+    ...(recipe.createdAt ? { createdAt: recipe.createdAt } : {}),
     updatedAt: recipe.updatedAt || new Date().toISOString(),
   };
 }
@@ -505,18 +516,20 @@ export function fromCleanRecipe(rec: RecipeRecord, userId?: string): Recipe {
     const protein = ing.nutrients?.protein ?? ing.protein ?? 0;
     const carbs = ing.nutrients?.carbs ?? ing.carbs ?? 0;
     const fats = ing.nutrients?.fats ?? ing.fat ?? 0;
+    const fiber = ing.nutrients?.fiber ?? ing.fiber ?? 0;
     return {
       foodId: ing.foodId,
       foodName: ing.foodName,
       grams: ing.grams,
       preparationState: ing.preparationState,
       sourceFdcId: ing.sourceFdcId ?? 0,
+      isCustom: Boolean(ing.isCustom),
       nutrients: {
         calories,
         protein,
         carbs,
         fats,
-        fiber: ing.nutrients?.fiber ?? 0,
+        fiber,
       },
     };
   });
@@ -526,6 +539,7 @@ export function fromCleanRecipe(rec: RecipeRecord, userId?: string): Recipe {
     id: rec.id,
     userId,
     name: rec.name,
+    description: rec.description || '',
     suggestedMoment: rec.suggestedMoment || 'almuerzo',
     servings: rec.servings || 1,
     prepTimeMinutes: rec.prepTimeMinutes ?? 15,
@@ -538,6 +552,8 @@ export function fromCleanRecipe(rec: RecipeRecord, userId?: string): Recipe {
       fiber: tot.fiber ?? 0,
     },
     instructions: rec.instructions,
+    imageUrl: rec.imageUrl,
+    isCustom: rec.isCustom ?? true,
     createdAt: (rec as any).createdAt || rec.updatedAt || new Date().toISOString(),
     updatedAt: rec.updatedAt || new Date().toISOString(),
   };
@@ -558,18 +574,26 @@ export function toCleanMealPlan(plan: WeeklyMealPlan): MealPlanRecord {
         carbs: slot.carbs,
         fat: slot.fats,
         servings: slot.servings || 1,
+        ...(slot.imageUrl && slot.imageUrl.startsWith('https://') ? { imageUrl: slot.imageUrl } : {}),
+        ...(typeof slot.prepTimeMinutes === 'number' ? { prepTimeMinutes: slot.prepTimeMinutes } : {}),
+        ...(Array.isArray(slot.ingredients) && slot.ingredients.length > 0
+          ? {
+              ingredients: slot.ingredients.map(ing => ({
+                foodId: ing.foodId,
+                foodName: ing.foodName,
+                grams: ing.grams,
+                ...(ing.state ? { state: ing.state } : {}),
+                ...(ing.nutrients ? { nutrients: ing.nutrients } : {}),
+              })),
+            }
+          : {}),
       };
     }
-
-    const dayTypeNormalized =
-      day.dayType === 'alta_demanda' || day.dayType === 'estandar' || day.dayType === 'descanso'
-        ? day.dayType
-        : undefined;
 
     mappedDays[dateKey] = {
       date: day.date,
       dayLabel: day.dayLabel,
-      ...(dayTypeNormalized ? { dayType: dayTypeNormalized } : {}),
+      ...(day.dayType ? { dayType: day.dayType } : {}),
       meals: mappedMeals,
     };
   }
@@ -597,6 +621,9 @@ export function fromCleanMealPlan(
       if (!slot) continue;
       const s = slot as any;
       const linkedRecipe = recipeMap.get(s.recipeId);
+      const slotServings = s.servings || 1;
+      const baseServings = linkedRecipe && linkedRecipe.servings > 0 ? linkedRecipe.servings : 1;
+      const scale = slotServings / baseServings;
       mappedMeals[momentKey as MealMoment] = {
         recipeId: s.recipeId,
         recipeName: s.recipeName,
@@ -604,7 +631,7 @@ export function fromCleanMealPlan(
         protein: s.protein ?? 0,
         carbs: s.carbs ?? 0,
         fats: s.fats ?? s.fat ?? 0,
-        servings: s.servings || 1,
+        servings: slotServings,
         imageUrl: s.imageUrl ?? linkedRecipe?.imageUrl,
         prepTimeMinutes: s.prepTimeMinutes ?? linkedRecipe?.prepTimeMinutes,
         ingredients:
@@ -612,8 +639,17 @@ export function fromCleanMealPlan(
           linkedRecipe?.ingredients.map(ing => ({
             foodId: ing.foodId,
             foodName: ing.foodName,
-            grams: ing.grams * (s.servings || 1),
+            grams: Math.round(ing.grams * scale * 10) / 10,
             state: ing.preparationState,
+            nutrients: ing.nutrients
+              ? {
+                  calories: Math.round((ing.nutrients.calories || 0) * scale),
+                  protein: Math.round((ing.nutrients.protein || 0) * scale * 10) / 10,
+                  carbs: Math.round((ing.nutrients.carbs || 0) * scale * 10) / 10,
+                  fats: Math.round((ing.nutrients.fats || 0) * scale * 10) / 10,
+                  fiber: Math.round((ing.nutrients.fiber || 0) * scale * 10) / 10,
+                }
+              : undefined,
           })),
       };
     }

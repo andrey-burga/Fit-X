@@ -163,7 +163,7 @@ export function validateGroceryInput(payload: Record<string, unknown>): void {
   if (payload.quantity !== undefined && !isFiniteNumber(payload.quantity, 0, 100000)) {
     throw new CleanSlateRepositoryError('INVALID_GROCERY', 'La cantidad debe ser un número finito >= 0.', 400);
   }
-  if (payload.status !== undefined && !['pending', 'bought', 'in_pantry'].includes(String(payload.status))) {
+  if (payload.status !== undefined && !['pending', 'bought', 'in_pantry', 'completed'].includes(String(payload.status))) {
     throw new CleanSlateRepositoryError('INVALID_GROCERY', 'Estado de compra inválido.', 400);
   }
 }

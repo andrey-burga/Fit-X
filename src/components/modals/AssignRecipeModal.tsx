@@ -221,10 +221,11 @@ export const AssignRecipeModal: React.FC = () => {
           ) : (
             filteredRecipes.map(recipe => {
               const isCurrentlyAssigned = assignModalSlot.currentRecipeId === recipe.id;
-              const scaledKcal = Math.round(recipe.totalNutrients.calories * servings);
-              const scaledP = Math.round(recipe.totalNutrients.protein * servings * 10) / 10;
-              const scaledC = Math.round(recipe.totalNutrients.carbs * servings * 10) / 10;
-              const scaledG = Math.round(recipe.totalNutrients.fats * servings * 10) / 10;
+              const scale = servings / Math.max(1, recipe.servings || 1);
+              const scaledKcal = Math.round(recipe.totalNutrients.calories * scale);
+              const scaledP = Math.round(recipe.totalNutrients.protein * scale * 10) / 10;
+              const scaledC = Math.round(recipe.totalNutrients.carbs * scale * 10) / 10;
+              const scaledG = Math.round(recipe.totalNutrients.fats * scale * 10) / 10;
 
               return (
                 <div

@@ -1,14 +1,24 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { MealMoment } from '../../types';
-import { FoodCategory, FoodItem, FoodPreparationState } from '../../types/nutrition';
+import {
+  FoodCategory,
+  FoodItem,
+  FoodPreparationState,
+  NutritionalBreakdown,
+} from '../../types/nutrition';
 import { NUTRITION_CATALOG } from '../../data/nutritionCatalog';
 import {
   calculateRecipeNutrients,
+  RecipeIngredientCalcInput,
   roundNutrients,
   searchFoods,
   formatNutrientValue,
 } from '../../services/nutritionMath';
+import {
+  normalizeDecimalDraft,
+  parseLocaleNumber,
+} from '../../utils/numberInput';
 
 const CATEGORY_LABELS: Record<FoodCategory, string> = {
   carnes_aves: 'Carnes y Aves',
@@ -35,6 +45,16 @@ const MOMENT_OPTIONS: Array<{ value: MealMoment; label: string }> = [
   { value: 'snack', label: 'Snack / Refrigerio' },
 ];
 
+type IngredientDraft = RecipeIngredientCalcInput & {
+  preparationState?: FoodPreparationState;
+  sourceFdcId?: number;
+};
+
+function parseLocaleDecimal(raw: string): number {
+  const num = parseLocaleNumber(raw);
+  return num !== null ? num : NaN;
+}
+
 export const RecipeModal: React.FC = () => {
   const {
     isRecipeModalOpen,
@@ -45,8 +65,10 @@ export const RecipeModal: React.FC = () => {
     showToast,
   } = useApp();
 
-  const isEditing = recipeModalData?.mode === 'edit';
-  const editingRecipe = recipeModalData?.recipe;
+  const mode = recipeModalData?.mode || 'create';
+  const isEditing = mode === 'edit';
+  const isCloning = mode === 'clone';
+  const sourceRecipe = recipeModalData?.recipe;
 
   // Form State
   const [name, setName] = useState('');
@@ -58,32 +80,47 @@ export const RecipeModal: React.FC = () => {
   const [imageUrl, setImageUrl] = useState('');
 
   // Selected Ingredients
-  const [ingredients, setIngredients] = useState<
-    Array<{ foodId: string; grams: number }>
-  >([]);
+  const [ingredients, setIngredients] = useState<IngredientDraft[]>([]);
+
+  // Ingredient entry mode: USDA catalog vs manual
+  const [ingredientMode, setIngredientMode] = useState<'catalog' | 'manual'>('catalog');
 
   // Search and food selector
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
-  const [gramsInput, setGramsInput] = useState<number>(100);
+  const [gramsInput, setGramsInput] = useState<string>('100');
+
+  // Manual ingredient fields
+  const [manualName, setManualName] = useState('');
+  const [manualGrams, setManualGrams] = useState('100');
+  const [manualCalories, setManualCalories] = useState('');
+  const [manualProtein, setManualProtein] = useState('');
+  const [manualCarbs, setManualCarbs] = useState('');
+  const [manualFats, setManualFats] = useState('');
+
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Initialize form when opening
   useEffect(() => {
     if (isRecipeModalOpen) {
-      if (isEditing && editingRecipe) {
-        setName(editingRecipe.name);
-        setDescription(editingRecipe.description || '');
-        setSuggestedMoment(editingRecipe.suggestedMoment);
-        setServings(editingRecipe.servings || 1);
-        setPrepTimeMinutes(editingRecipe.prepTimeMinutes || 15);
-        setInstructions(editingRecipe.instructions || '');
-        setImageUrl(editingRecipe.imageUrl || '');
+      if ((isEditing || isCloning) && sourceRecipe) {
+        setName(isCloning ? `${sourceRecipe.name} (Personalizada)` : sourceRecipe.name);
+        setDescription(sourceRecipe.description || '');
+        setSuggestedMoment(sourceRecipe.suggestedMoment);
+        setServings(sourceRecipe.servings || 1);
+        setPrepTimeMinutes(sourceRecipe.prepTimeMinutes || 15);
+        setInstructions(sourceRecipe.instructions || '');
+        setImageUrl(sourceRecipe.imageUrl || '');
         setIngredients(
-          editingRecipe.ingredients.map(ing => ({
+          sourceRecipe.ingredients.map(ing => ({
             foodId: ing.foodId,
+            foodName: ing.foodName,
             grams: ing.grams,
+            isCustom: ing.isCustom || ing.foodId.startsWith('custom_'),
+            preparationState: ing.preparationState,
+            sourceFdcId: ing.sourceFdcId,
+            nutrients: ing.nutrients,
           }))
         );
       } else {
@@ -96,13 +133,20 @@ export const RecipeModal: React.FC = () => {
         setImageUrl('');
         setIngredients([]);
       }
+      setIngredientMode('catalog');
       setSearchQuery('');
       setSelectedCategory('all');
       setSelectedFood(null);
-      setGramsInput(100);
+      setGramsInput('100');
+      setManualName('');
+      setManualGrams('100');
+      setManualCalories('');
+      setManualProtein('');
+      setManualCarbs('');
+      setManualFats('');
       setIsSubmitting(false);
     }
-  }, [isRecipeModalOpen, isEditing, editingRecipe, recipeModalData]);
+  }, [isRecipeModalOpen, isEditing, isCloning, sourceRecipe, recipeModalData]);
 
   // Catalog search results
   const filteredCatalog = useMemo(() => {
@@ -126,44 +170,137 @@ export const RecipeModal: React.FC = () => {
 
   if (!isRecipeModalOpen) return null;
 
-  const handleAddIngredient = () => {
+  const handleAddCatalogIngredient = () => {
     if (!selectedFood) {
       showToast('Selecciona un alimento del catálogo primero', 'warning');
       return;
     }
-    if (gramsInput <= 0 || !Number.isFinite(gramsInput)) {
-      showToast('Ingresa una cantidad en gramos válida mayor a 0', 'warning');
+    const gramsNum = parseLocaleDecimal(gramsInput);
+    if (!Number.isFinite(gramsNum) || gramsNum <= 0 || gramsNum > 5000) {
+      showToast('Ingresa una cantidad en gramos válida entre 1 y 5000 g', 'warning');
       return;
     }
 
-    // Check if food already in list
-    const existingIndex = ingredients.findIndex(i => i.foodId === selectedFood.id);
+    const existingIndex = ingredients.findIndex(i => i.foodId === selectedFood.id && !i.isCustom);
     if (existingIndex >= 0) {
       const updated = [...ingredients];
-      updated[existingIndex].grams += gramsInput;
+      updated[existingIndex] = {
+        ...updated[existingIndex],
+        grams: Math.round((updated[existingIndex].grams + gramsNum) * 10) / 10,
+      };
       setIngredients(updated);
       showToast(`Cantidad sumada a ${selectedFood.name}`, 'info');
     } else {
-      setIngredients(prev => [...prev, { foodId: selectedFood.id, grams: gramsInput }]);
+      setIngredients(prev => [
+        ...prev,
+        {
+          foodId: selectedFood.id,
+          foodName: selectedFood.name,
+          grams: Math.round(gramsNum * 10) / 10,
+          isCustom: false,
+          preparationState: selectedFood.state,
+          sourceFdcId: selectedFood.source.fdcId,
+        },
+      ]);
       showToast(`${selectedFood.name} añadido a la receta`, 'info');
     }
 
     setSelectedFood(null);
     setSearchQuery('');
-    setGramsInput(100);
+    setGramsInput('100');
+  };
+
+  const handleAddManualIngredient = () => {
+    const cleanName = manualName.trim();
+    if (cleanName.length < 2) {
+      showToast('Ingresa el nombre del ingrediente manual (mínimo 2 caracteres)', 'warning');
+      return;
+    }
+    const gramsNum = parseLocaleDecimal(manualGrams);
+    const kcalNum = parseLocaleDecimal(manualCalories);
+    const protNum = manualProtein.trim() ? parseLocaleDecimal(manualProtein) : 0;
+    const carbsNum = manualCarbs.trim() ? parseLocaleDecimal(manualCarbs) : 0;
+    const fatsNum = manualFats.trim() ? parseLocaleDecimal(manualFats) : 0;
+
+    if (!Number.isFinite(gramsNum) || gramsNum <= 0 || gramsNum > 5000) {
+      showToast('Ingresa una cantidad en gramos válida (> 0)', 'warning');
+      return;
+    }
+    if (!Number.isFinite(kcalNum) || kcalNum < 0 || kcalNum > 10000) {
+      showToast('Ingresa las calorías totales para esa cantidad (>= 0)', 'warning');
+      return;
+    }
+    if (
+      !Number.isFinite(protNum) ||
+      protNum < 0 ||
+      !Number.isFinite(carbsNum) ||
+      carbsNum < 0 ||
+      !Number.isFinite(fatsNum) ||
+      fatsNum < 0
+    ) {
+      showToast('Revisa los gramos de proteína, carbohidratos y grasas', 'warning');
+      return;
+    }
+
+    const customId = `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const customNutrients: NutritionalBreakdown = {
+      calories: Math.round(kcalNum * 10) / 10,
+      protein: Math.round(protNum * 10) / 10,
+      carbs: Math.round(carbsNum * 10) / 10,
+      fats: Math.round(fatsNum * 10) / 10,
+      fiber: 0,
+    };
+
+    setIngredients(prev => [
+      ...prev,
+      {
+        foodId: customId,
+        foodName: cleanName,
+        grams: Math.round(gramsNum * 10) / 10,
+        isCustom: true,
+        preparationState: 'cocido',
+        sourceFdcId: 0,
+        nutrients: customNutrients,
+      },
+    ]);
+
+    showToast(`Ingrediente "${cleanName}" añadido`, 'info');
+    setManualName('');
+    setManualGrams('100');
+    setManualCalories('');
+    setManualProtein('');
+    setManualCarbs('');
+    setManualFats('');
   };
 
   const handleRemoveIngredient = (foodId: string) => {
     setIngredients(prev => prev.filter(i => i.foodId !== foodId));
   };
 
-  const handleUpdateIngredientGrams = (foodId: string, grams: number) => {
-    if (grams <= 0) {
-      handleRemoveIngredient(foodId);
+  const handleUpdateIngredientGrams = (foodId: string, nextGramsRaw: string) => {
+    const grams = parseLocaleDecimal(nextGramsRaw);
+    if (!Number.isFinite(grams) || grams <= 0) {
       return;
     }
     setIngredients(prev =>
-      prev.map(i => (i.foodId === foodId ? { ...i, grams } : i))
+      prev.map(i => {
+        if (i.foodId !== foodId) return i;
+        if (i.nutrients && i.grams > 0) {
+          const factor = grams / i.grams;
+          return {
+            ...i,
+            grams: Math.round(grams * 10) / 10,
+            nutrients: {
+              calories: Math.round((i.nutrients.calories ?? 0) * factor * 10) / 10,
+              protein: Math.round((i.nutrients.protein ?? 0) * factor * 10) / 10,
+              carbs: Math.round((i.nutrients.carbs ?? 0) * factor * 10) / 10,
+              fats: Math.round((i.nutrients.fats ?? 0) * factor * 10) / 10,
+              fiber: Math.round((i.nutrients.fiber ?? 0) * factor * 10) / 10,
+            },
+          };
+        }
+        return { ...i, grams: Math.round(grams * 10) / 10 };
+      })
     );
   };
 
@@ -174,21 +311,23 @@ export const RecipeModal: React.FC = () => {
       return;
     }
     if (ingredients.length === 0) {
-      showToast('Añade al menos un ingrediente del catálogo a la receta', 'warning');
+      showToast('Añade al menos un ingrediente a la receta', 'warning');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const detailedIngredients = calculatedNutrients.ingredientsBreakdown.map(ib => {
-        const food = NUTRITION_CATALOG.find(f => f.id === ib.foodId);
+      const detailedIngredients = calculatedNutrients.ingredientsBreakdown.map((ib, idx) => {
+        const draft = ingredients[idx];
+        const food = !draft?.isCustom ? NUTRITION_CATALOG.find(f => f.id === ib.foodId) : undefined;
         return {
           foodId: ib.foodId,
           foodName: ib.foodName,
           grams: ib.grams,
-          preparationState: food?.state || ('cocido' as FoodPreparationState),
+          preparationState: draft?.preparationState || food?.state || ('cocido' as FoodPreparationState),
           nutrients: roundNutrients(ib.nutrients, 1),
-          sourceFdcId: ib.sourceFdcId,
+          sourceFdcId: draft?.isCustom ? 0 : ib.sourceFdcId,
+          isCustom: Boolean(draft?.isCustom),
         };
       });
 
@@ -202,21 +341,35 @@ export const RecipeModal: React.FC = () => {
         imageUrl: imageUrl.trim() || undefined,
         ingredients: detailedIngredients,
         totalNutrients: roundedTotal,
+        isCustom: true,
+        isBaseTemplate: false,
       };
 
-      if (isEditing && editingRecipe) {
-        await updateRecipe(editingRecipe.id, payload);
+      if (isEditing && sourceRecipe) {
+        await updateRecipe(sourceRecipe.id, payload);
       } else {
         await addRecipe(payload);
       }
 
       closeRecipeModal();
     } catch (err: any) {
-      showToast(err?.message || 'Error al guardar la receta', 'warning');
+      showToast(err?.message || 'Error al guardar la receta en Neon DB', 'warning');
     } finally {
       setIsSubmitting(false);
     }
   };
+
+  const modalTitle = isEditing
+    ? 'Editar Receta'
+    : isCloning
+      ? 'Clonar y Personalizar Receta'
+      : 'Crear Nueva Receta';
+
+  const submitLabel = isEditing
+    ? 'Actualizar Receta'
+    : isCloning
+      ? 'Guardar Copia Propia'
+      : 'Guardar Receta';
 
   return (
     <div
@@ -229,7 +382,7 @@ export const RecipeModal: React.FC = () => {
         {/* Header */}
         <header className="p-space-lg border-b border-surface-container flex items-center justify-between shrink-0 bg-surface-container-low">
           <div className="flex items-center gap-space-sm">
-            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-bold">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-bold shrink-0">
               <span className="material-symbols-outlined text-2xl">menu_book</span>
             </div>
             <div>
@@ -237,10 +390,10 @@ export const RecipeModal: React.FC = () => {
                 id="recipe-modal-title"
                 className="font-headline-sm text-headline-sm font-semibold text-on-surface"
               >
-                {isEditing ? 'Editar Receta' : 'Crear Nueva Receta'}
+                {modalTitle}
               </h2>
               <p className="font-label-sm text-label-sm text-on-surface-variant">
-                Biblioteca privada · Ingredientes verificados USDA FoodData Central
+                Catálogo USDA FoodData Central o ingredientes personalizados · Persistencia en Neon DB
               </p>
             </div>
           </div>
@@ -301,10 +454,10 @@ export const RecipeModal: React.FC = () => {
                   id="recipe-servings-input"
                   type="number"
                   min={1}
-                  max={20}
+                  max={50}
                   value={servings}
-                  onChange={e => setServings(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                  className="px-space-md py-2.5 rounded-xl bg-surface-container-low border border-surface-container text-on-surface focus:outline-none focus:ring-2 focus:ring-primary font-body-md"
+                  onChange={e => setServings(Math.max(1, Math.min(50, parseInt(e.target.value, 10) || 1)))}
+                  className="px-space-md py-2.5 rounded-xl bg-surface-container-low border border-surface-container text-on-surface focus:outline-none focus:ring-2 focus:ring-primary font-body-md tabular-nums"
                 />
               </div>
 
@@ -316,10 +469,10 @@ export const RecipeModal: React.FC = () => {
                   id="recipe-preptime-input"
                   type="number"
                   min={1}
-                  max={300}
+                  max={600}
                   value={prepTimeMinutes}
-                  onChange={e => setPrepTimeMinutes(Math.max(1, parseInt(e.target.value, 10) || 15))}
-                  className="px-space-md py-2.5 rounded-xl bg-surface-container-low border border-surface-container text-on-surface focus:outline-none focus:ring-2 focus:ring-primary font-body-md"
+                  onChange={e => setPrepTimeMinutes(Math.max(1, Math.min(600, parseInt(e.target.value, 10) || 15)))}
+                  className="px-space-md py-2.5 rounded-xl bg-surface-container-low border border-surface-container text-on-surface focus:outline-none focus:ring-2 focus:ring-primary font-body-md tabular-nums"
                 />
               </div>
             </div>
@@ -331,6 +484,7 @@ export const RecipeModal: React.FC = () => {
               <input
                 id="recipe-desc-input"
                 type="text"
+                maxLength={600}
                 placeholder="Ej. Plato fuerte hiperproteico ideal para el almuerzo post-entreno."
                 value={description}
                 onChange={e => setDescription(e.target.value)}
@@ -339,131 +493,241 @@ export const RecipeModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Section 2: Catalog Food Selector */}
+          {/* Section 2: Ingredient Selector (USDA Catalog OR Manual Entry) */}
           <div className="bg-surface-container-low p-space-md sm:p-space-lg rounded-2xl border border-surface-container flex flex-col gap-space-md">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-center gap-space-xs">
-                <span className="material-symbols-outlined text-primary text-xl">search</span>
+                <span className="material-symbols-outlined text-primary text-xl">
+                  {ingredientMode === 'catalog' ? 'search' : 'edit_note'}
+                </span>
                 <span className="font-headline-sm text-base font-semibold text-on-surface">
-                  Añadir Ingrediente del Catálogo USDA
+                  Añadir Ingredientes
                 </span>
               </div>
-              <span className="font-label-sm text-xs bg-surface-container-high text-primary px-2 py-0.5 rounded-full font-code-data font-semibold">
-                {NUTRITION_CATALOG.length} alimentos verificados
-              </span>
-            </div>
 
-            {/* Search Input & Category Filter */}
-            <div className="flex flex-col sm:flex-row gap-space-sm">
-              <div className="relative flex-1">
-                <input
-                  type="text"
-                  placeholder="Buscar alimento (ej. pollo, arroz, huevo, aguacate)..."
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 bg-surface-container-lowest border border-surface-container rounded-xl text-on-surface text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                />
-                <span className="material-symbols-outlined text-base text-on-surface-variant absolute left-2.5 top-2.5">
-                  search
-                </span>
+              <div className="inline-flex bg-surface-container-lowest p-1 rounded-xl border border-surface-container self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => setIngredientMode('catalog')}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    ingredientMode === 'catalog'
+                      ? 'bg-primary text-on-primary'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  Catálogo USDA ({NUTRITION_CATALOG.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIngredientMode('manual')}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    ingredientMode === 'manual'
+                      ? 'bg-primary text-on-primary'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  Manual / Personalizado
+                </button>
               </div>
-              <select
-                value={selectedCategory}
-                onChange={e => setSelectedCategory(e.target.value)}
-                className="px-space-md py-2 bg-surface-container-lowest border border-surface-container rounded-xl text-on-surface text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-              >
-                <option value="all">Todas las categorías</option>
-                {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
             </div>
 
-            {/* Search Results Pills */}
-            <div className="max-h-48 overflow-y-auto flex flex-col gap-1.5 p-1 border border-surface-container/60 rounded-xl bg-surface-container-lowest">
-              {filteredCatalog.length === 0 ? (
-                <div className="p-4 text-center text-on-surface-variant text-sm">
-                  No se encontraron alimentos en el catálogo con los términos especificados.
-                </div>
-              ) : (
-                filteredCatalog.map(food => {
-                  const isSelected = selectedFood?.id === food.id;
-                  return (
-                    <button
-                      key={food.id}
-                      type="button"
-                      onClick={() => setSelectedFood(food)}
-                      className={`p-2.5 rounded-lg text-left flex items-center justify-between text-xs sm:text-sm transition-all cursor-pointer ${
-                        isSelected
-                          ? 'bg-primary text-on-primary font-semibold shadow-xs'
-                          : 'hover:bg-surface-container text-on-surface'
-                      }`}
-                    >
-                      <div className="flex flex-col">
-                        <span className="font-medium">{food.name}</span>
-                        <span
-                          className={`text-[11px] ${
-                            isSelected ? 'text-on-primary/80' : 'text-on-surface-variant'
-                          }`}
-                        >
-                          Estado: {food.state} · FDC ID: {food.source.fdcId}
-                        </span>
-                      </div>
-                      <div className="text-right shrink-0 ml-2">
-                        <span className="font-code-data font-bold block">
-                          {food.caloriesPer100g} kcal
-                        </span>
-                        <span
-                          className={`text-[10px] ${
-                            isSelected ? 'text-on-primary/80' : 'text-on-surface-variant'
-                          }`}
-                        >
-                          P:{food.proteinPer100g}g · C:{food.carbsPer100g}g · G:{food.fatsPer100g}g
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-
-            {/* Selected Food Action Bar */}
-            {selectedFood && (
-              <div className="p-space-md bg-surface-container rounded-xl border border-primary/30 flex flex-col sm:flex-row items-center justify-between gap-space-sm animate-in fade-in">
-                <div className="flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-primary" />
-                    <span className="font-label-md text-label-md font-bold text-on-surface">
-                      {selectedFood.name}
+            {ingredientMode === 'catalog' ? (
+              <>
+                {/* Search Input & Category Filter */}
+                <div className="flex flex-col sm:flex-row gap-space-sm">
+                  <div className="relative flex-1">
+                    <input
+                      type="text"
+                      placeholder="Buscar alimento (ej. pollo, arroz, huevo, aguacate)..."
+                      value={searchQuery}
+                      onChange={e => setSearchQuery(e.target.value)}
+                      className="w-full pl-9 pr-3 py-2 bg-surface-container-lowest border border-surface-container rounded-xl text-on-surface text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                    />
+                    <span className="material-symbols-outlined text-base text-on-surface-variant absolute left-2.5 top-2.5">
+                      search
                     </span>
                   </div>
-                  <span className="font-label-sm text-xs text-on-surface-variant block mt-0.5">
-                    100g = {selectedFood.caloriesPer100g} kcal (P: {selectedFood.proteinPer100g}g · C: {selectedFood.carbsPer100g}g · G: {selectedFood.fatsPer100g}g)
-                  </span>
+                  <select
+                    value={selectedCategory}
+                    onChange={e => setSelectedCategory(e.target.value)}
+                    className="px-space-md py-2 bg-surface-container-lowest border border-surface-container rounded-xl text-on-surface text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                  >
+                    <option value="all">Todas las categorías</option>
+                    {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                <div className="flex items-center gap-space-sm w-full sm:w-auto">
-                  <div className="flex items-center gap-1 bg-surface-container-lowest px-2 py-1 rounded-lg border border-surface-container">
-                    <input
-                      type="number"
-                      min={1}
-                      max={2000}
-                      value={gramsInput}
-                      onChange={e => setGramsInput(Math.max(1, parseInt(e.target.value, 10) || 0))}
-                      className="w-16 font-code-data text-right font-bold text-on-surface bg-transparent focus:outline-none"
-                    />
-                    <span className="text-xs text-on-surface-variant font-medium">gramos</span>
-                  </div>
+                {/* Search Results List */}
+                <div className="max-h-48 overflow-y-auto flex flex-col gap-1.5 p-1 border border-surface-container/60 rounded-xl bg-surface-container-lowest">
+                  {filteredCatalog.length === 0 ? (
+                    <div className="p-4 text-center text-on-surface-variant text-sm">
+                      No se encontraron alimentos en el catálogo. Usa la pestaña "Manual / Personalizado" si deseas añadirlo libremente.
+                    </div>
+                  ) : (
+                    filteredCatalog.map(food => {
+                      const isSelected = selectedFood?.id === food.id;
+                      return (
+                        <button
+                          key={food.id}
+                          type="button"
+                          onClick={() => setSelectedFood(food)}
+                          className={`p-2.5 rounded-lg text-left flex items-center justify-between text-xs sm:text-sm transition-all cursor-pointer ${
+                            isSelected
+                              ? 'bg-primary text-on-primary font-semibold shadow-xs'
+                              : 'hover:bg-surface-container text-on-surface'
+                          }`}
+                        >
+                          <div className="flex flex-col">
+                            <span className="font-medium">{food.name}</span>
+                            <span
+                              className={`text-[11px] ${
+                                isSelected ? 'text-on-primary/80' : 'text-on-surface-variant'
+                              }`}
+                            >
+                              Estado: {food.state} · FDC ID: {food.source.fdcId}
+                            </span>
+                          </div>
+                          <div className="text-right shrink-0 ml-2 tabular-nums">
+                            <span className="font-code-data font-bold block">
+                              {food.caloriesPer100g} kcal
+                            </span>
+                            <span
+                              className={`text-[10px] ${
+                                isSelected ? 'text-on-primary/80' : 'text-on-surface-variant'
+                              }`}
+                            >
+                              P:{food.proteinPer100g}g · C:{food.carbsPer100g}g · G:{food.fatsPer100g}g
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
 
+                {/* Selected Food Action Bar */}
+                {selectedFood && (
+                  <div className="p-space-md bg-surface-container rounded-xl border border-primary/30 flex flex-col sm:flex-row items-center justify-between gap-space-sm animate-in fade-in">
+                    <div className="flex-1">
+                      <span className="font-label-md text-label-md font-bold text-on-surface block">
+                        {selectedFood.name}
+                      </span>
+                      <span className="font-label-sm text-xs text-on-surface-variant block mt-0.5 tabular-nums">
+                        100g = {selectedFood.caloriesPer100g} kcal (P: {selectedFood.proteinPer100g}g · C: {selectedFood.carbsPer100g}g · G: {selectedFood.fatsPer100g}g)
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-space-sm w-full sm:w-auto">
+                      <div className="flex items-center gap-1 bg-surface-container-lowest px-2 py-1 rounded-lg border border-surface-container">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={gramsInput}
+                          onChange={e => setGramsInput(normalizeDecimalDraft(e.target.value))}
+                          className="w-16 font-code-data text-right font-bold text-on-surface bg-transparent focus:outline-none tabular-nums"
+                        />
+                        <span className="text-xs text-on-surface-variant font-medium">g</span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleAddCatalogIngredient}
+                        className="flex-1 sm:flex-initial px-space-md py-2 bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md font-semibold rounded-lg shadow-xs transition-colors flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                      >
+                        <span className="material-symbols-outlined text-base">add</span>
+                        <span>Añadir</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              /* Manual / Custom Ingredient Form */
+              <div className="grid grid-cols-1 sm:grid-cols-6 gap-2.5 p-space-md bg-surface-container-lowest rounded-xl border border-surface-container">
+                <div className="sm:col-span-4 flex flex-col gap-1">
+                  <label className="text-xs font-semibold text-on-surface-variant">
+                    Nombre del ingrediente *
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    placeholder="Ej. Queso campesino fresco"
+                    value={manualName}
+                    onChange={e => setManualName(e.target.value)}
+                    className="px-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
+                  />
+                </div>
+                <div className="sm:col-span-2 flex flex-col gap-1">
+                  <label className="text-xs font-semibold text-on-surface-variant">
+                    Cantidad (g) *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="100"
+                    value={manualGrams}
+                    onChange={e => setManualGrams(normalizeDecimalDraft(e.target.value))}
+                    className="px-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary tabular-nums"
+                  />
+                </div>
+                <div className="sm:col-span-2 flex flex-col gap-1">
+                  <label className="text-xs font-semibold text-on-surface-variant">
+                    Calorías (kcal) *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="260"
+                    value={manualCalories}
+                    onChange={e => setManualCalories(normalizeDecimalDraft(e.target.value))}
+                    className="px-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary tabular-nums"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-semibold text-on-surface-variant">Prot (g)</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="18"
+                    value={manualProtein}
+                    onChange={e => setManualProtein(normalizeDecimalDraft(e.target.value))}
+                    className="px-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary tabular-nums"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-semibold text-on-surface-variant">Carbs (g)</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="3"
+                    value={manualCarbs}
+                    onChange={e => setManualCarbs(normalizeDecimalDraft(e.target.value))}
+                    className="px-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary tabular-nums"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-semibold text-on-surface-variant">Grasa (g)</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="19"
+                    value={manualFats}
+                    onChange={e => setManualFats(normalizeDecimalDraft(e.target.value))}
+                    className="px-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary tabular-nums"
+                  />
+                </div>
+                <div className="flex items-end sm:col-span-6 justify-end pt-1">
                   <button
                     type="button"
-                    onClick={handleAddIngredient}
-                    className="flex-1 sm:flex-initial px-space-md py-2 bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md font-semibold rounded-lg shadow-xs transition-colors flex items-center justify-center gap-1 cursor-pointer"
+                    onClick={handleAddManualIngredient}
+                    className="px-4 py-2 bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     <span className="material-symbols-outlined text-base">add</span>
-                    <span>Añadir</span>
+                    <span>Añadir ingrediente manual</span>
                   </button>
                 </div>
               </div>
@@ -476,97 +740,94 @@ export const RecipeModal: React.FC = () => {
               <span className="font-label-sm text-label-sm font-semibold uppercase tracking-wider text-on-surface-variant">
                 Ingredientes en la Receta ({ingredients.length})
               </span>
-              <span className="font-label-sm text-xs text-on-surface-variant">
-                Total masa: {ingredients.reduce((acc, i) => acc + i.grams, 0)} g
+              <span className="font-label-sm text-xs text-on-surface-variant tabular-nums">
+                Masa total: {Math.round(ingredients.reduce((acc, i) => acc + i.grams, 0) * 10) / 10} g
               </span>
             </div>
 
             {ingredients.length === 0 ? (
               <div className="p-space-lg text-center bg-surface-container-low rounded-xl border border-dashed border-surface-container text-on-surface-variant text-sm">
-                No has añadido ningún ingrediente todavía. Utiliza el buscador arriba para seleccionar alimentos del catálogo.
+                No has añadido ningún ingrediente todavía. Usa el catálogo USDA o ingresa uno manualmente arriba.
               </div>
             ) : (
               <div className="flex flex-col gap-1.5">
-                {calculatedNutrients.ingredientsBreakdown.map(ing => (
-                  <div
-                    key={ing.foodId}
-                    className="p-space-md bg-surface-container-low rounded-xl border border-surface-container/60 flex items-center justify-between gap-space-sm"
-                  >
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-label-md text-label-md font-semibold text-on-surface truncate">
-                          {ing.foodName}
-                        </span>
-                        <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant">
-                          USDA #{ing.sourceFdcId}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-3 text-xs text-on-surface-variant font-code-data mt-0.5">
-                        <span className="font-semibold text-primary">
-                          {formatNutrientValue(ing.nutrients.calories, 0, 'kcal')}
-                        </span>
-                        <span>P: {formatNutrientValue(ing.nutrients.protein, 1)}</span>
-                        <span>C: {formatNutrientValue(ing.nutrients.carbs, 1)}</span>
-                        <span>G: {formatNutrientValue(ing.nutrients.fats, 1)}</span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-space-sm">
-                      <div className="flex items-center gap-1 bg-surface-container-lowest px-2 py-1 rounded-lg border border-surface-container">
-                        <input
-                          type="number"
-                          min={1}
-                          max={2000}
-                          value={ing.grams}
-                          onChange={e =>
-                            handleUpdateIngredientGrams(
-                              ing.foodId,
-                              parseInt(e.target.value, 10) || 0
-                            )
-                          }
-                          className="w-14 font-code-data text-right font-bold text-on-surface bg-transparent focus:outline-none text-xs"
-                        />
-                        <span className="text-[11px] text-on-surface-variant">g</span>
+                {calculatedNutrients.ingredientsBreakdown.map((ing, idx) => {
+                  const isCustom = Boolean(ingredients[idx]?.isCustom || ing.sourceFdcId === 0);
+                  return (
+                    <div
+                      key={`${ing.foodId}-${idx}`}
+                      className="p-space-md bg-surface-container-low rounded-xl border border-surface-container/60 flex items-center justify-between gap-space-sm"
+                    >
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-label-md text-label-md font-semibold text-on-surface truncate">
+                            {ing.foodName}
+                          </span>
+                          <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant shrink-0">
+                            {isCustom ? 'Manual' : `USDA #${ing.sourceFdcId}`}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3 text-xs text-on-surface-variant font-code-data mt-0.5 tabular-nums">
+                          <span className="font-semibold text-primary">
+                            {formatNutrientValue(ing.nutrients.calories, 0, 'kcal')}
+                          </span>
+                          <span>P: {formatNutrientValue(ing.nutrients.protein, 1)}</span>
+                          <span>C: {formatNutrientValue(ing.nutrients.carbs, 1)}</span>
+                          <span>G: {formatNutrientValue(ing.nutrients.fats, 1)}</span>
+                        </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveIngredient(ing.foodId)}
-                        className="p-1.5 text-on-surface-variant hover:text-error hover:bg-error-container/20 rounded-lg transition-colors cursor-pointer"
-                        title="Eliminar ingrediente"
-                      >
-                        <span className="material-symbols-outlined text-base">delete</span>
-                      </button>
+                      <div className="flex items-center gap-space-sm">
+                        <div className="flex items-center gap-1 bg-surface-container-lowest px-2 py-1 rounded-lg border border-surface-container">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={ing.grams}
+                            onChange={e => handleUpdateIngredientGrams(ing.foodId, e.target.value)}
+                            className="w-14 font-code-data text-right font-bold text-on-surface bg-transparent focus:outline-none text-xs tabular-nums"
+                          />
+                          <span className="text-[11px] text-on-surface-variant">g</span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveIngredient(ing.foodId)}
+                          className="p-1.5 text-on-surface-variant hover:text-error hover:bg-error-container/20 rounded-lg transition-colors cursor-pointer"
+                          title="Eliminar ingrediente"
+                        >
+                          <span className="material-symbols-outlined text-base">delete</span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
 
           {/* Section 4: Real-time Consolidated Nutrition Card */}
           <div className="bg-surface-container-low p-space-md sm:p-space-lg rounded-2xl border border-surface-container flex flex-col gap-space-sm">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-label-sm text-label-sm font-semibold uppercase tracking-wider text-on-surface-variant">
-                Totales Consolidados en Tiempo Real
+                Cálculo Nutricional Automático
               </span>
-              {servings > 1 && (
-                <span className="font-label-sm text-xs bg-primary/10 text-primary px-2 py-0.5 rounded-full font-semibold">
-                  Mostrando total de {servings} porciones
-                </span>
-              )}
+              <span className="font-label-sm text-xs text-primary font-semibold tabular-nums">
+                {servings > 1
+                  ? `Total (${servings} porciones) · 1 porción = ${roundedPerServing.calories} kcal`
+                  : '1 porción = 100% de la receta'}
+              </span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-space-sm text-center">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-space-sm text-center tabular-nums">
               <div className="bg-surface-container-lowest p-2.5 rounded-xl border border-surface-container">
                 <span className="font-label-sm text-[11px] text-on-surface-variant block uppercase font-medium">
                   Calorías
                 </span>
                 <span className="font-metric-md text-metric-md font-bold text-primary block mt-0.5">
-                  {roundedTotal.calories}
+                  {roundedPerServing.calories}
                 </span>
                 <span className="text-[10px] text-on-surface-variant">
-                  {servings > 1 ? `${roundedPerServing.calories} / porción` : 'kcal'}
+                  {servings > 1 ? `kcal / porc (${roundedTotal.calories} total)` : 'kcal / porción'}
                 </span>
               </div>
 
@@ -575,10 +836,10 @@ export const RecipeModal: React.FC = () => {
                   Proteína
                 </span>
                 <span className="font-metric-md text-metric-md font-bold text-on-surface block mt-0.5">
-                  {roundedTotal.protein}g
+                  {roundedPerServing.protein}g
                 </span>
                 <span className="text-[10px] text-on-surface-variant">
-                  {servings > 1 ? `${roundedPerServing.protein}g / porción` : 'gramos'}
+                  {servings > 1 ? `/ porc (${roundedTotal.protein}g total)` : 'por porción'}
                 </span>
               </div>
 
@@ -587,10 +848,10 @@ export const RecipeModal: React.FC = () => {
                   Carbohidratos
                 </span>
                 <span className="font-metric-md text-metric-md font-bold text-on-surface block mt-0.5">
-                  {roundedTotal.carbs}g
+                  {roundedPerServing.carbs}g
                 </span>
                 <span className="text-[10px] text-on-surface-variant">
-                  {servings > 1 ? `${roundedPerServing.carbs}g / porción` : 'gramos'}
+                  {servings > 1 ? `/ porc (${roundedTotal.carbs}g total)` : 'por porción'}
                 </span>
               </div>
 
@@ -599,10 +860,10 @@ export const RecipeModal: React.FC = () => {
                   Grasas
                 </span>
                 <span className="font-metric-md text-metric-md font-bold text-on-surface block mt-0.5">
-                  {roundedTotal.fats}g
+                  {roundedPerServing.fats}g
                 </span>
                 <span className="text-[10px] text-on-surface-variant">
-                  {servings > 1 ? `${roundedPerServing.fats}g / porción` : 'gramos'}
+                  {servings > 1 ? `/ porc (${roundedTotal.fats}g total)` : 'por porción'}
                 </span>
               </div>
 
@@ -611,10 +872,10 @@ export const RecipeModal: React.FC = () => {
                   Fibra
                 </span>
                 <span className="font-metric-md text-metric-md font-bold text-on-surface block mt-0.5">
-                  {roundedTotal.fiber}g
+                  {roundedPerServing.fiber}g
                 </span>
                 <span className="text-[10px] text-on-surface-variant">
-                  {servings > 1 ? `${roundedPerServing.fiber}g / porción` : 'gramos'}
+                  {servings > 1 ? `/ porc (${roundedTotal.fiber}g total)` : 'por porción'}
                 </span>
               </div>
             </div>
@@ -650,7 +911,7 @@ export const RecipeModal: React.FC = () => {
             type="button"
             onClick={handleSubmit}
             disabled={isSubmitting || ingredients.length === 0 || !name.trim()}
-            className={`px-space-xl py-2.5 bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md font-semibold rounded-xl shadow-sm transition-all flex items-center gap-2 cursor-pointer ${
+            className={`px-space-xl py-2.5 bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md font-semibold rounded-xl shadow-sm transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap ${
               isSubmitting || ingredients.length === 0 || !name.trim()
                 ? 'opacity-50 cursor-not-allowed'
                 : ''
@@ -664,7 +925,7 @@ export const RecipeModal: React.FC = () => {
             ) : (
               <>
                 <span className="material-symbols-outlined text-base">save</span>
-                <span>{isEditing ? 'Actualizar Receta' : 'Guardar Receta'}</span>
+                <span>{submitLabel}</span>
               </>
             )}
           </button>

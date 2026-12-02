@@ -377,10 +377,89 @@ export function validateNotificationReadPatch(payload: Record<string, unknown>):
 
 export function validateRecipePayload(payload: Record<string, unknown>): void {
   if (!isNonEmptyString(payload.name, 200)) {
-    throw new DomainValidationError('INVALID_RECIPE', 'Recipe name is required.');
+    throw new DomainValidationError('INVALID_RECIPE', 'Recipe name is required (<=200 chars).');
   }
-  if (!Array.isArray(payload.ingredients)) {
-    throw new DomainValidationError('INVALID_RECIPE', 'Recipe ingredients must be an array.');
+  if (payload.description !== undefined && (typeof payload.description !== 'string' || payload.description.length > 1000)) {
+    throw new DomainValidationError('INVALID_RECIPE', 'Recipe description must be <= 1000 chars.');
+  }
+  if (payload.instructions !== undefined && (typeof payload.instructions !== 'string' || payload.instructions.length > 4000)) {
+    throw new DomainValidationError('INVALID_RECIPE', 'Recipe instructions must be <= 4000 chars.');
+  }
+  if (payload.suggestedMoment !== undefined && !VALID_MEAL_MOMENTS.has(String(payload.suggestedMoment))) {
+    throw new DomainValidationError('INVALID_RECIPE', 'Invalid suggestedMoment.');
+  }
+  if (payload.servings !== undefined) {
+    const s = coerceLocaleFiniteNumber(payload.servings);
+    if (s === undefined || s < 1 || s > 50) {
+      throw new DomainValidationError('INVALID_RECIPE', 'Recipe servings must be in [1, 50].');
+    }
+  }
+  if (payload.prepTimeMinutes !== undefined) {
+    const p = coerceLocaleFiniteNumber(payload.prepTimeMinutes);
+    if (p === undefined || p < 1 || p > 600) {
+      throw new DomainValidationError('INVALID_RECIPE', 'Recipe prepTimeMinutes must be in [1, 600].');
+    }
+  }
+  if (payload.imageUrl !== undefined && payload.imageUrl !== null && payload.imageUrl !== '') {
+    if (typeof payload.imageUrl !== 'string' || payload.imageUrl.length > 1024) {
+      throw new DomainValidationError('INVALID_RECIPE', 'Recipe imageUrl exceeds 1024 chars.');
+    }
+    try {
+      const parsed = new URL(payload.imageUrl.trim());
+      if (parsed.protocol !== 'https:') {
+        throw new Error('non-https');
+      }
+    } catch {
+      throw new DomainValidationError('INVALID_RECIPE', 'Recipe imageUrl must be a valid https:// URL.');
+    }
+  }
+  if (!Array.isArray(payload.ingredients) || payload.ingredients.length === 0 || payload.ingredients.length > 60) {
+    throw new DomainValidationError('INVALID_RECIPE', 'Recipe ingredients must be an array with 1 to 60 items.');
+  }
+  for (let i = 0; i < payload.ingredients.length; i++) {
+    const rawIng = payload.ingredients[i];
+    if (!rawIng || typeof rawIng !== 'object' || Array.isArray(rawIng)) {
+      throw new DomainValidationError('INVALID_RECIPE', `Ingredient #${i + 1} must be an object.`);
+    }
+    const ing = rawIng as Record<string, unknown>;
+    if (!isNonEmptyString(ing.foodName, 200)) {
+      throw new DomainValidationError('INVALID_RECIPE', `Ingredient #${i + 1} requires foodName.`);
+    }
+    const grams = coerceLocaleFiniteNumber(ing.grams);
+    if (grams === undefined || grams <= 0 || grams > 20000) {
+      throw new DomainValidationError('INVALID_RECIPE', `Ingredient #${i + 1} grams must be in (0, 20000].`);
+    }
+    const nut = (ing.nutrients && typeof ing.nutrients === 'object' ? ing.nutrients : ing) as Record<string, unknown>;
+    const cal = coerceLocaleFiniteNumber(nut.calories ?? ing.calories ?? 0);
+    const pro = coerceLocaleFiniteNumber(nut.protein ?? ing.protein ?? 0);
+    const carb = coerceLocaleFiniteNumber(nut.carbs ?? ing.carbs ?? 0);
+    const fat = coerceLocaleFiniteNumber(nut.fats ?? nut.fat ?? ing.fat ?? ing.fats ?? 0);
+    if (
+      cal === undefined || cal < 0 || cal > 20000 ||
+      pro === undefined || pro < 0 || pro > 3000 ||
+      carb === undefined || carb < 0 || carb > 3000 ||
+      fat === undefined || fat < 0 || fat > 3000
+    ) {
+      throw new DomainValidationError('INVALID_RECIPE', `Ingredient #${i + 1} macros out of valid bounds.`);
+    }
+  }
+  if (payload.totalNutrients !== undefined) {
+    if (!payload.totalNutrients || typeof payload.totalNutrients !== 'object' || Array.isArray(payload.totalNutrients)) {
+      throw new DomainValidationError('INVALID_RECIPE', 'totalNutrients must be an object.');
+    }
+    const tot = payload.totalNutrients as Record<string, unknown>;
+    const cal = coerceLocaleFiniteNumber(tot.calories ?? 0);
+    const pro = coerceLocaleFiniteNumber(tot.protein ?? 0);
+    const carb = coerceLocaleFiniteNumber(tot.carbs ?? 0);
+    const fat = coerceLocaleFiniteNumber(tot.fats ?? tot.fat ?? 0);
+    if (
+      cal === undefined || cal < 0 || cal > 50000 ||
+      pro === undefined || pro < 0 || pro > 5000 ||
+      carb === undefined || carb < 0 || carb > 5000 ||
+      fat === undefined || fat < 0 || fat > 5000
+    ) {
+      throw new DomainValidationError('INVALID_RECIPE', 'totalNutrients out of valid bounds.');
+    }
   }
   assertPayloadSizeBudget(payload);
 }
@@ -389,8 +468,43 @@ export function validateMealPlanPayload(payload: Record<string, unknown>): void 
   if (!isNonEmptyString(payload.weekStart, 20) || !/^\d{4}-\d{2}-\d{2}$/.test(payload.weekStart)) {
     throw new DomainValidationError('INVALID_MEAL_PLAN', 'weekStart must match YYYY-MM-DD.');
   }
-  if (typeof payload.days !== 'object' || payload.days === null) {
+  if (typeof payload.days !== 'object' || payload.days === null || Array.isArray(payload.days)) {
     throw new DomainValidationError('INVALID_MEAL_PLAN', 'mealPlan days map is required.');
+  }
+  const dayEntries = Object.entries(payload.days as Record<string, unknown>);
+  if (dayEntries.length > 14) {
+    throw new DomainValidationError('INVALID_MEAL_PLAN', 'mealPlan days map cannot exceed 14 entries.');
+  }
+  for (const [dateKey, rawDay] of dayEntries) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+      throw new DomainValidationError('INVALID_MEAL_PLAN', `Invalid day key '${dateKey}'. Expected YYYY-MM-DD.`);
+    }
+    if (!rawDay || typeof rawDay !== 'object' || Array.isArray(rawDay)) {
+      throw new DomainValidationError('INVALID_MEAL_PLAN', `Day '${dateKey}' must be an object.`);
+    }
+    const dayObj = rawDay as Record<string, unknown>;
+    if (dayObj.meals !== undefined) {
+      if (typeof dayObj.meals !== 'object' || dayObj.meals === null || Array.isArray(dayObj.meals)) {
+        throw new DomainValidationError('INVALID_MEAL_PLAN', `Day '${dateKey}' meals must be an object.`);
+      }
+      for (const [momentKey, rawSlot] of Object.entries(dayObj.meals as Record<string, unknown>)) {
+        if (!rawSlot) continue;
+        if (!VALID_MEAL_MOMENTS.has(momentKey)) {
+          throw new DomainValidationError('INVALID_MEAL_PLAN', `Invalid meal moment '${momentKey}'.`);
+        }
+        if (typeof rawSlot !== 'object' || Array.isArray(rawSlot)) {
+          throw new DomainValidationError('INVALID_MEAL_PLAN', `Slot '${momentKey}' on '${dateKey}' must be an object.`);
+        }
+        const slot = rawSlot as Record<string, unknown>;
+        if (!isNonEmptyString(slot.recipeId, 128) || !isNonEmptyString(slot.recipeName, 200)) {
+          throw new DomainValidationError('INVALID_MEAL_PLAN', `Slot '${momentKey}' requires recipeId and recipeName.`);
+        }
+        const servings = coerceLocaleFiniteNumber(slot.servings ?? 1);
+        if (servings === undefined || servings <= 0 || servings > 20) {
+          throw new DomainValidationError('INVALID_MEAL_PLAN', `Slot '${momentKey}' servings must be in (0, 20].`);
+        }
+      }
+    }
   }
   assertPayloadSizeBudget(payload);
 }

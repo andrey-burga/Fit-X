@@ -257,25 +257,28 @@ export const ShoppingListView: React.FC = () => {
             <span className="font-label-md text-label-md text-on-surface-variant font-medium">por adquirir</span>
           </div>
           <div className="flex items-center gap-space-xs font-code-data text-code-data text-on-surface-variant">
-            <span className="material-symbols-outlined text-xs text-error">priority_high</span>
-            <span>Esenciales para comidas Jue - Dom</span>
+            <span>
+              {pendingCount === 0
+                ? 'Lista semanal completada'
+                : `${pendingCount} insumos pendientes en tu despensa`}
+            </span>
           </div>
         </div>
 
         <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider font-semibold">
-              Inversión Estimada
+              Origen del Listado
             </span>
-            <span className="material-symbols-outlined text-lg text-primary">payments</span>
+            <span className="material-symbols-outlined text-lg text-primary">sync_alt</span>
           </div>
           <div className="my-space-xs flex items-baseline gap-space-xs">
-            <span className="font-metric-xl text-metric-xl text-on-surface tabular-nums">$245.800</span>
-            <span className="font-label-md text-label-md text-on-surface-variant font-medium">COP</span>
+            <span className="font-metric-xl text-metric-xl text-on-surface tabular-nums">{planItemsCount}</span>
+            <span className="font-label-md text-label-md text-on-surface-variant font-medium">del menú semanal</span>
           </div>
-          <div className="flex items-center justify-between font-code-data text-code-data text-on-surface-variant text-[11px]">
-            <span>Ejecutado: $162.000</span>
-            <span className="text-primary font-medium">Restante: $83.800</span>
+          <div className="flex items-center justify-between font-code-data text-code-data text-on-surface-variant text-[11px] tabular-nums">
+            <span>Manuales: {manualItemsCount}</span>
+            <span className="text-primary font-medium">Semana {weekRange.weekNumber}</span>
           </div>
         </div>
       </div>
@@ -564,7 +567,7 @@ export const ShoppingListView: React.FC = () => {
                 {completedCount} de {totalCount} en el carrito
               </span>
               <span className="font-code-data text-code-data text-on-surface-variant">
-                Sincronizado con Bogotá DC
+                Menú Semanal · {planItemsCount} sincronizados
               </span>
             </div>
           </div>

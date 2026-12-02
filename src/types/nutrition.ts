@@ -82,6 +82,7 @@ export interface RecipeIngredient {
   preparationState?: FoodPreparationState;
   nutrients: NutritionalBreakdown;
   sourceFdcId: number;
+  isCustom?: boolean;
 }
 
 export interface Recipe {
@@ -96,6 +97,8 @@ export interface Recipe {
   totalNutrients: NutritionalBreakdown;
   instructions?: string;
   imageUrl?: string;
+  isCustom?: boolean;
+  isBaseTemplate?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -117,6 +120,7 @@ export interface PlannedMealSlot {
     foodName: string;
     grams: number;
     state?: FoodPreparationState;
+    nutrients?: NutritionalBreakdown;
   }>;
 }
 
