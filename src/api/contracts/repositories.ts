@@ -259,6 +259,58 @@ export interface IAthleteWorkspaceRepository {
   markNotificationRead(actorUid: string, notificationId: string, read?: boolean): Promise<NotificationRecord>;
   markAllNotificationsRead(actorUid: string): Promise<NotificationRecord[]>;
   deleteNotification(actorUid: string, notificationId: string): Promise<void>;
+
+  parseMealWithAi(description: string, mealMoment?: string): Promise<AiParseMealResult>;
+  generateWeeklyCoachWithAi(): Promise<AiWeeklyCoachResult>;
+}
+
+export interface AiParsedMealItem {
+  name: string;
+  grams: number;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatsG: number;
+  confidenceNote: string;
+}
+
+export interface AiParseMealResult {
+  items: AiParsedMealItem[];
+  summary: string;
+}
+
+export interface AiWeeklyCoachResult {
+  headline: string;
+  strengths: string[];
+  adjustments: string[];
+  nextWeekFocus: string[];
+  generatedAt: string;
+  windowStartDate: string;
+  windowEndDate: string;
+  metricsSnapshot?: {
+    strength?: {
+      completedWorkouts: number;
+      effectiveSets: number;
+      totalTonnageKg: number;
+    };
+    runningAndCardio?: {
+      runningSessions: number;
+      totalRunningKm: number;
+      avgRunningPaceFormatted: string;
+    };
+    nutritionAndHydration?: {
+      loggedDaysCount: number;
+      avgDailyCalories: number;
+      avgDailyProteinG: number;
+      calorieAdherencePct: number | null;
+      proteinAdherencePct: number | null;
+      avgWaterLiters: number;
+    };
+    bodyWeight?: {
+      latestWeightKg: number | null;
+      delta14dKg: number | null;
+    };
+  };
 }
 
 export interface AdminDirectoryFilter {

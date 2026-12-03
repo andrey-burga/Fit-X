@@ -32,6 +32,8 @@ import {
 import {
   CleanSlateRepositoryError,
   PartialBatchSyncError,
+  type AiParseMealResult,
+  type AiWeeklyCoachResult,
   type CleanSlateWorkspaceSnapshot,
   type IAthleteWorkspaceRepository,
   type OnboardingCompletionInput,
@@ -1103,5 +1105,73 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
       method: 'DELETE',
       path: `/api/v1/athlete/notifications/${encodeURIComponent(safeId)}`,
     });
+  }
+
+  async parseMealWithAi(description: string, mealMoment?: string): Promise<AiParseMealResult> {
+    const cleanDescription = description.trim();
+    if (cleanDescription.length < 3 || cleanDescription.length > 1000) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_MEAL_DESCRIPTION',
+        'Describe lo que comiste usando entre 3 y 1000 caracteres.',
+        400,
+        { origin: 'client_synthetic' }
+      );
+    }
+
+    const res = await this.transport.request<{
+      items?: AiParseMealResult['items'];
+      summary?: string;
+    }>({
+      method: 'POST',
+      path: '/api/v1/ai/parse-meal',
+      body: {
+        description: cleanDescription,
+        ...(mealMoment ? { mealMoment } : {}),
+      },
+      maxRetries: 0,
+    });
+
+    if (!Array.isArray(res.data?.items) || res.data.items.length === 0) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_AI_MEAL_RESPONSE',
+        'El asistente IA no devolvió alimentos estructurados.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+
+    return {
+      items: res.data.items,
+      summary: res.data.summary ?? '',
+    };
+  }
+
+  async generateWeeklyCoachWithAi(): Promise<AiWeeklyCoachResult> {
+    const res = await this.transport.request<Partial<AiWeeklyCoachResult>>({
+      method: 'POST',
+      path: '/api/v1/ai/weekly-coach',
+      body: {},
+      maxRetries: 0,
+    });
+
+    if (!res.data?.headline || !Array.isArray(res.data?.strengths)) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_AI_COACH_RESPONSE',
+        'El asistente IA no devolvió un diagnóstico válido.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+
+    return {
+      headline: res.data.headline,
+      strengths: res.data.strengths,
+      adjustments: Array.isArray(res.data.adjustments) ? res.data.adjustments : [],
+      nextWeekFocus: Array.isArray(res.data.nextWeekFocus) ? res.data.nextWeekFocus : [],
+      generatedAt: res.data.generatedAt ?? new Date().toISOString(),
+      windowStartDate: res.data.windowStartDate ?? '',
+      windowEndDate: res.data.windowEndDate ?? '',
+      metricsSnapshot: res.data.metricsSnapshot,
+    };
   }
 }

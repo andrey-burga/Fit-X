@@ -17,6 +17,7 @@ import {
   FoodSubstitutionModal,
   SubstitutionSourceItem,
 } from '../components/modals/FoodSubstitutionModal';
+import { AiMealParserModal } from '../components/modals/AiMealParserModal';
 
 const MEAL_MOMENTS: Array<{
   id: MealMoment;
@@ -140,6 +141,7 @@ export const DailyLogView: React.FC = () => {
   // Food substitution modal state
   const [isSubstitutionModalOpen, setIsSubstitutionModalOpen] = useState(false);
   const [substitutionTarget, setSubstitutionTarget] = useState<SubstitutionSourceItem | null>(null);
+  const [isAiMealModalOpen, setIsAiMealModalOpen] = useState(false);
 
   const openSubstitutionForNew = () => {
     setSubstitutionTarget(null);
@@ -1036,6 +1038,15 @@ export const DailyLogView: React.FC = () => {
                 {isComposerOpen ? 'close' : 'add_circle'}
               </span>
               <span>{isComposerOpen ? 'Ocultar panel de registro' : 'Agregar alimento'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsAiMealModalOpen(true)}
+              className="px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-primary/40 text-primary font-label-md text-label-md font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <span className="material-symbols-outlined text-base">auto_awesome</span>
+              <span>Registrar con IA</span>
             </button>
 
             <button
@@ -1986,6 +1997,13 @@ export const DailyLogView: React.FC = () => {
         targetDate={selectedDate}
         defaultMoment={composerMoment}
         mode="daily-log"
+      />
+
+      <AiMealParserModal
+        isOpen={isAiMealModalOpen}
+        onClose={() => setIsAiMealModalOpen(false)}
+        selectedDate={selectedDate}
+        defaultMoment={composerMoment}
       />
     </div>
   );

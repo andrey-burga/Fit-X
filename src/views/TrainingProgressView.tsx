@@ -28,6 +28,7 @@ import {
 } from '../services/platformAnalyticsService';
 import { MuscleGroup } from '../types/workout';
 import { getTodayLocalDateString } from '../services/dateUtils';
+import { athleteRepo, type AiWeeklyCoachResult } from '../services/catalystClient';
 
 const MUSCLE_LABELS: Record<MuscleGroup | 'all', string> = {
   all: 'Todos los grupos musculares',
@@ -90,6 +91,30 @@ export const TrainingProgressView: React.FC = () => {
   const [nutritionMetric, setNutritionMetric] = useState<'calories' | 'protein'>('calories');
   const [selectedNutritionDayIndex, setSelectedNutritionDayIndex] = useState<number | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+
+  // AI 14-day Weekly Coach state
+  const [aiCoachResult, setAiCoachResult] = useState<AiWeeklyCoachResult | null>(null);
+  const [isAnalyzingAiCoach, setIsAnalyzingAiCoach] = useState(false);
+  const [aiCoachError, setAiCoachError] = useState<string | null>(null);
+
+  const handleAnalyze14Days = async () => {
+    setAiCoachError(null);
+    if (isDemoMode) {
+      setAiCoachError('Inicia sesión con tu cuenta para ejecutar el análisis IA sobre tus últimos 14 días.');
+      return;
+    }
+    setIsAnalyzingAiCoach(true);
+    try {
+      const result = await athleteRepo.generateWeeklyCoachWithAi();
+      setAiCoachResult(result);
+    } catch (err: any) {
+      setAiCoachError(
+        err?.message || 'No se pudo generar el diagnóstico IA en este momento. Intenta nuevamente.'
+      );
+    } finally {
+      setIsAnalyzingAiCoach(false);
+    }
+  };
 
   // ==================== 1. BODY WEIGHT EVOLUTION ====================
   const weightEvolution = useMemo(
@@ -318,6 +343,171 @@ export const TrainingProgressView: React.FC = () => {
           </label>
         </div>
       )}
+
+      {/* ============================================================ */}
+      {/* ANÁLISIS INTELIGENTE DE RENDIMIENTO (IA · Últimos 14 días)  */}
+      {/* ============================================================ */}
+      <section className="p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-surface-container pb-3">
+          <div className="min-w-0">
+            <h2 className="font-headline-sm text-base font-bold text-on-surface">
+              Análisis Inteligente de Rendimiento (IA)
+            </h2>
+            <p className="text-xs text-on-surface-variant mt-0.5">
+              Diagnóstico cruzado de fuerza, series efectivas, running, adherencia calórica, hidratación y peso corporal de tus últimos 14 días.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isAnalyzingAiCoach}
+            onClick={handleAnalyze14Days}
+            className="min-h-[40px] px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0 self-start sm:self-auto"
+          >
+            <span className="material-symbols-outlined text-[16px]">
+              {isAnalyzingAiCoach ? 'hourglass_top' : 'auto_awesome'}
+            </span>
+            <span>
+              {isAnalyzingAiCoach
+                ? 'Analizando últimos 14 días...'
+                : aiCoachResult
+                  ? 'Actualizar análisis (14 días)'
+                  : 'Analizar mis últimos 14 días'}
+            </span>
+          </button>
+        </div>
+
+        {aiCoachError && (
+          <div
+            role="alert"
+            className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-700 dark:text-red-300 flex items-start gap-2.5"
+          >
+            <span className="material-symbols-outlined text-base shrink-0 mt-0.5">error</span>
+            <span>{aiCoachError}</span>
+          </div>
+        )}
+
+        {isAnalyzingAiCoach && !aiCoachResult && (
+          <div className="py-8 px-4 rounded-xl bg-surface-container-lowest border border-surface-container flex flex-col items-center justify-center text-center gap-2">
+            <span className="material-symbols-outlined text-2xl text-primary animate-spin">
+              progress_activity
+            </span>
+            <p className="text-xs font-semibold text-on-surface">
+              Consultando registros reales de los últimos 14 días...
+            </p>
+            <p className="text-[11px] text-on-surface-variant">
+              Evaluando sesiones de fuerza, kilómetros corridos, adherencia a macros y tendencia de peso.
+            </p>
+          </div>
+        )}
+
+        {!isAnalyzingAiCoach && !aiCoachResult && !aiCoachError && (
+          <div className="py-7 px-4 rounded-xl border border-dashed border-outline-variant/50 bg-surface-container-lowest flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-on-surface">
+                Tu diagnóstico personalizado de las últimas 2 semanas está listo para generarse
+              </p>
+              <p className="text-xs text-on-surface-variant mt-0.5">
+                Analiza tus datos reales guardados en base de datos para detectar fortalezas, desequilibrios de volumen o ajustes de calorías y proteína.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {aiCoachResult && (
+          <div className="flex flex-col gap-4 bg-surface-container-lowest rounded-xl border border-surface-container p-4 sm:p-5">
+            <div className="flex flex-col gap-1 pb-3 border-b border-surface-container">
+              <p className="text-base font-bold text-on-surface leading-snug">
+                {aiCoachResult.headline}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-on-surface-variant tabular-nums">
+                <span>
+                  Ventana: {formatShortDateEs(aiCoachResult.windowStartDate)} –{' '}
+                  {formatShortDateEs(aiCoachResult.windowEndDate)}
+                </span>
+                {aiCoachResult.metricsSnapshot?.strength && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {aiCoachResult.metricsSnapshot.strength.completedWorkouts} entrenos /{' '}
+                      {aiCoachResult.metricsSnapshot.strength.effectiveSets} series efectivas
+                    </span>
+                  </>
+                )}
+                {aiCoachResult.metricsSnapshot?.runningAndCardio && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {aiCoachResult.metricsSnapshot.runningAndCardio.totalRunningKm.toFixed(1)} km running
+                    </span>
+                  </>
+                )}
+                {aiCoachResult.metricsSnapshot?.nutritionAndHydration && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {aiCoachResult.metricsSnapshot.nutritionAndHydration.avgDailyCalories} kcal/día ·{' '}
+                      {aiCoachResult.metricsSnapshot.nutritionAndHydration.avgDailyProteinG}g prot
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              {/* Strengths */}
+              <div className="flex flex-col gap-2">
+                <h3 className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                  Fortalezas detectadas
+                </h3>
+                <ul className="flex flex-col gap-2 text-xs text-on-surface leading-relaxed">
+                  {aiCoachResult.strengths.map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <span className="material-symbols-outlined text-[15px] text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5">
+                        check_circle
+                      </span>
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* Adjustments */}
+              <div className="flex flex-col gap-2 lg:border-l lg:border-surface-container lg:pl-5">
+                <h3 className="text-xs font-bold text-amber-700 dark:text-amber-400">
+                  Ajustes recomendados
+                </h3>
+                <ul className="flex flex-col gap-2 text-xs text-on-surface leading-relaxed">
+                  {aiCoachResult.adjustments.map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <span className="material-symbols-outlined text-[15px] text-amber-600 dark:text-amber-400 shrink-0 mt-0.5">
+                        tune
+                      </span>
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* Next Week Focus */}
+              <div className="flex flex-col gap-2 lg:border-l lg:border-surface-container lg:pl-5">
+                <h3 className="text-xs font-bold text-primary">
+                  Foco para los próximos 7 días
+                </h3>
+                <ul className="flex flex-col gap-2 text-xs text-on-surface leading-relaxed">
+                  {aiCoachResult.nextWeekFocus.map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <span className="material-symbols-outlined text-[15px] text-primary shrink-0 mt-0.5">
+                        flag
+                      </span>
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* ============================================================ */}
       {/* 1. EVOLUCIÓN DE PESO CORPORAL (biometric_log)                */}

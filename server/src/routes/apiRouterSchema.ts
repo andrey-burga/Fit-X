@@ -29,6 +29,11 @@ import {
 import { AdminGovernanceError, type AdminGovernanceService } from '../services/adminGovernanceService.js';
 import { redactSecretsFromString } from '../sdk/catalystSdkBridge.js';
 import type { AthleteDataService } from '../services/athleteDataService.js';
+import {
+  GeminiAiError,
+  generateWeeklyCoachWithGemini,
+  parseMealWithGemini,
+} from '../services/geminiAiService.js';
 import type { AdminInvitationItem, AuthoritativeActor, UserRole } from '../types/cleanSlate.js';
 import {
   CANONICAL_ROUTE_COUNT,
@@ -1706,6 +1711,41 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
       };
     },
   },
+  {
+    ...specById('ai.parseMeal'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const result = await parseMealWithGemini(actor.catalystUserId, {
+        description: body.description,
+        mealMoment: body.mealMoment,
+      });
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          items: result.items,
+          summary: result.summary,
+        },
+      };
+    },
+  },
+  {
+    ...specById('ai.weeklyCoach'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const result = await generateWeeklyCoachWithGemini(actor, ctx.athleteService);
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          ...result,
+        },
+      };
+    },
+  },
 ];
 
 interface CompiledRouteEntry {
@@ -1901,6 +1941,13 @@ export class CleanSlateApiDispatcher {
         };
       }
       if (err instanceof AdminGovernanceError) {
+        return {
+          status: err.statusCode,
+          headers: corsHeaders,
+          body: { success: false, error: err.code, message: err.message },
+        };
+      }
+      if (err instanceof GeminiAiError) {
         return {
           status: err.statusCode,
           headers: corsHeaders,
