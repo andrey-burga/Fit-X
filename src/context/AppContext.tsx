@@ -816,6 +816,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Notifications State
   const [notifications, setNotifications] = useState<AppNotification[]>(() => {
+    const isDemo = localStorage.getItem('vigor_is_demo') === 'true';
+    if (!isDemo) return [];
     const saved = localStorage.getItem('vigor_notifications');
     if (saved) {
       try {
@@ -892,6 +894,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Groceries & Meals
   const [groceries, setGroceries] = useState<GroceryItem[]>(() => {
+    const isDemo = localStorage.getItem('vigor_is_demo') === 'true';
+    if (!isDemo) return [];
     const saved = localStorage.getItem('vigor_groceries');
     if (saved) {
       try {
@@ -977,7 +981,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [isRestTimerRunning, setIsRestTimerRunning] = useState<boolean>(
     () => restTimerMetaRef.current.isRestTimerRunning
   );
-  const [cardioSessions, setCardioSessions] = useState<CardioSession[]>(initialCardioSessions);
+  const [cardioSessions, setCardioSessions] = useState<CardioSession[]>(() => {
+    const isDemo = localStorage.getItem('vigor_is_demo') === 'true';
+    if (!isDemo) return [];
+    const savedUser = localStorage.getItem('vigor_auth_user') || localStorage.getItem('vigor_demo_user');
+    let uid = 'demo_camilo';
+    if (savedUser) {
+      try {
+        const parsed = JSON.parse(savedUser);
+        if (parsed?.id) uid = parsed.id;
+      } catch {}
+    }
+    try {
+      const saved = localStorage.getItem(`vigor_cardio_sessions_${uid}`);
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return initialCardioSessions;
+  });
 
   // Live Workout Execution Engine
   const [activeLiveWorkout, setActiveLiveWorkout] = useState<ExecutedWorkout | null>(() => {
@@ -3262,7 +3282,34 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
   })();
 
-  const todaySummary = selectedDaySummary;
+  const todaySummary = useMemo(() => {
+    const todayStr = isDemoMode ? '2024-10-24' : getTodayLocalDateString();
+    if (todayStr === selectedDate) {
+      return selectedDaySummary;
+    }
+    const dayLogs = mealLogs.filter(m => getLocalDateString(m.dateTime) === todayStr);
+    let calories = 0;
+    let protein = 0;
+    let carbs = 0;
+    let fats = 0;
+    dayLogs.forEach(item => {
+      calories += item.calories || 0;
+      protein += item.protein || 0;
+      carbs += item.carbs || 0;
+      fats += item.fats || 0;
+    });
+    const currentDailyEntry = dailyLogsByDate[todayStr];
+    return {
+      calories: Math.round(calories),
+      protein: Math.round(protein * 10) / 10,
+      carbs: Math.round(carbs * 10) / 10,
+      fats: Math.round(fats * 10) / 10,
+      waterLiters: currentDailyEntry?.waterLiters ?? 0,
+      mealCount: dayLogs.length,
+      fastingDeclared: Boolean(currentDailyEntry?.fastingDeclared),
+      notes: currentDailyEntry?.notes ?? '',
+    };
+  }, [isDemoMode, selectedDate, selectedDaySummary, mealLogs, dailyLogsByDate]);
   const selectedDateFormatted = formatSpanishDate(selectedDate);
 
   // Recipe Library & Weekly Meal Plans

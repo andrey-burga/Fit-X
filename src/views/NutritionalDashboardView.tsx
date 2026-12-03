@@ -4,6 +4,7 @@ import { checkBackendHealth } from '../services/catalystClient';
 import { MealMoment, MealLogItem } from '../types';
 import {
   getLocalDateString,
+  getTodayLocalDateString,
   formatSpanishDate,
   formatTimeOnly,
   getChartDayBuckets,
@@ -15,6 +16,12 @@ import {
   NutritionalPeriodizationResult,
 } from '../services/nutritionalPeriodizationService';
 import { computeConsolidatedAnalytics } from '../services/workoutAnalyticsService';
+import {
+  computeBodyWeightEvolution,
+  computeNextRoutineDay,
+  computeRunningAnalytics,
+  formatPaceMinPerKm,
+} from '../services/platformAnalyticsService';
 
 const MOMENT_ICONS: Record<MealMoment, string> = {
   desayuno: 'wb_twilight',
@@ -40,19 +47,26 @@ export const NutritionalDashboardView: React.FC = () => {
     openMealDrawer,
     showToast,
     selectedDaySummary,
+    todaySummary,
+    adjustWaterLiters,
     biometrics,
     hasBiometricsConfigured,
+    biometricLogs,
     mealLogs,
     selectedDate,
     setSelectedDate,
     selectedDateFormatted,
     groceries,
+    currentMealPlan,
     currentUser,
     athletePreferences,
     activeRoutine,
     workoutRoutines,
     executedWorkoutsHistory,
     workoutHistory,
+    cardioSessions,
+    startLiveWorkout,
+    isDemoMode,
     updateBiometrics,
     revertToPreviousBiometrics,
   } = useApp();
@@ -165,10 +179,48 @@ export const NutritionalDashboardView: React.FC = () => {
     }
   };
 
-  // Target and Consumed metrics for the currently selected date
-  const caloriesConsumed = selectedDaySummary.calories;
+  const todayDateStr = isDemoMode ? '2024-10-24' : getTodayLocalDateString();
+  const todayFormatted = useMemo(() => formatSpanishDate(todayDateStr), [todayDateStr]);
+
+  const nextRoutineInfo = useMemo(
+    () => computeNextRoutineDay(activeRoutine, executedWorkoutsHistory),
+    [activeRoutine, executedWorkoutsHistory]
+  );
+
+  const runningOverview = useMemo(
+    () => computeRunningAnalytics(cardioSessions, 4, todayDateStr),
+    [cardioSessions, todayDateStr]
+  );
+
+  const weightOverview = useMemo(
+    () => computeBodyWeightEvolution(biometricLogs),
+    [biometricLogs]
+  );
+
+  const plannedWeekSlotsCount = useMemo(() => {
+    const days = currentMealPlan?.days || {};
+    return Object.values(days).reduce((acc, day) => {
+      if (!day?.meals) return acc;
+      return acc + Object.values(day.meals).filter(Boolean).length;
+    }, 0);
+  }, [currentMealPlan]);
+
+  // Target and Consumed metrics for TODAY (top KPI strip)
   const caloriesGoal = hasBiometricsConfigured ? biometrics.targetCalories : 0;
-  const caloriesRemaining = hasBiometricsConfigured ? Math.max(0, caloriesGoal - caloriesConsumed) : 0;
+  const todayCaloriesConsumed = todaySummary.calories;
+  const todayCaloriesDelta = hasBiometricsConfigured ? caloriesGoal - todayCaloriesConsumed : 0;
+  const todayCaloriesPercentage =
+    hasBiometricsConfigured && caloriesGoal > 0
+      ? Math.min(100, Math.round((todayCaloriesConsumed / caloriesGoal) * 100))
+      : 0;
+
+  const waterGoalLiters = Number((Math.max(40, biometrics.weightKg || 70) * 0.035).toFixed(1));
+  const todayWaterLiters = Math.round((todaySummary.waterLiters || 0) * 100) / 100;
+  const todayWaterPct =
+    waterGoalLiters > 0 ? Math.min(100, Math.round((todayWaterLiters / waterGoalLiters) * 100)) : 0;
+
+  // Target and Consumed metrics for the currently selected date (charts & day breakdown)
+  const caloriesConsumed = selectedDaySummary.calories;
   const caloriesPercentage =
     hasBiometricsConfigured && caloriesGoal > 0
       ? Math.min(100, Math.round((caloriesConsumed / caloriesGoal) * 100))
@@ -334,8 +386,7 @@ export const NutritionalDashboardView: React.FC = () => {
               <span className="font-headline-sm text-headline-sm text-on-surface font-semibold">
                 ¡Hola, {currentUser?.name || 'Atleta'}!
               </span>
-              <span className="font-label-sm text-label-sm bg-primary-fixed text-on-primary-fixed px-space-xs py-0.5 rounded-full font-semibold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-primary" />
+              <span className="font-label-sm text-label-sm text-primary font-semibold">
                 {currentUser?.goal === 'perdida_grasa'
                   ? 'Objetivo: Pérdida de Grasa'
                   : currentUser?.goal === 'mantenimiento'
@@ -346,12 +397,14 @@ export const NutritionalDashboardView: React.FC = () => {
                   ? 'Objetivo: Salud General'
                   : 'Objetivo: Ganancia Muscular'}
               </span>
-              <span className="text-xs font-mono font-medium text-primary">
-                ({biometrics.targetCalories} kcal / día)
-              </span>
+              {hasBiometricsConfigured && (
+                <span className="text-xs font-mono font-medium text-on-surface-variant tabular-nums">
+                  · {biometrics.targetCalories} kcal/día
+                </span>
+              )}
             </div>
             <p className="font-body-md text-body-md text-on-surface-variant">
-              Registros y balance del <strong>{selectedDateFormatted}</strong>. Tus metas metabólicas y agregados se sincronizan en tiempo real.
+              Hoy es <strong>{todayFormatted}</strong>{selectedDate !== todayDateStr ? ` · Inspeccionando ${selectedDateFormatted}` : ''}. Datos sincronizados con tu cuenta.
             </p>
           </div>
         </div>
@@ -359,20 +412,20 @@ export const NutritionalDashboardView: React.FC = () => {
         <div className="flex items-center gap-space-md self-end md:self-auto shrink-0">
           <div className="text-right hidden sm:flex flex-col">
             <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">
-              Fecha Activa
+              Hoy
             </span>
-            <span className="font-code-data text-code-data text-on-surface flex items-center gap-1 font-semibold">
-              <span className="material-symbols-outlined text-xs text-primary">calendar_today</span> {selectedDate}
+            <span className="font-code-data text-code-data text-on-surface flex items-center gap-1 font-semibold tabular-nums">
+              <span className="material-symbols-outlined text-xs text-primary">calendar_today</span> {todayDateStr}
             </span>
           </div>
           <button
             onClick={handleSyncExcel}
             disabled={isSyncing}
-            className="flex items-center gap-space-xs px-space-md py-2 bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md rounded-lg font-medium transition-colors shadow-sm cursor-pointer disabled:opacity-60"
+            className="flex items-center gap-space-xs px-space-md py-2 bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md rounded-lg font-medium transition-colors shadow-sm cursor-pointer disabled:opacity-60 min-h-[40px]"
             type="button"
           >
             <span className={`material-symbols-outlined text-base ${isSyncing ? 'animate-spin' : ''}`}>
-              {isSyncing ? 'sync' : 'sync'}
+              sync
             </span>
             <span>{isSyncing ? 'Verificando...' : 'Sincronizar datos'}</span>
           </button>
@@ -398,14 +451,13 @@ export const NutritionalDashboardView: React.FC = () => {
                   Periodización Nutricional Asistida
                 </span>
                 {periodizationRecommendation.isDeloadWeek ? (
-                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-tertiary-container text-on-tertiary-container flex items-center gap-1">
+                  <span className="text-xs font-semibold text-tertiary flex items-center gap-1">
                     <span className="material-symbols-outlined text-xs">healing</span>
-                    Semana de Descarga (Diet Break / Recuperación)
+                    · Semana de Descarga (Diet Break / Recuperación)
                   </span>
                 ) : (
-                  <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-primary/15 text-primary flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-primary" />
-                    Fase Activa: {periodizationRecommendation.mesocyclePhase}
+                  <span className="text-xs font-semibold text-primary">
+                    · Fase Activa: {periodizationRecommendation.mesocyclePhase}
                   </span>
                 )}
               </div>
@@ -740,19 +792,19 @@ export const NutritionalDashboardView: React.FC = () => {
         )}
       </div>
 
-      {/* KPI 5-Card Grid */}
+      {/* Today's Real Nutrition & Hydration KPI 5-Card Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-space-md">
-        {/* Card 1: Calories */}
+        {/* Card 1: Calories Today */}
         <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider font-semibold">
-              Calorías Totales
+              Calorías de Hoy
             </span>
             <span className="material-symbols-outlined text-primary text-base">local_fire_department</span>
           </div>
           <div className="my-space-sm">
-            <div className="flex items-baseline gap-space-xs">
-              <span className="font-metric-xl text-metric-xl text-on-surface">{caloriesConsumed}</span>
+            <div className="flex items-baseline gap-space-xs tabular-nums">
+              <span className="font-metric-xl text-metric-xl text-on-surface">{todayCaloriesConsumed}</span>
               <span className="font-label-md text-label-md text-on-surface-variant">
                 {hasBiometricsConfigured ? `/ ${caloriesGoal} kcal` : 'kcal'}
               </span>
@@ -760,42 +812,49 @@ export const NutritionalDashboardView: React.FC = () => {
             <div className="w-full bg-surface-container-high rounded-full h-2 mt-space-xs overflow-hidden">
               <div
                 className="bg-primary h-2 rounded-full transition-all duration-500"
-                style={{ width: `${caloriesPercentage}%` }}
+                style={{ width: `${todayCaloriesPercentage}%` }}
               />
             </div>
           </div>
-          <div className="flex items-center justify-between font-label-sm text-label-sm">
+          <div className="flex items-center justify-between gap-2 font-label-sm text-label-sm tabular-nums">
             {hasBiometricsConfigured ? (
               <>
-                <span className="text-primary font-medium">{caloriesPercentage}% cubierto</span>
+                <span className="text-primary font-medium">{todayCaloriesPercentage}% cubierto</span>
                 <span className="font-code-data text-code-data text-on-surface-variant">
-                  {caloriesRemaining > 0 ? `-${caloriesRemaining} kcal rest.` : 'Meta alcanzada'}
+                  {todayCaloriesDelta > 0
+                    ? `${todayCaloriesDelta} kcal rest.`
+                    : todayCaloriesDelta === 0
+                    ? 'Meta exacta'
+                    : `+${Math.abs(todayCaloriesDelta)} kcal sobre meta`}
                 </span>
               </>
             ) : (
               <button
+                type="button"
                 onClick={() => navigate('guia-y-ajustes')}
-                className="text-primary font-medium hover:underline text-xs"
+                className="text-primary font-medium hover:underline text-xs cursor-pointer"
               >
-                Configurar objetivo calórico
+                Configurar protocolo nutricional
               </button>
             )}
           </div>
         </div>
 
-        {/* Card 2: Protein */}
+        {/* Card 2: Protein Today */}
         <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider font-semibold">
-              Proteínas
+              Proteínas Hoy
             </span>
-            <span className="font-label-sm text-label-sm bg-primary-fixed text-on-primary-fixed px-1.5 py-0.5 rounded-full font-semibold">
-              {hasBiometricsConfigured && selectedDaySummary.protein >= biometrics.targetProteinG * 0.9 ? 'En rango' : 'Registro'}
+            <span className="font-label-sm text-label-sm text-primary font-semibold tabular-nums">
+              {hasBiometricsConfigured && biometrics.targetProteinG > 0
+                ? `${Math.round((todaySummary.protein / biometrics.targetProteinG) * 100)}%`
+                : 'Hoy'}
             </span>
           </div>
           <div className="my-space-sm">
-            <div className="flex items-baseline gap-space-xs">
-              <span className="font-metric-xl text-metric-xl text-on-surface">{selectedDaySummary.protein}</span>
+            <div className="flex items-baseline gap-space-xs tabular-nums">
+              <span className="font-metric-xl text-metric-xl text-on-surface">{todaySummary.protein}</span>
               <span className="font-label-md text-label-md text-on-surface-variant">
                 {hasBiometricsConfigured ? `/ ${biometrics.targetProteinG} g` : 'g'}
               </span>
@@ -806,20 +865,28 @@ export const NutritionalDashboardView: React.FC = () => {
                 style={{
                   width: `${
                     hasBiometricsConfigured && biometrics.targetProteinG > 0
-                      ? Math.min(100, Math.round((selectedDaySummary.protein / biometrics.targetProteinG) * 100))
+                      ? Math.min(100, Math.round((todaySummary.protein / biometrics.targetProteinG) * 100))
                       : 0
                   }%`,
                 }}
               />
             </div>
           </div>
-          <div className="flex items-center justify-between font-label-sm text-label-sm">
+          <div className="flex items-center justify-between font-label-sm text-label-sm tabular-nums">
             {hasBiometricsConfigured ? (
               <>
-                <span className="text-on-surface-variant">Meta: {biometrics.proteinPerKg}g/kg</span>
-                <span className="font-code-data text-code-data text-primary font-medium">
-                  {Math.round((selectedDaySummary.protein / biometrics.targetProteinG) * 100)}%
+                <span className="text-on-surface-variant">
+                  {biometrics.targetProteinG - todaySummary.protein > 0
+                    ? `${Math.round(biometrics.targetProteinG - todaySummary.protein)} g rest.`
+                    : 'Meta alcanzada'}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => openMealDrawer()}
+                  className="text-primary font-medium hover:underline cursor-pointer"
+                >
+                  + Registrar
+                </button>
               </>
             ) : (
               <span className="text-on-surface-variant text-xs">Meta pendiente</span>
@@ -827,17 +894,17 @@ export const NutritionalDashboardView: React.FC = () => {
           </div>
         </div>
 
-        {/* Card 3: Carbs */}
+        {/* Card 3: Carbs Today */}
         <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider font-semibold">
-              Carbohidratos
+              Carbohidratos Hoy
             </span>
             <span className="material-symbols-outlined text-secondary text-base">grain</span>
           </div>
           <div className="my-space-sm">
-            <div className="flex items-baseline gap-space-xs">
-              <span className="font-metric-xl text-metric-xl text-on-surface">{selectedDaySummary.carbs}</span>
+            <div className="flex items-baseline gap-space-xs tabular-nums">
+              <span className="font-metric-xl text-metric-xl text-on-surface">{todaySummary.carbs}</span>
               <span className="font-label-md text-label-md text-on-surface-variant">
                 {hasBiometricsConfigured ? `/ ${biometrics.targetCarbsG} g` : 'g'}
               </span>
@@ -848,19 +915,23 @@ export const NutritionalDashboardView: React.FC = () => {
                 style={{
                   width: `${
                     hasBiometricsConfigured && biometrics.targetCarbsG > 0
-                      ? Math.min(100, Math.round((selectedDaySummary.carbs / biometrics.targetCarbsG) * 100))
+                      ? Math.min(100, Math.round((todaySummary.carbs / biometrics.targetCarbsG) * 100))
                       : 0
                   }%`,
                 }}
               />
             </div>
           </div>
-          <div className="flex items-center justify-between font-label-sm text-label-sm">
+          <div className="flex items-center justify-between font-label-sm text-label-sm tabular-nums">
             {hasBiometricsConfigured ? (
               <>
-                <span className="text-on-surface-variant">Meta: {biometrics.targetCarbsG}g</span>
+                <span className="text-on-surface-variant">
+                  {biometrics.targetCarbsG - todaySummary.carbs > 0
+                    ? `${Math.round(biometrics.targetCarbsG - todaySummary.carbs)} g rest.`
+                    : `+${Math.round(todaySummary.carbs - biometrics.targetCarbsG)} g sobre meta`}
+                </span>
                 <span className="font-code-data text-code-data text-on-surface-variant font-medium">
-                  {Math.round((selectedDaySummary.carbs / biometrics.targetCarbsG) * 100)}%
+                  {biometrics.targetCarbsG > 0 ? `${Math.round((todaySummary.carbs / biometrics.targetCarbsG) * 100)}%` : '0%'}
                 </span>
               </>
             ) : (
@@ -869,17 +940,17 @@ export const NutritionalDashboardView: React.FC = () => {
           </div>
         </div>
 
-        {/* Card 4: Fats */}
+        {/* Card 4: Fats Today */}
         <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider font-semibold">
-              Grasas Saludables
+              Grasas Hoy
             </span>
             <span className="material-symbols-outlined text-tertiary text-base">opacity</span>
           </div>
           <div className="my-space-sm">
-            <div className="flex items-baseline gap-space-xs">
-              <span className="font-metric-xl text-metric-xl text-on-surface">{selectedDaySummary.fats}</span>
+            <div className="flex items-baseline gap-space-xs tabular-nums">
+              <span className="font-metric-xl text-metric-xl text-on-surface">{todaySummary.fats}</span>
               <span className="font-label-md text-label-md text-on-surface-variant">
                 {hasBiometricsConfigured ? `/ ${biometrics.targetFatG} g` : 'g'}
               </span>
@@ -890,19 +961,23 @@ export const NutritionalDashboardView: React.FC = () => {
                 style={{
                   width: `${
                     hasBiometricsConfigured && biometrics.targetFatG > 0
-                      ? Math.min(100, Math.round((selectedDaySummary.fats / biometrics.targetFatG) * 100))
+                      ? Math.min(100, Math.round((todaySummary.fats / biometrics.targetFatG) * 100))
                       : 0
                   }%`,
                 }}
               />
             </div>
           </div>
-          <div className="flex items-center justify-between font-label-sm text-label-sm">
+          <div className="flex items-center justify-between font-label-sm text-label-sm tabular-nums">
             {hasBiometricsConfigured ? (
               <>
-                <span className="text-on-surface-variant">Meta: {biometrics.targetFatG}g</span>
+                <span className="text-on-surface-variant">
+                  {biometrics.targetFatG - todaySummary.fats > 0
+                    ? `${Math.round(biometrics.targetFatG - todaySummary.fats)} g rest.`
+                    : `+${Math.round(todaySummary.fats - biometrics.targetFatG)} g sobre meta`}
+                </span>
                 <span className="font-code-data text-code-data text-on-surface-variant font-medium">
-                  {Math.round((selectedDaySummary.fats / biometrics.targetFatG) * 100)}%
+                  {biometrics.targetFatG > 0 ? `${Math.round((todaySummary.fats / biometrics.targetFatG) * 100)}%` : '0%'}
                 </span>
               </>
             ) : (
@@ -911,36 +986,51 @@ export const NutritionalDashboardView: React.FC = () => {
           </div>
         </div>
 
-        {/* Card 5: Hydration (Honest pending status without fake records) */}
+        {/* Card 5: Hydration Today (100% Real from dailyLogsByDate / todaySummary) */}
         <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider font-semibold">
-              Hidratación
+              Agua Hoy
             </span>
-            <span className="material-symbols-outlined text-tertiary text-base">water_drop</span>
+            <span className="material-symbols-outlined text-primary text-base">water_drop</span>
           </div>
           <div className="my-space-sm">
-            <div className="flex items-baseline gap-space-xs">
-              <span className="font-metric-xl text-metric-xl text-on-surface">--</span>
+            <div className="flex items-baseline gap-space-xs tabular-nums">
+              <span className="font-metric-xl text-metric-xl text-on-surface">
+                {todayWaterLiters.toFixed(2)}
+              </span>
               <span className="font-label-md text-label-md text-on-surface-variant">
-                / ~{(biometrics.weightKg * 0.035).toFixed(1)} L
+                / {waterGoalLiters.toFixed(1)} L
               </span>
             </div>
             <div className="w-full bg-surface-container-high rounded-full h-2 mt-space-xs overflow-hidden">
-              <div className="bg-surface-container-highest h-2 rounded-full" style={{ width: '0%' }} />
+              <div
+                className="bg-primary h-2 rounded-full transition-all duration-500"
+                style={{ width: `${todayWaterPct}%` }}
+              />
             </div>
           </div>
-          <div className="flex items-center justify-between font-label-sm text-label-sm">
-            <span className="text-on-surface-variant">Sin registro activo</span>
-            <span className="font-label-xs text-[10px] text-tertiary font-medium bg-tertiary/10 px-1.5 py-0.5 rounded">
-              Próximamente
-            </span>
+          <div className="flex items-center justify-between gap-2 font-label-sm text-label-sm">
+            <button
+              type="button"
+              onClick={() => adjustWaterLiters(todayDateStr, 0.25)}
+              className="text-primary font-semibold hover:underline cursor-pointer tabular-nums"
+            >
+              +0.25 L
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('registro-diario')}
+              className="text-on-surface-variant hover:text-on-surface hover:underline cursor-pointer"
+            >
+              Registro diario
+            </button>
           </div>
         </div>
       </div>
 
-      {/* Grounded Training & Workload Summary */}
-      <section aria-label="Resumen de entrenamiento y carga" className="bg-surface-container-lowest rounded-xl p-space-md md:p-space-lg border border-surface-container/60 shadow-xs flex flex-col gap-space-md">
+      {/* Operational Hub: Next Routine Day, Running This Week, Current Weight & Training Load */}
+      <section aria-label="Resumen operativo de entrenamiento, running y peso" className="bg-surface-container-lowest rounded-xl p-space-md md:p-space-lg border border-surface-container/60 shadow-xs flex flex-col gap-space-md">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-space-sm border-b border-surface-container/60 pb-space-sm">
           <div className="flex items-center gap-space-sm">
             <div className="w-9 h-9 rounded-lg bg-tertiary/10 text-tertiary flex items-center justify-center shrink-0">
@@ -948,7 +1038,7 @@ export const NutritionalDashboardView: React.FC = () => {
             </div>
             <div>
               <h2 className="font-headline-sm text-headline-sm text-on-surface font-semibold">
-                Entrenamiento y Carga Reciente
+                Resumen Operativo · Entrenamiento, Running y Peso
               </h2>
               <p className="text-xs text-on-surface-variant">
                 {activeRoutine
@@ -962,84 +1052,187 @@ export const NutritionalDashboardView: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate('rutina-de-entrenamiento')}
-              className="px-3 py-1.5 rounded-lg border border-surface-container bg-surface-container-low hover:bg-surface-container text-on-surface text-xs font-medium transition-colors cursor-pointer"
+              className="px-3 py-1.5 rounded-lg border border-surface-container bg-surface-container-low hover:bg-surface-container text-on-surface text-xs font-medium transition-colors cursor-pointer min-h-[36px]"
             >
               Rutina semanal
             </button>
             <button
               type="button"
               onClick={() => navigate('progreso-del-entrenamiento')}
-              className="px-3 py-1.5 rounded-lg border border-surface-container bg-surface-container-low hover:bg-surface-container text-on-surface text-xs font-medium transition-colors cursor-pointer"
+              className="px-3 py-1.5 rounded-lg border border-surface-container bg-surface-container-low hover:bg-surface-container text-on-surface text-xs font-medium transition-colors cursor-pointer min-h-[36px]"
             >
-              Progreso y ACWR
+              Analítica completa
             </button>
             <button
               type="button"
-              onClick={() => navigate('registro-de-entrenamiento')}
-              className="px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold transition-colors cursor-pointer"
+              onClick={() => navigate('registro-diario')}
+              className="px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold transition-colors cursor-pointer min-h-[36px]"
             >
-              Registrar entreno
+              Registro diario
             </button>
           </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-space-sm">
-          <div className="p-3 rounded-lg bg-surface-container-low border border-surface-container/50 flex flex-col justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
-              Rutina / Mesociclo
-            </span>
-            <span className="text-sm font-bold text-on-surface mt-1 truncate">
-              {activeRoutine ? activeRoutine.name : 'Pendiente de configurar'}
-            </span>
-            <span className="text-[11px] text-on-surface-variant mt-1">
-              {activeRoutine
-                ? `${activeRoutine.frequencyDays} días/semana · ${activeRoutine.goal}`
-                : 'Genera o selecciona una plantilla'}
-            </span>
+          {/* Card A: Next Routine Day */}
+          <div className="p-3.5 rounded-lg bg-surface-container-low border border-surface-container/50 flex flex-col justify-between gap-2">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
+                  Próximo Día de Rutina
+                </span>
+                <span className="material-symbols-outlined text-base text-primary">exercise</span>
+              </div>
+              <p className="text-sm font-bold text-on-surface mt-1.5 truncate">
+                {nextRoutineInfo.nextDay
+                  ? nextRoutineInfo.nextDay.name
+                  : nextRoutineInfo.routine
+                  ? nextRoutineInfo.routine.name
+                  : 'Sin rutina configurada'}
+              </p>
+              <p className="text-[11px] text-on-surface-variant mt-0.5 truncate">
+                {nextRoutineInfo.nextDay && nextRoutineInfo.routine
+                  ? `${nextRoutineInfo.routine.name} · ${nextRoutineInfo.nextDay.exercises.length} ejercicios`
+                  : 'Crea o activa una rutina semanal'}
+              </p>
+            </div>
+            <div className="pt-1 flex items-center justify-between gap-2 border-t border-surface-container/60">
+              {nextRoutineInfo.routine && nextRoutineInfo.nextDay ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await startLiveWorkout(nextRoutineInfo.routine!, nextRoutineInfo.nextDay!);
+                      navigate('registro-de-entrenamiento');
+                    }}
+                    className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+                  >
+                    Iniciar hoy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('rutina-de-entrenamiento')}
+                    className="text-[11px] text-on-surface-variant hover:text-on-surface cursor-pointer"
+                  >
+                    Ver rutina
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => navigate('rutina-de-entrenamiento')}
+                  className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+                >
+                  Configurar rutina →
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="p-3 rounded-lg bg-surface-container-low border border-surface-container/50 flex flex-col justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
-              Sesiones Completadas
-            </span>
-            <span className="font-metric-md text-on-surface font-bold mt-1 tabular-nums">
-              {trainingOverview.completedTotal}
-            </span>
-            <span className="text-[11px] text-on-surface-variant mt-1 truncate">
-              {trainingOverview.latestCompleted
-                ? `Última: ${trainingOverview.latestCompleted.routineDayName}`
-                : 'Registra tu primera sesión'}
-            </span>
+          {/* Card B: Running This Week */}
+          <div className="p-3.5 rounded-lg bg-surface-container-low border border-surface-container/50 flex flex-col justify-between gap-2">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
+                  Running esta Semana
+                </span>
+                <span className="material-symbols-outlined text-base text-secondary">directions_run</span>
+              </div>
+              <p className="font-metric-md text-on-surface font-bold mt-1.5 tabular-nums">
+                {runningOverview.currentWeekKm.toFixed(1)} km
+              </p>
+              <p className="text-[11px] text-on-surface-variant mt-0.5 tabular-nums truncate">
+                {runningOverview.currentWeekSessions > 0
+                  ? `${runningOverview.currentWeekSessions} sesión(es) · Ritmo ${formatPaceMinPerKm(runningOverview.currentWeekPaceSecPerKm)}`
+                  : 'Sin rodajes esta semana'}
+              </p>
+            </div>
+            <div className="pt-1 flex items-center justify-between gap-2 border-t border-surface-container/60">
+              <button
+                type="button"
+                onClick={() => navigate('cardio-y-hiit')}
+                className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+              >
+                Registrar running
+              </button>
+              <span className="text-[11px] text-on-surface-variant tabular-nums">
+                Total: {runningOverview.totalDistanceKm.toFixed(1)} km
+              </span>
+            </div>
           </div>
 
-          <div className="p-3 rounded-lg bg-surface-container-low border border-surface-container/50 flex flex-col justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
-              Tonelaje Efectivo (4 sem)
-            </span>
-            <span className="font-metric-md text-primary font-bold mt-1 tabular-nums">
-              {trainingOverview.analytics.totalEffectiveTonnageKg > 0
-                ? `${trainingOverview.analytics.totalEffectiveTonnageKg.toLocaleString()} kg`
-                : '0 kg'}
-            </span>
-            <span className="text-[11px] text-on-surface-variant mt-1">
-              {trainingOverview.analytics.totalEffectiveSets} series efectivas (sin warmups)
-            </span>
+          {/* Card C: Current Weight from biometric_log / Profile */}
+          <div className="p-3.5 rounded-lg bg-surface-container-low border border-surface-container/50 flex flex-col justify-between gap-2">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
+                  Peso Actual
+                </span>
+                <span className="material-symbols-outlined text-base text-tertiary">monitor_weight</span>
+              </div>
+              <p className="font-metric-md text-on-surface font-bold mt-1.5 tabular-nums">
+                {weightOverview.latestWeightKg !== null
+                  ? `${weightOverview.latestWeightKg.toFixed(1)} kg`
+                  : hasBiometricsConfigured && biometrics.weightKg > 0
+                  ? `${biometrics.weightKg.toFixed(1)} kg`
+                  : '-- kg'}
+              </p>
+              <p className="text-[11px] text-on-surface-variant mt-0.5 tabular-nums truncate">
+                {weightOverview.latestDeltaKg !== null
+                  ? `${weightOverview.latestDeltaKg > 0 ? '+' : ''}${weightOverview.latestDeltaKg.toFixed(1)} kg vs registro anterior`
+                  : weightOverview.points.length === 1
+                  ? `Último registro: ${weightOverview.points[0].date}`
+                  : 'Sin historial biométrico'}
+              </p>
+            </div>
+            <div className="pt-1 flex items-center justify-between gap-2 border-t border-surface-container/60">
+              <button
+                type="button"
+                onClick={() => navigate('perfil-atleta')}
+                className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+              >
+                Actualizar peso
+              </button>
+              <span className="text-[11px] text-on-surface-variant tabular-nums">
+                {weightOverview.points.length} registro(s)
+              </span>
+            </div>
           </div>
 
-          <div className="p-3 rounded-lg bg-surface-container-low border border-surface-container/50 flex flex-col justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
-              Índice de Carga (ACWR)
-            </span>
-            <span className="font-metric-md text-on-surface font-bold mt-1 tabular-nums">
-              {trainingOverview.analytics.acwr.isCalculable && trainingOverview.analytics.acwr.acwrTonnageRatio !== null
-                ? trainingOverview.analytics.acwr.acwrTonnageRatio.toFixed(2)
-                : 'En construcción'}
-            </span>
-            <span className="text-[11px] text-on-surface-variant mt-1 truncate">
-              {trainingOverview.analytics.acwr.isCalculable
-                ? trainingOverview.analytics.acwr.statusLabel
-                : `Requiere historial base (${trainingOverview.analytics.acwr.availableHistoryDays}/35 días)`}
-            </span>
+          {/* Card D: Workload & Sessions (4 weeks) */}
+          <div className="p-3.5 rounded-lg bg-surface-container-low border border-surface-container/50 flex flex-col justify-between gap-2">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
+                  Carga 4 Semanas
+                </span>
+                <span className="material-symbols-outlined text-base text-primary">monitoring</span>
+              </div>
+              <p className="font-metric-md text-primary font-bold mt-1.5 tabular-nums">
+                {trainingOverview.analytics.totalEffectiveTonnageKg > 0
+                  ? `${trainingOverview.analytics.totalEffectiveTonnageKg.toLocaleString()} kg`
+                  : '0 kg'}
+              </p>
+              <p className="text-[11px] text-on-surface-variant mt-0.5 tabular-nums truncate">
+                {trainingOverview.completedTotal} sesiones · ACWR:{' '}
+                {trainingOverview.analytics.acwr.isCalculable &&
+                trainingOverview.analytics.acwr.acwrTonnageRatio !== null
+                  ? trainingOverview.analytics.acwr.acwrTonnageRatio.toFixed(2)
+                  : 'En construcción'}
+              </p>
+            </div>
+            <div className="pt-1 flex items-center justify-between gap-2 border-t border-surface-container/60">
+              <button
+                type="button"
+                onClick={() => navigate('progreso-del-entrenamiento')}
+                className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+              >
+                Ver analítica →
+              </button>
+              <span className="text-[11px] text-on-surface-variant tabular-nums">
+                {trainingOverview.analytics.totalEffectiveSets} series
+              </span>
+            </div>
           </div>
         </div>
       </section>
@@ -1398,14 +1591,23 @@ export const NutritionalDashboardView: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-space-lg">
         {/* Left Column (2/3): Today's Meals */}
         <div className="lg:col-span-2 bg-surface-container-lowest p-space-lg rounded-xl shadow-xs border border-surface-container/50 flex flex-col gap-space-md">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-space-sm">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-space-sm flex-wrap">
               <h3 className="font-headline-sm text-headline-sm text-on-surface font-semibold">
                 Registro de Comidas del Día
               </h3>
-              <span className="font-label-sm text-label-sm bg-surface-container-low text-on-surface font-medium px-2.5 py-0.5 rounded-full border border-surface-container">
-                {selectedDateFormatted}
+              <span className="font-label-sm text-label-sm text-on-surface-variant font-medium">
+                · {selectedDateFormatted}
               </span>
+              {selectedDate !== todayDateStr && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate(todayDateStr)}
+                  className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+                >
+                  Volver a hoy
+                </button>
+              )}
             </div>
             <button
               onClick={() => openMealDrawer()}
@@ -1570,7 +1772,11 @@ export const NutritionalDashboardView: React.FC = () => {
               </p>
             </div>
             <div className="pt-space-xs flex items-center justify-between">
-              <span className="font-code-data text-code-data text-primary font-medium text-xs">Plan de 7 días</span>
+              <span className="font-code-data text-code-data text-primary font-medium text-xs tabular-nums">
+                {plannedWeekSlotsCount > 0
+                  ? `${plannedWeekSlotsCount} comidas planificadas`
+                  : 'Sin comidas planificadas'}
+              </span>
               <button
                 type="button"
                 onClick={() => navigate('menu-semanal')}

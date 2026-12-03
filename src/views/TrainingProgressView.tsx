@@ -1,908 +1,1395 @@
-import React, { useState, useMemo } from 'react';
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * VigorCore — Analítica Integral del Atleta
+ * 4 visualizaciones conectadas 100% a AppContext / Neon DB:
+ *  1. Evolución de Peso Corporal (biometric_log)
+ *  2. Progresión de Fuerza, Series Efectivas y Volumen Semanal (workoutLogs)
+ *  3. Evolución de Running & Fondos (cardioSessions)
+ *  4. Adherencia Nutricional 7d / 30d (mealLogs + dailyLogs vs Protocolo Nutricional)
+ */
+
+import React, { useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { ExportWorkoutModal } from '../components/modals/ExportWorkoutModal';
 import {
-  computeConsolidatedAnalytics,
   AnalyticsFilterOptions,
   AnalyticsPeriodOption,
-  PRIMARY_COMPOUND_LIFTS,
+  computeConsolidatedAnalytics,
   ExerciseProgressionSummary,
+  PRIMARY_COMPOUND_LIFTS,
 } from '../services/workoutAnalyticsService';
+import {
+  computeBodyWeightEvolution,
+  computeNutritionAdherence,
+  computeRunningAnalytics,
+  formatPaceMinPerKm,
+} from '../services/platformAnalyticsService';
 import { MuscleGroup } from '../types/workout';
-import { getLocalDateString } from '../services/dateUtils';
+import { getTodayLocalDateString } from '../services/dateUtils';
+
+const MUSCLE_LABELS: Record<MuscleGroup | 'all', string> = {
+  all: 'Todos los grupos musculares',
+  pecho: 'Pecho',
+  espalda: 'Espalda',
+  hombros: 'Hombros',
+  cuadriceps: 'Cuádriceps',
+  isquios: 'Isquios / Posterior',
+  gluteos: 'Glúteos',
+  biceps: 'Bíceps',
+  triceps: 'Tríceps',
+  gemelos: 'Gemelos',
+  core: 'Core',
+  cuerpo_completo: 'Cuerpo completo',
+};
+
+function formatShortDateEs(isoDate: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(isoDate)) return isoDate;
+  const [y, m, d] = isoDate.slice(0, 10).split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  return dt.toLocaleDateString('es-CO', { day: '2-digit', month: 'short' });
+}
 
 export const TrainingProgressView: React.FC = () => {
-  const { showToast, workoutHistory, executedWorkoutsHistory, currentUser } = useApp();
+  const {
+    navigate,
+    showToast,
+    currentUser,
+    isDemoMode,
+    selectedDate,
+    biometrics,
+    hasBiometricsConfigured,
+    biometricLogs,
+    workoutHistory,
+    executedWorkoutsHistory,
+    cardioSessions,
+    mealLogs,
+    dailyLogsByDate,
+  } = useApp();
 
-  // Filters State
+  const todayAnchor = useMemo(
+    () => (isDemoMode ? selectedDate : getTodayLocalDateString()),
+    [isDemoMode, selectedDate]
+  );
+
+  // Global strength & period filters
   const [selectedPeriod, setSelectedPeriod] = useState<AnalyticsPeriodOption>('12w');
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
   const [selectedMuscle, setSelectedMuscle] = useState<MuscleGroup | 'all'>('all');
-  const [activeLiftFilter, setActiveLiftFilter] = useState<string>('all');
+  const [selectedExerciseKey, setSelectedExerciseKey] = useState<string>('auto');
+  const [strengthViewMode, setStrengthViewMode] = useState<'chart' | 'table'>('chart');
+
+  // Interactive hover/selection states
+  const [selectedWeightIndex, setSelectedWeightIndex] = useState<number | null>(null);
+  const [selectedWeekIndex, setSelectedWeekIndex] = useState<number | null>(null);
+  const [selectedLiftPointIndex, setSelectedLiftPointIndex] = useState<number | null>(null);
+  const [selectedRunWeekIndex, setSelectedRunWeekIndex] = useState<number | null>(null);
+  const [nutritionWindow, setNutritionWindow] = useState<7 | 30>(7);
+  const [nutritionMetric, setNutritionMetric] = useState<'calories' | 'protein'>('calories');
+  const [selectedNutritionDayIndex, setSelectedNutritionDayIndex] = useState<number | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<'visual' | 'table'>('visual');
-  const [selectedWeeklyHover, setSelectedWeeklyHover] = useState<number | null>(null);
 
-  // Filter options consolidated
-  const filterOptions: AnalyticsFilterOptions = useMemo(() => ({
-    period: selectedPeriod,
-    customStartDate: customStartDate || undefined,
-    customEndDate: customEndDate || undefined,
-    muscleGroup: selectedMuscle,
-    exerciseId: activeLiftFilter !== 'all' ? activeLiftFilter : undefined,
-  }), [selectedPeriod, customStartDate, customEndDate, selectedMuscle, activeLiftFilter]);
+  // ==================== 1. BODY WEIGHT EVOLUTION ====================
+  const weightEvolution = useMemo(
+    () => computeBodyWeightEvolution(biometricLogs),
+    [biometricLogs]
+  );
 
-  // Compute Master Analytics
-  const analytics = useMemo(() => {
-    return computeConsolidatedAnalytics(
-      executedWorkoutsHistory,
-      workoutHistory,
-      filterOptions
-    );
-  }, [executedWorkoutsHistory, workoutHistory, filterOptions]);
+  const activeWeightPoint = useMemo(() => {
+    if (weightEvolution.points.length === 0) return null;
+    const idx =
+      selectedWeightIndex !== null && weightEvolution.points[selectedWeightIndex]
+        ? selectedWeightIndex
+        : weightEvolution.points.length - 1;
+    return weightEvolution.points[idx];
+  }, [weightEvolution.points, selectedWeightIndex]);
+
+  // ==================== 2. STRENGTH & WEEKLY VOLUME ====================
+  const filterOptions: AnalyticsFilterOptions = useMemo(
+    () => ({
+      period: selectedPeriod,
+      customStartDate: customStartDate || undefined,
+      customEndDate: customEndDate || undefined,
+      muscleGroup: selectedMuscle,
+    }),
+    [selectedPeriod, customStartDate, customEndDate, selectedMuscle]
+  );
+
+  const strengthAnalytics = useMemo(
+    () => computeConsolidatedAnalytics(executedWorkoutsHistory, workoutHistory, filterOptions),
+    [executedWorkoutsHistory, workoutHistory, filterOptions]
+  );
 
   const {
     totalEffectiveTonnageKg,
     completedSessionsCount,
-    abandonedSessionsCount,
     totalEffectiveSets,
     totalWarmupSets,
-    totalReps,
-    averageDurationMinutes,
     weeklyBuckets,
     acwr,
     exerciseProgressions,
     recoveryIndicators,
     primaryLifts,
-    periodComparison,
-  } = analytics;
+  } = strengthAnalytics;
 
-  // Current primary lift selected for detailed progression chart
-  const selectedLiftSummary: ExerciseProgressionSummary | undefined = useMemo(() => {
-    if (activeLiftFilter === 'all') {
-      return primaryLifts[0]?.summary;
+  // Dynamic list of all recorded exercises filtered by muscle group if selected
+  const availableExercises = useMemo<ExerciseProgressionSummary[]>(() => {
+    const all = Object.values(exerciseProgressions);
+    const filtered =
+      selectedMuscle === 'all'
+        ? all
+        : all.filter(ex => ex.muscleGroup === selectedMuscle);
+    return filtered.sort((a, b) => {
+      if (b.historyPoints.length !== a.historyPoints.length) {
+        return b.historyPoints.length - a.historyPoints.length;
+      }
+      return b.allTimeBestWeightKg - a.allTimeBestWeightKg;
+    });
+  }, [exerciseProgressions, selectedMuscle]);
+
+  const selectedLiftSummary = useMemo<ExerciseProgressionSummary | undefined>(() => {
+    if (selectedExerciseKey !== 'auto') {
+      const explicit =
+        availableExercises.find(e => e.canonicalId === selectedExerciseKey) ||
+        exerciseProgressions[selectedExerciseKey];
+      if (explicit) return explicit;
     }
-    const match = primaryLifts.find(l => l.id === activeLiftFilter || l.canonicalId === activeLiftFilter);
-    if (match?.summary) return match.summary;
-    return exerciseProgressions[activeLiftFilter];
-  }, [activeLiftFilter, primaryLifts, exerciseProgressions]);
+    const primaryWithData = primaryLifts.find(
+      l =>
+        l.summary &&
+        l.summary.historyPoints.length > 0 &&
+        (selectedMuscle === 'all' || l.summary.muscleGroup === selectedMuscle)
+    )?.summary;
+    return primaryWithData || availableExercises[0];
+  }, [selectedExerciseKey, availableExercises, exerciseProgressions, primaryLifts, selectedMuscle]);
 
-  // Max weekly tonnage for SVG scaling
-  const maxWeeklyTonnage = useMemo(() => {
-    const maxVal = Math.max(...weeklyBuckets.map(b => b.effectiveTonnageKg), 0);
-    return maxVal > 0 ? maxVal : 10000;
-  }, [weeklyBuckets]);
+  const maxWeeklyTonnage = useMemo(
+    () => Math.max(...weeklyBuckets.map(b => b.effectiveTonnageKg), 1),
+    [weeklyBuckets]
+  );
 
-  // Max weekly sessions for line chart scaling
-  const maxWeeklySessions = useMemo(() => {
-    const maxVal = Math.max(...weeklyBuckets.map(b => b.completedSessions), 0);
-    return Math.max(maxVal, 5);
-  }, [weeklyBuckets]);
+  const maxWeeklySets = useMemo(
+    () => Math.max(...weeklyBuckets.map(b => b.effectiveSets), 1),
+    [weeklyBuckets]
+  );
 
-  // Period label helper
-  const periodDisplayLabel = useMemo(() => {
-    switch (selectedPeriod) {
-      case '4w': return 'Últimas 4 Semanas (28 días)';
-      case '12w': return 'Últimas 12 Semanas (84 días)';
-      case '24w': return 'Últimos 6 Meses (180 días)';
-      case 'all': return 'Todo el Historial Registrado';
-      case 'custom': return 'Rango Personalizado';
-      default: return 'Período Activo';
+  const hasWeeklyStrengthData = useMemo(
+    () => weeklyBuckets.some(b => b.effectiveTonnageKg > 0 || b.effectiveSets > 0),
+    [weeklyBuckets]
+  );
+
+  const activeWeekBucket = useMemo(() => {
+    if (selectedWeekIndex === null) return null;
+    return weeklyBuckets[selectedWeekIndex] || null;
+  }, [weeklyBuckets, selectedWeekIndex]);
+
+  const activeLiftPoint = useMemo(() => {
+    if (!selectedLiftSummary || selectedLiftSummary.historyPoints.length === 0) return null;
+    const idx =
+      selectedLiftPointIndex !== null && selectedLiftSummary.historyPoints[selectedLiftPointIndex]
+        ? selectedLiftPointIndex
+        : selectedLiftSummary.historyPoints.length - 1;
+    return selectedLiftSummary.historyPoints[idx];
+  }, [selectedLiftSummary, selectedLiftPointIndex]);
+
+  // ==================== 3. RUNNING & LONG RUNS ====================
+  const runningWeeksCount = selectedPeriod === '4w' ? 4 : selectedPeriod === '24w' ? 12 : 8;
+
+  const runningAnalytics = useMemo(
+    () => computeRunningAnalytics(cardioSessions, runningWeeksCount, todayAnchor),
+    [cardioSessions, runningWeeksCount, todayAnchor]
+  );
+
+  const maxRunningWeekKm = useMemo(
+    () => Math.max(...runningAnalytics.weeklyBuckets.map(b => b.distanceKm), 1),
+    [runningAnalytics.weeklyBuckets]
+  );
+
+  const paceBounds = useMemo(() => {
+    const paces = runningAnalytics.weeklyBuckets
+      .map(b => b.avgPaceSecPerKm)
+      .filter((p): p is number => typeof p === 'number' && p > 0);
+    if (paces.length === 0) return { min: 240, max: 420 };
+    const min = Math.min(...paces);
+    const max = Math.max(...paces);
+    return { min: Math.max(120, min - 15), max: max + 15 };
+  }, [runningAnalytics.weeklyBuckets]);
+
+  const activeRunWeek = useMemo(() => {
+    if (selectedRunWeekIndex === null) return null;
+    return runningAnalytics.weeklyBuckets[selectedRunWeekIndex] || null;
+  }, [runningAnalytics.weeklyBuckets, selectedRunWeekIndex]);
+
+  // ==================== 4. NUTRITIONAL ADHERENCE ====================
+  const nutritionAdherence = useMemo(
+    () =>
+      computeNutritionAdherence(
+        mealLogs,
+        dailyLogsByDate,
+        biometrics,
+        hasBiometricsConfigured,
+        nutritionWindow,
+        todayAnchor
+      ),
+    [mealLogs, dailyLogsByDate, biometrics, hasBiometricsConfigured, nutritionWindow, todayAnchor]
+  );
+
+  const activeNutritionDay = useMemo(() => {
+    if (selectedNutritionDayIndex !== null && nutritionAdherence.days[selectedNutritionDayIndex]) {
+      return nutritionAdherence.days[selectedNutritionDayIndex];
     }
-  }, [selectedPeriod]);
+    const logged = nutritionAdherence.days.filter(d => d.hasData);
+    return logged.length > 0 ? logged[logged.length - 1] : null;
+  }, [nutritionAdherence.days, selectedNutritionDayIndex]);
+
+  const maxNutritionChartVal = useMemo(() => {
+    if (nutritionMetric === 'calories') {
+      const maxLogged = Math.max(...nutritionAdherence.days.map(d => d.calories), 0);
+      return Math.max(maxLogged, nutritionAdherence.targetCalories || 2000, 500);
+    }
+    const maxLogged = Math.max(...nutritionAdherence.days.map(d => d.protein), 0);
+    return Math.max(maxLogged, nutritionAdherence.targetProteinG || 140, 40);
+  }, [nutritionAdherence, nutritionMetric]);
 
   return (
-    <div className="p-4 sm:p-gutter-desktop max-w-[1440px] mx-auto w-full flex flex-col gap-space-xl animate-in fade-in duration-150">
-      {/* 1. Header Bar with Rich Controls */}
-      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-space-lg">
-        <div className="flex flex-col gap-space-xs">
-          <div className="flex items-center gap-space-xs flex-wrap">
-            <span className="inline-flex items-center gap-1.5 px-space-sm py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed font-label-sm text-label-sm uppercase tracking-wider font-semibold">
-              <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-              {periodDisplayLabel}
-            </span>
-            {periodComparison && periodComparison.previousTonnage > 0 && (
-              <span className="inline-flex items-center gap-1 px-space-sm py-0.5 rounded-full bg-surface-container-high text-primary font-label-sm text-label-sm font-semibold">
-                <span className="material-symbols-outlined text-sm">
-                  {periodComparison.tonnageDeltaKg >= 0 ? 'trending_up' : 'trending_down'}
-                </span>
-                Delta Tonelaje: {periodComparison.tonnageDeltaPct >= 0 ? `+${periodComparison.tonnageDeltaPct}%` : `${periodComparison.tonnageDeltaPct}%`} vs Período Previo
-              </span>
-            )}
-            <span className="inline-flex items-center gap-1 px-space-sm py-0.5 rounded-full bg-surface-container-low text-on-surface-variant font-label-sm text-label-sm">
-              <span className="material-symbols-outlined text-xs">verified</span>
-              Calentamiento excluido del tonelaje
-            </span>
-          </div>
-          <h1 className="font-headline-lg text-headline-lg text-on-surface font-semibold tracking-tight">
-            Progreso y Analítica del Entrenamiento
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto w-full flex flex-col gap-6 text-on-surface">
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 border-b border-surface-container pb-4">
+        <div className="min-w-0">
+          <h1 className="font-headline-lg text-xl sm:text-2xl font-bold tracking-tight text-on-surface">
+            Analítica Integral de Rendimiento
           </h1>
-          <p className="font-body-md text-body-md text-on-surface-variant max-w-3xl">
-            Sobrecarga progresiva real, progresión de 1RM estimado (fórmula de Epley), carga aguda y crónica (ACWR) y monitoreo indirecto de recuperación.
+          <p className="text-xs sm:text-sm text-on-surface-variant mt-1">
+            Métricas históricas calculadas exclusivamente desde tus registros en base de datos: composición corporal, fuerza, running y adherencia nutricional.
           </p>
         </div>
 
-        {/* Global Controls & Export Trigger */}
-        <div className="flex items-center gap-space-sm flex-wrap shrink-0">
-          {/* Period Selector */}
-          <div className="relative">
-            <select
-              value={selectedPeriod}
-              onChange={e => {
-                const val = e.target.value as AnalyticsPeriodOption;
-                setSelectedPeriod(val);
-                showToast(`Analizando período: ${e.target.options[e.target.selectedIndex].text}`);
-              }}
-              className="appearance-none bg-surface-container-lowest text-on-surface font-label-md text-label-md py-2 pl-space-md pr-8 rounded-lg shadow-xs focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer border border-surface-container/60"
-            >
-              <option value="4w">Últimas 4 Semanas</option>
-              <option value="12w">Últimas 12 Semanas</option>
-              <option value="24w">Últimos 6 Meses</option>
-              <option value="all">Todo el Historial</option>
-              <option value="custom">Personalizado...</option>
-            </select>
-            <span className="material-symbols-outlined absolute right-2.5 top-1/2 -translate-y-1/2 text-sm text-on-surface-variant pointer-events-none">
-              expand_more
-            </span>
-          </div>
-
-          {/* Muscle Group Filter */}
-          <div className="relative">
-            <select
-              value={selectedMuscle}
-              onChange={e => setSelectedMuscle(e.target.value as any)}
-              className="appearance-none bg-surface-container-lowest text-on-surface font-label-md text-label-md py-2 pl-space-md pr-8 rounded-lg shadow-xs focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer border border-surface-container/60"
-            >
-              <option value="all">Todos los Músculos</option>
-              <option value="pecho">Pecho</option>
-              <option value="espalda">Espalda</option>
-              <option value="hombros">Hombros</option>
-              <option value="cuadriceps">Cuádriceps</option>
-              <option value="isquios">Isquios / Posterior</option>
-              <option value="gluteos">Glúteos</option>
-              <option value="biceps">Bíceps</option>
-              <option value="triceps">Tríceps</option>
-              <option value="core">Core</option>
-            </select>
-            <span className="material-symbols-outlined absolute right-2.5 top-1/2 -translate-y-1/2 text-sm text-on-surface-variant pointer-events-none">
-              filter_list
-            </span>
-          </div>
-
-          {/* Export CSV / PDF Modal Trigger (Increment 6E) */}
-          <button
-            onClick={() => setIsExportModalOpen(true)}
-            className="flex items-center gap-space-xs px-space-md py-2 bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md rounded-lg shadow-xs transition-colors cursor-pointer font-medium"
-            type="button"
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <select
+            value={selectedPeriod}
+            onChange={e => {
+              setSelectedPeriod(e.target.value as AnalyticsPeriodOption);
+              setSelectedWeekIndex(null);
+              setSelectedRunWeekIndex(null);
+            }}
+            aria-label="Período de análisis"
+            className="min-h-[40px] px-3 py-2 bg-surface-container-low rounded-xl text-xs font-medium text-on-surface border border-surface-container focus:border-primary focus:outline-hidden cursor-pointer"
           >
-            <span className="material-symbols-outlined text-base">file_download</span>
-            <span>Exportar CSV / PDF</span>
+            <option value="4w">Últimas 4 semanas</option>
+            <option value="12w">Últimas 12 semanas</option>
+            <option value="24w">Últimos 6 meses</option>
+            <option value="all">Todo el historial</option>
+            <option value="custom">Rango personalizado</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => setIsExportModalOpen(true)}
+            className="min-h-[40px] px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <span className="material-symbols-outlined text-[16px]">file_download</span>
+            <span>Exportar reporte</span>
           </button>
         </div>
       </div>
 
-      {/* Custom Date Pickers (if 'custom' selected) */}
       {selectedPeriod === 'custom' && (
-        <div className="bg-surface-container-lowest p-space-md rounded-xl border border-surface-container/60 flex items-center gap-space-md flex-wrap">
-          <span className="font-label-sm text-label-sm font-semibold text-on-surface">Rango Específico:</span>
-          <div className="flex items-center gap-2">
-            <label className="font-label-sm text-label-sm text-on-surface-variant">Desde:</label>
+        <div className="p-4 rounded-xl bg-surface-container-low border border-surface-container flex flex-wrap items-center gap-3 text-xs">
+          <span className="font-semibold text-on-surface">Rango específico:</span>
+          <label className="flex items-center gap-2 text-on-surface-variant">
+            <span>Desde</span>
             <input
               type="date"
               value={customStartDate}
               onChange={e => setCustomStartDate(e.target.value)}
-              className="bg-surface-container-low text-on-surface px-2 py-1 rounded border border-surface-container font-code-data text-sm"
+              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-surface-container text-on-surface font-mono"
             />
-          </div>
-          <div className="flex items-center gap-2">
-            <label className="font-label-sm text-label-sm text-on-surface-variant">Hasta:</label>
+          </label>
+          <label className="flex items-center gap-2 text-on-surface-variant">
+            <span>Hasta</span>
             <input
               type="date"
               value={customEndDate}
               onChange={e => setCustomEndDate(e.target.value)}
-              className="bg-surface-container-low text-on-surface px-2 py-1 rounded border border-surface-container font-code-data text-sm"
+              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-surface-container text-on-surface font-mono"
             />
-          </div>
+          </label>
         </div>
       )}
 
-      {/* 2. Top Executive KPI Cards (Real Data Derived) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-space-md">
-        {/* KPI 1: Tonelaje Efectivo */}
-        <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between gap-space-sm">
-          <div className="flex items-center justify-between text-on-surface-variant">
-            <span className="font-label-sm text-label-sm uppercase tracking-wider font-semibold">
-              Tonelaje Efectivo
-            </span>
-            <span className="material-symbols-outlined text-base text-primary">fitness_center</span>
-          </div>
+      {/* ============================================================ */}
+      {/* 1. EVOLUCIÓN DE PESO CORPORAL (biometric_log)                */}
+      {/* ============================================================ */}
+      <section className="p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-surface-container pb-3">
           <div>
-            <div className="flex items-baseline gap-1">
-              <span className="font-metric-xl text-metric-xl text-on-surface font-bold">
-                {totalEffectiveTonnageKg.toLocaleString()}
-              </span>
-              <span className="font-label-md text-label-md text-on-surface-variant">kg</span>
-            </div>
-            <div className="flex items-center gap-1.5 mt-space-xs text-primary font-label-sm text-label-sm">
-              {periodComparison ? (
-                <>
-                  <span className="material-symbols-outlined text-sm">
-                    {periodComparison.tonnageDeltaKg >= 0 ? 'arrow_upward' : 'arrow_downward'}
-                  </span>
-                  <span className="font-semibold">
-                    {periodComparison.tonnageDeltaKg >= 0 ? `+${periodComparison.tonnageDeltaKg.toLocaleString()} kg` : `${periodComparison.tonnageDeltaKg.toLocaleString()} kg`}
-                  </span>
-                  <span className="text-on-surface-variant font-normal">vs período anterior</span>
-                </>
-              ) : (
-                <span className="text-on-surface-variant font-normal">Total en período seleccionado</span>
-              )}
-            </div>
-          </div>
-          <div className="text-xs text-on-surface-variant flex items-center justify-between pt-1 border-t border-surface-container/30">
-            <span>Series efectivas: <strong>{totalEffectiveSets}</strong></span>
-            <span>Calentamiento: <strong>{totalWarmupSets} excluidas</strong></span>
-          </div>
-        </div>
-
-        {/* KPI 2: Sesiones Completadas vs Abandonadas */}
-        <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between gap-space-sm">
-          <div className="flex items-center justify-between text-on-surface-variant">
-            <span className="font-label-sm text-label-sm uppercase tracking-wider font-semibold">
-              Sesiones & Adherencia
-            </span>
-            <span className="material-symbols-outlined text-base text-primary">event_available</span>
-          </div>
-          <div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="font-metric-xl text-metric-xl text-on-surface font-bold">
-                {completedSessionsCount}
-              </span>
-              <span className="font-label-md text-label-md text-on-surface-variant">completadas</span>
-              {abandonedSessionsCount > 0 && (
-                <span className="text-amber-700 font-label-sm text-label-sm font-medium">
-                  ({abandonedSessionsCount} canceladas)
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-1.5 mt-space-xs text-on-surface-variant font-label-sm text-label-sm">
-              <span className="material-symbols-outlined text-sm text-primary">timer</span>
-              <span>Promedio: <strong>{averageDurationMinutes} min</strong> por sesión</span>
-            </div>
-          </div>
-          <div className="w-full bg-surface-container rounded-full h-1.5 overflow-hidden">
-            <div
-              className="bg-primary h-full rounded-full transition-all"
-              style={{
-                width: `${completedSessionsCount + abandonedSessionsCount > 0 ? (completedSessionsCount / (completedSessionsCount + abandonedSessionsCount)) * 100 : 0}%`,
-              }}
-            />
-          </div>
-        </div>
-
-        {/* KPI 3: Proximidad al Fallo (RIR Medio) */}
-        <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between gap-space-sm">
-          <div className="flex items-center justify-between text-on-surface-variant">
-            <span className="font-label-sm text-label-sm uppercase tracking-wider font-semibold">
-              Intensidad & Esfuerzo (RIR)
-            </span>
-            <span className="material-symbols-outlined text-base text-primary">tune</span>
-          </div>
-          <div>
-            <div className="flex items-baseline gap-1">
-              <span className="font-metric-xl text-metric-xl text-on-surface font-bold">
-                {recoveryIndicators.averageEffectiveRir !== null ? recoveryIndicators.averageEffectiveRir : '—'}
-              </span>
-              <span className="font-label-md text-label-md text-on-surface-variant">RIR medio</span>
-            </div>
-            <div className="flex items-center gap-1.5 mt-space-xs font-label-sm text-label-sm text-on-surface-variant">
-              <span className="font-semibold text-primary">{recoveryIndicators.highIntensityPercentage}%</span>
-              <span>de series con RIR ≤ 2 (estímulo hipertrófico)</span>
-            </div>
-          </div>
-          <div className="text-xs text-on-surface-variant flex items-center justify-between pt-1 border-t border-surface-container/30">
-            <span>Reps totales: <strong>{totalReps}</strong></span>
-            <span>Densidad: <strong>{recoveryIndicators.sessionDensityKgPerMin ? `${recoveryIndicators.sessionDensityKgPerMin} kg/min` : 'N/D'}</strong></span>
-          </div>
-        </div>
-
-        {/* KPI 4: Ratio de Carga ACWR */}
-        <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between gap-space-sm">
-          <div className="flex items-center justify-between text-on-surface-variant">
-            <span className="font-label-sm text-label-sm uppercase tracking-wider font-semibold">
-              Ratio ACWR (Carga Externa)
-            </span>
-            <span className="material-symbols-outlined text-base text-primary">speed</span>
-          </div>
-          <div>
-            <div className="flex items-baseline gap-2">
-              <span className="font-metric-xl text-metric-xl text-on-surface font-bold">
-                {acwr.isCalculable && acwr.acwrTonnageRatio !== null ? acwr.acwrTonnageRatio : 'N/D'}
-              </span>
-              <span className={`px-2 py-0.5 rounded text-xs font-semibold ${acwr.statusBadgeColor}`}>
-                {acwr.statusLabel}
-              </span>
-            </div>
-            <div className="mt-space-xs font-label-sm text-label-sm text-on-surface-variant">
-              {acwr.isCalculable ? (
-                <span>Aguda 7d: <strong>{acwr.acuteTonnageKg.toLocaleString()} kg</strong> vs Crónica sem: <strong>{acwr.chronicWeeklyBaselineTonnageKg.toLocaleString()} kg</strong></span>
-              ) : (
-                <span className="text-xs text-on-surface-variant">{acwr.insufficiencyReason || 'Historial insuficiente (<35 días)'}</span>
-              )}
-            </div>
-          </div>
-          <div className="w-full bg-surface-container rounded-full h-1.5 overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all ${
-                acwr.status === 'high_spike'
-                  ? 'bg-amber-500'
-                  : acwr.status === 'optimal_progression'
-                  ? 'bg-primary'
-                  : 'bg-secondary'
-              }`}
-              style={{
-                width: `${acwr.isCalculable && acwr.acwrTonnageRatio !== null ? Math.min(100, (acwr.acwrTonnageRatio / 2.0) * 100) : 10}%`,
-              }}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Deep Dive: Panel ACWR y Monitoreo Indirecto de Carga */}
-      <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-xs border border-surface-container/50 flex flex-col gap-space-md">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-space-sm pb-space-sm border-b border-surface-container/30">
-          <div className="flex flex-col gap-0.5">
-            <div className="flex items-center gap-space-xs">
-              <span className="material-symbols-outlined text-primary text-xl">monitor_heart</span>
-              <h2 className="font-headline-md text-headline-md text-on-surface font-semibold tracking-tight">
-                Monitoreo de Carga Aguda y Crónica (ACWR) e Indicadores Indirectos
-              </h2>
-            </div>
-            <p className="font-body-md text-body-md text-on-surface-variant text-sm">
-              Metodología normalizada: Carga aguda (últimos 7 días) dividida por la línea base semanal de las 4 semanas previas (28 días). Ventana total de 35 días.
+            <h2 className="font-headline-sm text-base font-bold text-on-surface">
+              1. Evolución de Peso Corporal
+            </h2>
+            <p className="text-xs text-on-surface-variant mt-0.5">
+              Historial de mediciones guardadas desde Perfil del Atleta ·{' '}
+              <span className="tabular-nums">{weightEvolution.points.length} registros</span>
             </p>
           </div>
-          <span className="px-2.5 py-1 rounded bg-surface-container-low text-on-surface-variant font-code-data text-xs border border-surface-container/40">
-            Carga de Volumen Externo
-          </span>
+          <button
+            type="button"
+            onClick={() => navigate('perfil-atleta')}
+            className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer self-start sm:self-auto"
+          >
+            <span className="material-symbols-outlined text-[16px]">monitor_weight</span>
+            <span>Registrar medición</span>
+          </button>
         </div>
 
-        {/* ACWR Status Alert & Heuristic Gauge */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-md items-center">
-          <div className="lg:col-span-8 flex flex-col gap-space-sm">
-            <div className={`p-space-md rounded-xl border flex items-start gap-space-sm ${
-              acwr.status === 'optimal_progression'
-                ? 'bg-primary-fixed/30 border-primary/20 text-on-surface'
-                : acwr.status === 'elevated_load'
-                ? 'bg-amber-50 border-amber-200 text-amber-950'
-                : acwr.status === 'high_spike'
-                ? 'bg-amber-100 border-amber-300 text-amber-950'
-                : 'bg-surface-container-low border-surface-container text-on-surface'
-            }`}>
-              <span className="material-symbols-outlined text-xl text-primary shrink-0 mt-0.5">
-                {acwr.status === 'optimal_progression' ? 'check_circle' : acwr.status === 'insufficient_data' ? 'info' : 'warning'}
-              </span>
-              <div className="flex flex-col gap-1">
-                <span className="font-label-md text-label-md font-bold">
-                  {acwr.statusLabel}
-                </span>
-                <p className="font-body-md text-body-md text-sm">
-                  {acwr.feedbackMessage}
-                </p>
-                <span className="text-xs text-on-surface-variant/90 italic">
-                  {acwr.methodologyNote}
-                </span>
-              </div>
-            </div>
-
-            {/* Heuristic Scale Visual Bar */}
-            <div className="bg-surface-container-low p-space-md rounded-xl border border-surface-container/40 flex flex-col gap-space-xs">
-              <div className="flex justify-between items-center text-xs font-semibold text-on-surface-variant">
-                <span>Descarga (&lt;0.8)</span>
-                <span className="text-primary font-bold">Sweet-Spot Heurístico (0.8 - 1.3)</span>
-                <span>Incremento (1.3 - 1.5)</span>
-                <span className="text-amber-800">Pico (&gt;1.5)</span>
-              </div>
-              <div className="relative w-full h-4 bg-surface-container rounded-full overflow-hidden flex">
-                <div className="w-[40%] bg-secondary-fixed/50" title="Zona reducida / deload" />
-                <div className="w-[25%] bg-primary/70" title="Zona de sweet spot" />
-                <div className="w-[10%] bg-amber-200" title="Zona de incremento moderado" />
-                <div className="w-[25%] bg-amber-400" title="Pico de carga aguda" />
-              </div>
-              {acwr.isCalculable && acwr.acwrTonnageRatio !== null && (
-                <div className="text-right text-xs font-code-data text-on-surface font-semibold">
-                  Tu Ratio Actual: <strong>{acwr.acwrTonnageRatio}</strong>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Windows breakdown Card */}
-          <div className="lg:col-span-4 bg-surface-container-low p-space-md rounded-xl border border-surface-container/40 flex flex-col gap-space-xs">
-            <span className="font-label-sm text-label-sm uppercase tracking-wider text-on-surface font-bold">
-              Desglose de Ventanas
+        {/* Summary strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+            <span className="text-on-surface-variant block">Peso registrado actual</span>
+            <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
+              {weightEvolution.latestWeightKg !== null
+                ? `${weightEvolution.latestWeightKg.toFixed(1)} kg`
+                : hasBiometricsConfigured
+                  ? `${biometrics.weightKg.toFixed(1)} kg`
+                  : '—'}
             </span>
-            <div className="flex justify-between items-center py-1 border-b border-surface-container/30 text-xs">
-              <span className="text-on-surface-variant">Ventana Aguda (7d):</span>
-              <span className="font-code-data font-bold text-on-surface">{acwr.acuteTonnageKg.toLocaleString()} kg</span>
-            </div>
-            <div className="flex justify-between items-center py-1 border-b border-surface-container/30 text-xs">
-              <span className="text-on-surface-variant">Sesiones Agudas:</span>
-              <span className="font-code-data font-semibold text-on-surface">{acwr.acuteSessionsCount} sesiones</span>
-            </div>
-            <div className="flex justify-between items-center py-1 border-b border-surface-container/30 text-xs">
-              <span className="text-on-surface-variant">Línea Base Crónica (28d):</span>
-              <span className="font-code-data font-bold text-on-surface">{acwr.chronicTotalTonnageKg.toLocaleString()} kg total</span>
-            </div>
-            <div className="flex justify-between items-center py-1 border-b border-surface-container/30 text-xs">
-              <span className="text-on-surface-variant">Media Semanal Crónica:</span>
-              <span className="font-code-data font-bold text-primary">{acwr.chronicWeeklyBaselineTonnageKg.toLocaleString()} kg/sem</span>
-            </div>
-            <div className="flex justify-between items-center py-1 text-xs">
-              <span className="text-on-surface-variant">Historial Disponible:</span>
-              <span className="font-code-data font-semibold text-on-surface">{acwr.availableHistoryDays} días registrados</span>
-            </div>
+          </div>
+          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+            <span className="text-on-surface-variant block">Cambio acumulado</span>
+            <span
+              className={`text-lg font-bold tabular-nums mt-0.5 block ${
+                weightEvolution.totalDeltaKg === null
+                  ? 'text-on-surface-variant'
+                  : weightEvolution.totalDeltaKg <= 0
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-primary'
+              }`}
+            >
+              {weightEvolution.totalDeltaKg !== null
+                ? `${weightEvolution.totalDeltaKg > 0 ? '+' : ''}${weightEvolution.totalDeltaKg.toFixed(1)} kg`
+                : '—'}
+            </span>
+          </div>
+          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+            <span className="text-on-surface-variant block">Mínimo / Máximo</span>
+            <span className="text-sm font-bold text-on-surface tabular-nums mt-1 block">
+              {weightEvolution.minWeightKg !== null && weightEvolution.maxWeightKg !== null
+                ? `${weightEvolution.minWeightKg.toFixed(1)} – ${weightEvolution.maxWeightKg.toFixed(1)} kg`
+                : 'Sin rango'}
+            </span>
+          </div>
+          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+            <span className="text-on-surface-variant block">Última toma</span>
+            <span className="text-sm font-bold text-on-surface tabular-nums mt-1 block">
+              {activeWeightPoint ? formatShortDateEs(activeWeightPoint.date) : 'Sin registros'}
+            </span>
           </div>
         </div>
-      </div>
 
-      {/* 4. Evolución Semanal de Volumen & Frecuencia */}
-      <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-xs border border-surface-container/50 flex flex-col gap-space-md">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm pb-space-sm border-b border-surface-container/30">
-          <div className="flex flex-col gap-0.5">
-            <div className="flex items-center gap-space-xs">
-              <span className="material-symbols-outlined text-primary text-xl">bar_chart</span>
-              <h2 className="font-headline-md text-headline-md text-on-surface font-semibold tracking-tight">
-                Evolución Semanal de Volumen (Tonelaje Efectivo) y Frecuencia
-              </h2>
-            </div>
-            <p className="font-body-md text-body-md text-on-surface-variant text-sm">
-              Distribución de kilogramos efectivos levantados por semana y número de sesiones completadas.
+        {!weightEvolution.hasChartData ? (
+          <div className="py-10 px-4 rounded-xl border border-dashed border-outline-variant/50 bg-surface-container-lowest flex flex-col items-center justify-center text-center gap-2.5">
+            <span className="material-symbols-outlined text-3xl text-on-surface-variant/60">
+              timeline
+            </span>
+            <p className="text-sm font-semibold text-on-surface">
+              {weightEvolution.points.length === 1
+                ? `Tienes 1 medición registrada (${weightEvolution.points[0].weightKg.toFixed(1)} kg el ${formatShortDateEs(weightEvolution.points[0].date)})`
+                : 'Aún no hay mediciones históricas de peso'}
             </p>
-          </div>
-          <div className="flex items-center gap-2">
+            <p className="text-xs text-on-surface-variant max-w-md">
+              Registra 2 o más mediciones en Perfil del Atleta para ver tu curva real de evolución corporal.
+            </p>
             <button
               type="button"
-              onClick={() => setActiveTab('visual')}
-              className={`px-3 py-1.5 rounded-lg font-label-sm text-xs font-semibold transition-all ${
-                activeTab === 'visual'
-                  ? 'bg-primary text-on-primary shadow-xs'
-                  : 'bg-surface-container-low text-on-surface-variant hover:text-on-surface'
-              }`}
+              onClick={() => navigate('perfil-atleta')}
+              className="min-h-[40px] mt-1 px-4 py-2 rounded-lg bg-primary text-on-primary text-xs font-semibold cursor-pointer"
             >
-              Gráfico Visual
+              Ir a Perfil del Atleta
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('table')}
-              className={`px-3 py-1.5 rounded-lg font-label-sm text-xs font-semibold transition-all ${
-                activeTab === 'table'
-                  ? 'bg-primary text-on-primary shadow-xs'
-                  : 'bg-surface-container-low text-on-surface-variant hover:text-on-surface'
-              }`}
-            >
-              Tabla de Datos
-            </button>
-          </div>
-        </div>
-
-        {activeTab === 'visual' ? (
-          <div className="bg-surface-container-low p-space-lg rounded-xl flex flex-col gap-space-md border border-surface-container/40">
-            {/* Chart Legend */}
-            <div className="flex items-center justify-between flex-wrap gap-space-sm text-xs">
-              <div className="flex items-center gap-4">
-                <span className="flex items-center gap-1.5 font-semibold text-on-surface">
-                  <span className="h-3 w-3 bg-primary rounded-xs inline-block" />
-                  Tonelaje Efectivo Semanal (kg)
-                </span>
-                <span className="flex items-center gap-1.5 font-semibold text-on-surface">
-                  <span className="h-2 w-2 rounded-full bg-tertiary inline-block" />
-                  Sesiones Completadas
-                </span>
-              </div>
-              <span className="text-on-surface-variant font-code-data">
-                {weeklyBuckets.length} semanas analizadas
-              </span>
-            </div>
-
-            {/* SVG Interactive Chart */}
-            <div className="w-full h-64 relative">
-              <svg className="w-full h-full overflow-visible" preserveAspectRatio="none" viewBox="0 0 800 200">
-                {/* Horizontal reference grid */}
-                <line stroke="#bccac0" strokeDasharray="3 3" strokeOpacity="0.3" x1="0" x2="800" y1="20" y2="20" />
-                <line stroke="#bccac0" strokeDasharray="3 3" strokeOpacity="0.3" x1="0" x2="800" y1="70" y2="70" />
-                <line stroke="#bccac0" strokeDasharray="3 3" strokeOpacity="0.3" x1="0" x2="800" y1="120" y2="120" />
-                <line stroke="#bccac0" strokeDasharray="3 3" strokeOpacity="0.3" x1="0" x2="800" y1="170" y2="170" />
-
-                {/* Bars for Weekly Tonnage */}
-                {weeklyBuckets.map((b, idx) => {
-                  const numB = weeklyBuckets.length;
-                  const step = 800 / Math.max(numB, 1);
-                  const barWidth = Math.max(12, Math.min(36, step * 0.55));
-                  const x = idx * step + (step - barWidth) / 2;
-                  const height = maxWeeklyTonnage > 0 ? (b.effectiveTonnageKg / maxWeeklyTonnage) * 150 : 0;
-                  const y = 175 - height;
-
-                  return (
-                    <g key={b.weekStart} className="cursor-pointer" onClick={() => setSelectedWeeklyHover(idx)}>
-                      <rect
-                        x={x}
-                        y={y}
-                        width={barWidth}
-                        height={height}
-                        rx="3"
-                        className={`transition-all ${
-                          selectedWeeklyHover === idx
-                            ? 'fill-primary stroke-2 stroke-primary-fixed'
-                            : 'fill-primary/80 hover:fill-primary'
-                        }`}
-                      />
-                    </g>
-                  );
-                })}
-
-                {/* Polyline for Sessions Count */}
-                {weeklyBuckets.length > 1 && (
-                  <path
-                    d={weeklyBuckets.map((b, idx) => {
-                      const numB = weeklyBuckets.length;
-                      const step = 800 / Math.max(numB, 1);
-                      const x = idx * step + step / 2;
-                      const y = 175 - (b.completedSessions / maxWeeklySessions) * 140;
-                      return `${idx === 0 ? 'M' : 'L'} ${x} ${y}`;
-                    }).join(' ')}
-                    fill="none"
-                    stroke="#006194"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                  />
-                )}
-
-                {/* Circles for Sessions Count Points */}
-                {weeklyBuckets.map((b, idx) => {
-                  const numB = weeklyBuckets.length;
-                  const step = 800 / Math.max(numB, 1);
-                  const x = idx * step + step / 2;
-                  const y = 175 - (b.completedSessions / maxWeeklySessions) * 140;
-
-                  return (
-                    <circle
-                      key={`pt_${b.weekStart}`}
-                      cx={x}
-                      cy={y}
-                      r="4"
-                      className="fill-tertiary stroke-2 stroke-surface-container-lowest"
-                    />
-                  );
-                })}
-              </svg>
-
-              {/* X-Axis Labels */}
-              <div className="flex justify-between text-on-surface-variant font-code-data text-xs pt-2">
-                {weeklyBuckets.map((b, idx) => (
-                  <span
-                    key={`lbl_${b.weekStart}`}
-                    className={`truncate text-center ${
-                      selectedWeeklyHover === idx ? 'text-primary font-bold' : ''
-                    }`}
-                    style={{ width: `${100 / weeklyBuckets.length}%` }}
-                  >
-                    Sem {b.weekIndex}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            {/* Selected Week Hover Card Details */}
-            {selectedWeeklyHover !== null && weeklyBuckets[selectedWeeklyHover] && (
-              <div className="bg-surface-container-lowest p-space-sm rounded-lg border border-surface-container/60 flex items-center justify-between flex-wrap gap-space-sm animate-in fade-in duration-100">
-                <div className="flex items-center gap-space-sm">
-                  <span className="material-symbols-outlined text-primary text-base">calendar_view_week</span>
-                  <span className="font-label-md text-label-md font-bold text-on-surface">
-                    {weeklyBuckets[selectedWeeklyHover].label}
-                  </span>
-                </div>
-                <div className="flex items-center gap-space-md text-xs font-code-data">
-                  <span>Tonelaje: <strong className="text-primary">{weeklyBuckets[selectedWeeklyHover].effectiveTonnageKg.toLocaleString()} kg</strong></span>
-                  <span>Sesiones: <strong>{weeklyBuckets[selectedWeeklyHover].completedSessions}</strong></span>
-                  <span>Series: <strong>{weeklyBuckets[selectedWeeklyHover].effectiveSets}</strong></span>
-                  <span>RIR: <strong>{weeklyBuckets[selectedWeeklyHover].averageRir ?? 'N/D'}</strong></span>
-                </div>
-              </div>
-            )}
           </div>
         ) : (
-          /* Accessible Data Table Alternative */
-          <div className="overflow-x-auto">
+          <div className="flex flex-col gap-3">
+            <div className="w-full h-52 bg-surface-container-lowest rounded-xl border border-surface-container p-4 flex flex-col justify-between">
+              <svg
+                className="w-full h-36 overflow-visible"
+                preserveAspectRatio="none"
+                viewBox="0 0 600 120"
+              >
+                {[20, 60, 100].map(y => (
+                  <line
+                    key={y}
+                    x1="0"
+                    x2="600"
+                    y1={y}
+                    y2={y}
+                    stroke="currentColor"
+                    className="text-surface-container-highest"
+                    strokeDasharray="3 3"
+                    strokeWidth="1"
+                  />
+                ))}
+                {(() => {
+                  const pts = weightEvolution.points;
+                  const minW = (weightEvolution.minWeightKg ?? 0) - 0.5;
+                  const maxW = (weightEvolution.maxWeightKg ?? 100) + 0.5;
+                  const range = Math.max(1, maxW - minW);
+                  const coords = pts.map((p, idx) => {
+                    const x = pts.length > 1 ? (idx / (pts.length - 1)) * 580 + 10 : 300;
+                    const y = 104 - ((p.weightKg - minW) / range) * 86;
+                    return { x, y, p, idx };
+                  });
+                  const linePath = coords
+                    .map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x} ${c.y}`)
+                    .join(' ');
+                  const areaPath = `${linePath} L ${coords[coords.length - 1].x} 112 L ${coords[0].x} 112 Z`;
+
+                  return (
+                    <>
+                      <path d={areaPath} className="fill-primary/10" />
+                      <path
+                        d={linePath}
+                        fill="none"
+                        stroke="currentColor"
+                        className="text-primary"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      {coords.map(c => {
+                        const isSelected = activeWeightPoint?.id === c.p.id;
+                        return (
+                          <circle
+                            key={c.p.id}
+                            cx={c.x}
+                            cy={c.y}
+                            r={isSelected ? 6 : 4.5}
+                            onClick={() => setSelectedWeightIndex(c.idx)}
+                            className={`cursor-pointer transition-all ${
+                              isSelected
+                                ? 'fill-primary stroke-2 stroke-surface-container-lowest'
+                                : 'fill-surface-container-lowest stroke-2 stroke-primary hover:fill-primary'
+                            }`}
+                          />
+                        );
+                      })}
+                    </>
+                  );
+                })()}
+              </svg>
+
+              <div className="flex items-center justify-between text-[11px] font-mono text-on-surface-variant tabular-nums pt-1 border-t border-surface-container">
+                <span>{formatShortDateEs(weightEvolution.points[0].date)}</span>
+                {activeWeightPoint && (
+                  <span className="text-on-surface font-semibold">
+                    {formatShortDateEs(activeWeightPoint.date)} · {activeWeightPoint.weightKg.toFixed(1)} kg
+                    {typeof activeWeightPoint.bodyFatPct === 'number'
+                      ? ` · ${activeWeightPoint.bodyFatPct}% grasa`
+                      : ''}
+                    {activeWeightPoint.notes ? ` · ${activeWeightPoint.notes}` : ''}
+                  </span>
+                )}
+                <span>
+                  {formatShortDateEs(weightEvolution.points[weightEvolution.points.length - 1].date)}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* ============================================================ */}
+      {/* 2. PROGRESIÓN DE FUERZA Y VOLUMEN SEMANAL (workoutLogs)      */}
+      {/* ============================================================ */}
+      <section className="p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-surface-container pb-3">
+          <div>
+            <h2 className="font-headline-sm text-base font-bold text-on-surface">
+              2. Progresión de Fuerza y Volumen Semanal
+            </h2>
+            <p className="text-xs text-on-surface-variant mt-0.5">
+              Peso máximo levantado (kg), series efectivas semanales y tonelaje total en tus entrenamientos (calentamiento excluido)
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={selectedMuscle}
+              onChange={e => {
+                setSelectedMuscle(e.target.value as MuscleGroup | 'all');
+                setSelectedExerciseKey('auto');
+                setSelectedLiftPointIndex(null);
+              }}
+              aria-label="Filtrar por grupo muscular"
+              className="min-h-[38px] px-3 py-1.5 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden cursor-pointer"
+            >
+              {(Object.keys(MUSCLE_LABELS) as Array<MuscleGroup | 'all'>).map(mg => (
+                <option key={mg} value={mg}>
+                  {MUSCLE_LABELS[mg]}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={selectedLiftSummary?.canonicalId || 'auto'}
+              onChange={e => {
+                setSelectedExerciseKey(e.target.value);
+                setSelectedLiftPointIndex(null);
+              }}
+              aria-label="Seleccionar ejercicio"
+              disabled={availableExercises.length === 0}
+              className="min-h-[38px] px-3 py-1.5 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden cursor-pointer disabled:opacity-50 max-w-[230px]"
+            >
+              {availableExercises.length === 0 ? (
+                <option value="auto">Sin ejercicios registrados</option>
+              ) : (
+                availableExercises.map(ex => (
+                  <option key={ex.canonicalId} value={ex.canonicalId}>
+                    {ex.exerciseName} ({ex.historyPoints.length})
+                  </option>
+                ))
+              )}
+            </select>
+
+            <div className="flex items-center gap-1 p-1 bg-surface-container rounded-lg">
+              <button
+                type="button"
+                onClick={() => setStrengthViewMode('chart')}
+                className={`min-h-[32px] px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                  strengthViewMode === 'chart'
+                    ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                Gráficos
+              </button>
+              <button
+                type="button"
+                onClick={() => setStrengthViewMode('table')}
+                className={`min-h-[32px] px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                  strengthViewMode === 'table'
+                    ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                Tabla semanal
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Strength KPI Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+            <span className="text-on-surface-variant block">Volumen efectivo total</span>
+            <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
+              {totalEffectiveTonnageKg.toLocaleString('es-ES')} kg
+            </span>
+            <span className="text-[11px] text-on-surface-variant tabular-nums">
+              {totalWarmupSets} series calentamiento excluidas
+            </span>
+          </div>
+
+          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+            <span className="text-on-surface-variant block">Series efectivas / Sesiones</span>
+            <span className="text-lg font-bold text-primary tabular-nums mt-0.5 block">
+              {totalEffectiveSets} series · {completedSessionsCount} ses.
+            </span>
+            <span className="text-[11px] text-on-surface-variant tabular-nums">
+              RIR medio: {recoveryIndicators.averageEffectiveRir ?? '—'}
+            </span>
+          </div>
+
+          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+            <span className="text-on-surface-variant block">
+              Máx. levantado ({selectedLiftSummary ? selectedLiftSummary.exerciseName : 'Ejercicio'})
+            </span>
+            <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
+              {selectedLiftSummary && selectedLiftSummary.allTimeBestWeightKg > 0
+                ? `${selectedLiftSummary.allTimeBestWeightKg} kg × ${selectedLiftSummary.allTimeBestReps}`
+                : '—'}
+            </span>
+            <span className="text-[11px] text-on-surface-variant tabular-nums">
+              1RM est.: {selectedLiftSummary?.allTimeBest1RM ? `${selectedLiftSummary.allTimeBest1RM} kg` : '—'}
+            </span>
+          </div>
+
+          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+            <span className="text-on-surface-variant block">Carga Aguda/Crónica (ACWR)</span>
+            <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
+              {acwr.isCalculable && acwr.acwrTonnageRatio !== null ? acwr.acwrTonnageRatio : 'En curso'}
+            </span>
+            <span className="text-[11px] text-on-surface-variant truncate block">
+              {acwr.isCalculable ? acwr.statusLabel : `${acwr.availableHistoryDays}/35 días base`}
+            </span>
+          </div>
+        </div>
+
+        {/* Two Sub-Charts: Exercise Max Weight + Weekly Effective Volume & Sets */}
+        {strengthViewMode === 'chart' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Sub-chart A: Selected Exercise Max Weight & 1RM Progression */}
+            <div className="p-4 rounded-xl bg-surface-container-lowest border border-surface-container flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-on-surface truncate">
+                    {selectedLiftSummary
+                      ? `Carga máxima: ${selectedLiftSummary.exerciseName}`
+                      : 'Curva de carga máxima por ejercicio'}
+                  </h3>
+                  <p className="text-[11px] text-on-surface-variant">
+                    Peso máximo (kg) y 1RM estimado Epley por sesión
+                  </p>
+                </div>
+                {selectedLiftSummary && (
+                  <span className="text-[11px] font-mono text-on-surface-variant tabular-nums shrink-0">
+                    {selectedLiftSummary.historyPoints.length} sesiones
+                  </span>
+                )}
+              </div>
+
+              {!selectedLiftSummary || selectedLiftSummary.historyPoints.length < 2 ? (
+                <div className="py-10 px-4 rounded-lg border border-dashed border-outline-variant/50 flex flex-col items-center justify-center text-center gap-2">
+                  <span className="material-symbols-outlined text-2xl text-on-surface-variant/60">
+                    fitness_center
+                  </span>
+                  <p className="text-xs font-semibold text-on-surface">
+                    {selectedLiftSummary && selectedLiftSummary.historyPoints.length === 1
+                      ? `1 sesión registrada (${selectedLiftSummary.historyPoints[0].bestWeightKg} kg × ${selectedLiftSummary.historyPoints[0].bestReps})`
+                      : 'Sin sesiones suficientes para este ejercicio'}
+                  </p>
+                  <p className="text-[11px] text-on-surface-variant max-w-xs">
+                    Registra 2 o más sesiones completando series efectivas para ver tu curva de fuerza.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate('registro-de-entrenamiento')}
+                    className="min-h-[36px] mt-1 px-3.5 py-1.5 rounded-lg bg-primary text-on-primary text-xs font-semibold cursor-pointer"
+                  >
+                    Registrar entreno
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <svg
+                    className="w-full h-40 overflow-visible"
+                    preserveAspectRatio="none"
+                    viewBox="0 0 500 130"
+                  >
+                    {[20, 65, 110].map(y => (
+                      <line
+                        key={y}
+                        x1="0"
+                        x2="500"
+                        y1={y}
+                        y2={y}
+                        stroke="currentColor"
+                        className="text-surface-container"
+                        strokeDasharray="3 3"
+                      />
+                    ))}
+                    {(() => {
+                      const pts = selectedLiftSummary.historyPoints;
+                      const vals = pts.flatMap(p => [p.bestWeightKg, p.estimated1RM]);
+                      const minV = Math.max(0, Math.min(...vals) - 5);
+                      const maxV = Math.max(...vals) + 5;
+                      const range = Math.max(1, maxV - minV);
+
+                      const coords = pts.map((p, idx) => {
+                        const x = (idx / (pts.length - 1)) * 480 + 10;
+                        const yWeight = 112 - ((p.bestWeightKg - minV) / range) * 90;
+                        const y1rm = 112 - ((p.estimated1RM - minV) / range) * 90;
+                        return { x, yWeight, y1rm, p, idx };
+                      });
+
+                      const pathWeight = coords
+                        .map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x} ${c.yWeight}`)
+                        .join(' ');
+                      const path1rm = coords
+                        .map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x} ${c.y1rm}`)
+                        .join(' ');
+
+                      return (
+                        <>
+                          <path
+                            d={path1rm}
+                            fill="none"
+                            stroke="currentColor"
+                            className="text-secondary"
+                            strokeDasharray="4 3"
+                            strokeWidth="2"
+                          />
+                          <path
+                            d={pathWeight}
+                            fill="none"
+                            stroke="currentColor"
+                            className="text-primary"
+                            strokeWidth="2.5"
+                            strokeLinecap="round"
+                          />
+                          {coords.map(c => {
+                            const selected = activeLiftPoint?.workoutId === c.p.workoutId && activeLiftPoint?.date === c.p.date;
+                            return (
+                              <g key={`${c.p.date}_${c.idx}`}>
+                                <circle
+                                  cx={c.x}
+                                  cy={c.y1rm}
+                                  r={3}
+                                  className="fill-secondary"
+                                />
+                                <circle
+                                  cx={c.x}
+                                  cy={c.yWeight}
+                                  r={selected ? 5.5 : 4}
+                                  onClick={() => setSelectedLiftPointIndex(c.idx)}
+                                  className="fill-primary stroke-2 stroke-surface-container-lowest cursor-pointer"
+                                />
+                              </g>
+                            );
+                          })}
+                        </>
+                      );
+                    })()}
+                  </svg>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-2 border-t border-surface-container tabular-nums">
+                    <div className="flex items-center gap-3 text-on-surface-variant">
+                      <span>— Peso máx (kg)</span>
+                      <span className="text-secondary">--- 1RM est. (kg)</span>
+                    </div>
+                    {activeLiftPoint && (
+                      <span className="font-mono text-on-surface font-semibold">
+                        {formatShortDateEs(activeLiftPoint.date)}: {activeLiftPoint.bestWeightKg} kg ×{' '}
+                        {activeLiftPoint.bestReps} (1RM {activeLiftPoint.estimated1RM} kg)
+                      </span>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Sub-chart B: Weekly Effective Volume & Sets */}
+            <div className="p-4 rounded-xl bg-surface-container-lowest border border-surface-container flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-on-surface">
+                    Volumen y series efectivas semanales
+                  </h3>
+                  <p className="text-[11px] text-on-surface-variant">
+                    Tonelaje efectivo (kg) y series válidas por semana
+                  </p>
+                </div>
+                <span className="text-[11px] font-mono text-on-surface-variant tabular-nums">
+                  {weeklyBuckets.length} sem.
+                </span>
+              </div>
+
+              {!hasWeeklyStrengthData ? (
+                <div className="py-10 px-4 rounded-lg border border-dashed border-outline-variant/50 flex flex-col items-center justify-center text-center gap-2">
+                  <span className="material-symbols-outlined text-2xl text-on-surface-variant/60">
+                    bar_chart
+                  </span>
+                  <p className="text-xs font-semibold text-on-surface">
+                    Sin volumen registrado en este período
+                  </p>
+                  <p className="text-[11px] text-on-surface-variant max-w-xs">
+                    Completa sesiones de entrenamiento para graficar tus series efectivas semanales y el tonelaje acumulado.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate('registro-de-entrenamiento')}
+                    className="min-h-[36px] mt-1 px-3.5 py-1.5 rounded-lg bg-primary text-on-primary text-xs font-semibold cursor-pointer"
+                  >
+                    Iniciar entrenamiento
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="h-40 flex items-end justify-between gap-1.5 pt-2">
+                    {weeklyBuckets.map((b, idx) => {
+                      const heightPct =
+                        b.effectiveTonnageKg > 0
+                          ? Math.max(10, Math.round((b.effectiveTonnageKg / maxWeeklyTonnage) * 100))
+                          : 4;
+                      const isSel = selectedWeekIndex === idx;
+                      return (
+                        <button
+                          key={b.weekStart}
+                          type="button"
+                          onClick={() => setSelectedWeekIndex(idx)}
+                          title={`${b.label}: ${b.effectiveTonnageKg.toLocaleString('es-ES')} kg · ${b.effectiveSets} series`}
+                          className="flex-1 h-full flex flex-col items-center justify-end gap-1 group cursor-pointer"
+                        >
+                          <span className="text-[10px] font-mono text-on-surface-variant tabular-nums opacity-0 group-hover:opacity-100">
+                            {b.effectiveSets}s
+                          </span>
+                          <div
+                            className={`w-full max-w-[28px] rounded-t transition-colors ${
+                              b.effectiveTonnageKg <= 0
+                                ? 'bg-surface-container'
+                                : isSel
+                                  ? 'bg-primary ring-2 ring-primary/40'
+                                  : 'bg-primary/80 group-hover:bg-primary'
+                            }`}
+                            style={{ height: `${heightPct}%` }}
+                          />
+                          <span className="text-[10px] font-mono text-on-surface-variant tabular-nums">
+                            S{b.weekIndex}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-2 border-t border-surface-container tabular-nums">
+                    {activeWeekBucket ? (
+                      <>
+                        <span className="font-semibold text-on-surface">{activeWeekBucket.label}</span>
+                        <span className="font-mono text-primary font-semibold">
+                          {activeWeekBucket.effectiveTonnageKg.toLocaleString('es-ES')} kg ·{' '}
+                          {activeWeekBucket.effectiveSets} series · {activeWeekBucket.completedSessions} ses.
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-on-surface-variant">
+                          Pulsa una semana para inspeccionar series y tonelaje
+                        </span>
+                        <span className="font-mono text-on-surface">
+                          Pico semanal: {maxWeeklyTonnage.toLocaleString('es-ES')} kg ({maxWeeklySets} series máx.)
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="overflow-x-auto bg-surface-container-lowest rounded-xl border border-surface-container">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="bg-surface-container-low text-on-surface-variant font-label-sm uppercase tracking-wider">
-                  <th className="py-2.5 px-space-md rounded-l-lg">Semana</th>
-                  <th className="py-2.5 px-space-md">Rango Fechas</th>
-                  <th className="py-2.5 px-space-md text-right">Tonelaje Efectivo</th>
-                  <th className="py-2.5 px-space-md text-right">Sesiones</th>
-                  <th className="py-2.5 px-space-md text-right">Series Efectivas</th>
-                  <th className="py-2.5 px-space-md text-right">Repeticiones</th>
-                  <th className="py-2.5 px-space-md text-right">RIR Medio</th>
-                  <th className="py-2.5 px-space-md rounded-r-lg text-right">Días Entrenados</th>
+                <tr className="bg-surface-container/40 text-on-surface-variant font-semibold border-b border-surface-container">
+                  <th className="py-2.5 px-4">Semana</th>
+                  <th className="py-2.5 px-4">Rango</th>
+                  <th className="py-2.5 px-4 text-right">Volumen efectivo</th>
+                  <th className="py-2.5 px-4 text-right">Series efectivas</th>
+                  <th className="py-2.5 px-4 text-right">Sesiones</th>
+                  <th className="py-2.5 px-4 text-right">RIR medio</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-surface-container font-body-md text-on-surface">
+              <tbody className="divide-y divide-surface-container tabular-nums">
                 {weeklyBuckets.map(b => (
-                  <tr key={b.weekStart} className="hover:bg-surface-container-low transition-colors">
-                    <td className="py-2 px-space-md font-bold">Sem {b.weekIndex}</td>
-                    <td className="py-2 px-space-md font-code-data text-on-surface-variant">{b.weekStart} a {b.weekEnd}</td>
-                    <td className="py-2 px-space-md text-right font-code-data font-bold text-primary">{b.effectiveTonnageKg.toLocaleString()} kg</td>
-                    <td className="py-2 px-space-md text-right font-code-data">{b.completedSessions}</td>
-                    <td className="py-2 px-space-md text-right font-code-data">{b.effectiveSets}</td>
-                    <td className="py-2 px-space-md text-right font-code-data">{b.totalReps}</td>
-                    <td className="py-2 px-space-md text-right font-code-data">{b.averageRir ?? '—'}</td>
-                    <td className="py-2 px-space-md text-right font-code-data">{b.frequencyDays} d/sem</td>
+                  <tr key={b.weekStart} className="hover:bg-surface-container/30">
+                    <td className="py-2.5 px-4 font-semibold">Semana {b.weekIndex}</td>
+                    <td className="py-2.5 px-4 font-mono text-on-surface-variant">
+                      {b.weekStart} – {b.weekEnd}
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono font-bold text-primary">
+                      {b.effectiveTonnageKg.toLocaleString('es-ES')} kg
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono">{b.effectiveSets}</td>
+                    <td className="py-2.5 px-4 text-right font-mono">{b.completedSessions}</td>
+                    <td className="py-2.5 px-4 text-right font-mono">{b.averageRir ?? '—'}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-      </div>
 
-      {/* 5. Progresión de Fuerza en Levantamientos Principales (1RM Estimado) */}
-      <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-xs border border-surface-container/50 flex flex-col gap-space-lg">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-space-md pb-space-sm border-b border-surface-container/30">
-          <div className="flex flex-col gap-0.5">
-            <div className="flex items-center gap-space-xs">
-              <span className="material-symbols-outlined text-primary text-xl">insights</span>
-              <h2 className="font-headline-md text-headline-md text-on-surface font-semibold tracking-tight">
-                Progresión de Fuerza y 1RM Estimado (Fórmula de Epley)
-              </h2>
-            </div>
-            <p className="font-body-md text-body-md text-on-surface-variant text-sm">
-              Estimación de 1RM = Carga × (1 + Reps / 30). Las marcas se basan exclusivamente en series efectivas completadas.
+        {/* Quick Primary Lift Selection Bar */}
+        {Object.keys(exerciseProgressions).length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="text-on-surface-variant mr-1">Básicos con historial:</span>
+            {PRIMARY_COMPOUND_LIFTS.filter(l => exerciseProgressions[l.canonicalId]?.historyPoints.length).map(
+              lift => (
+                <button
+                  key={lift.canonicalId}
+                  type="button"
+                  onClick={() => {
+                    setSelectedExerciseKey(lift.canonicalId);
+                    setSelectedLiftPointIndex(null);
+                  }}
+                  className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                    selectedLiftSummary?.canonicalId === lift.canonicalId
+                      ? 'bg-primary text-on-primary border-primary'
+                      : 'bg-surface-container-lowest text-on-surface border-surface-container hover:bg-surface-container'
+                  }`}
+                >
+                  {lift.name}
+                </button>
+              )
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* ============================================================ */}
+      {/* 3. EVOLUCIÓN DE RUNNING & FONDOS (cardioSessions)            */}
+      {/* ============================================================ */}
+      <section className="p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-surface-container pb-3">
+          <div>
+            <h2 className="font-headline-sm text-base font-bold text-on-surface">
+              3. Evolución de Running &amp; Fondos
+            </h2>
+            <p className="text-xs text-on-surface-variant mt-0.5">
+              Distancia semanal acumulada (km) y ritmo medio ponderado (min/km) de tus sesiones de running
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => navigate('cardio-y-hiit')}
+            className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer self-start sm:self-auto"
+          >
+            <span className="material-symbols-outlined text-[16px]">directions_run</span>
+            <span>Registrar running</span>
+          </button>
+        </div>
 
-          {/* Exercise Selector Pills */}
-          <div className="flex items-center gap-space-xs bg-surface-container-low p-1 rounded-lg self-start flex-wrap border border-surface-container/40">
-            <button
-              onClick={() => setActiveLiftFilter('all')}
-              className={`px-space-sm py-1 rounded-md font-label-sm text-xs transition-all ${
-                activeLiftFilter === 'all'
-                  ? 'bg-surface-container-lowest text-on-surface shadow-xs font-semibold'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }`}
-              type="button"
-            >
-              Todos los Básicos
-            </button>
-            {PRIMARY_COMPOUND_LIFTS.map(lift => (
-              <button
-                key={lift.id}
-                onClick={() => setActiveLiftFilter(lift.id)}
-                className={`px-space-sm py-1 rounded-md font-label-sm text-xs transition-all ${
-                  activeLiftFilter === lift.id
-                    ? 'bg-surface-container-lowest text-on-surface shadow-xs font-semibold'
-                    : 'text-on-surface-variant hover:text-on-surface'
-                }`}
-                type="button"
-              >
-                {lift.name.split(' ')[0]} {lift.name.split(' ')[1] || ''}
-              </button>
-            ))}
+        {/* Running KPIs */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+            <span className="text-on-surface-variant block">Km esta semana</span>
+            <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
+              {runningAnalytics.currentWeekKm.toFixed(1)} km
+            </span>
+            <span className="text-[11px] text-on-surface-variant tabular-nums">
+              {runningAnalytics.currentWeekSessions} sesiones
+            </span>
+          </div>
+          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+            <span className="text-on-surface-variant block">Distancia total acumulada</span>
+            <span className="text-lg font-bold text-primary tabular-nums mt-0.5 block">
+              {runningAnalytics.totalDistanceKm.toFixed(1)} km
+            </span>
+            <span className="text-[11px] text-on-surface-variant tabular-nums">
+              {runningAnalytics.totalSessions} sesiones running
+            </span>
+          </div>
+          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+            <span className="text-on-surface-variant block">Ritmo medio global</span>
+            <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
+              {formatPaceMinPerKm(runningAnalytics.avgPaceSecPerKm)}
+            </span>
+          </div>
+          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+            <span className="text-on-surface-variant block">Fondo más largo</span>
+            <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
+              {runningAnalytics.longestRunKm > 0 ? `${runningAnalytics.longestRunKm.toFixed(1)} km` : '—'}
+            </span>
           </div>
         </div>
 
-        {/* 5 Primary Lift Cards Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-space-md">
-          {primaryLifts.map(lift => {
-            const summary = lift.summary;
-            const hasData = summary && summary.historyPoints.length > 0;
-            const best1RM = hasData ? summary.allTimeBest1RM : 0;
-            const bestWeight = hasData ? summary.allTimeBestWeightKg : 0;
-            const bestReps = hasData ? summary.allTimeBestReps : 0;
-            const bestRir = hasData ? summary.allTimeBestRir : null;
-            const changePct = summary?.net1RMChangePct !== undefined ? `${summary.net1RMChangePct >= 0 ? '+' : ''}${summary.net1RMChangePct}%` : '—';
-
-            return (
-              <div
-                key={lift.id}
-                onClick={() => setActiveLiftFilter(lift.id)}
-                className={`p-space-md rounded-xl flex flex-col justify-between gap-space-md transition-all cursor-pointer border ${
-                  activeLiftFilter === lift.id
-                    ? 'bg-surface-container ring-1 ring-primary border-primary'
-                    : 'bg-surface-container-low hover:bg-surface-container border-surface-container/40'
-                }`}
-              >
-                <div className="flex justify-between items-start">
-                  <div className="flex flex-col">
-                    <span className="font-label-sm text-xs uppercase tracking-wider text-on-surface-variant font-semibold">
-                      {lift.category.split('/')[0]}
+        {!runningAnalytics.hasChartData ? (
+          <div className="py-10 px-4 rounded-xl border border-dashed border-outline-variant/50 bg-surface-container-lowest flex flex-col items-center justify-center text-center gap-2.5">
+            <span className="material-symbols-outlined text-3xl text-on-surface-variant/60">
+              directions_run
+            </span>
+            <p className="text-sm font-semibold text-on-surface">
+              {runningAnalytics.totalSessions === 1
+                ? `1 sesión de running registrada (${runningAnalytics.totalDistanceKm.toFixed(1)} km · ${formatPaceMinPerKm(runningAnalytics.avgPaceSecPerKm)})`
+                : 'Sin sesiones de running registradas todavía'}
+            </p>
+            <p className="text-xs text-on-surface-variant max-w-md">
+              Registra 2 o más sesiones de running con distancia y tiempo para visualizar tu evolución semanal de kilómetros y ritmo medio.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate('cardio-y-hiit')}
+              className="min-h-[40px] mt-1 px-4 py-2 rounded-lg bg-primary text-on-primary text-xs font-semibold cursor-pointer"
+            >
+              Ir a Running &amp; Cardio
+            </button>
+          </div>
+        ) : (
+          <div className="p-4 rounded-xl bg-surface-container-lowest border border-surface-container flex flex-col gap-3">
+            <div className="h-44 flex items-end justify-between gap-2 pt-2">
+              {runningAnalytics.weeklyBuckets.map((b, idx) => {
+                const heightPct =
+                  b.distanceKm > 0
+                    ? Math.max(12, Math.round((b.distanceKm / maxRunningWeekKm) * 100))
+                    : 4;
+                const isSel = selectedRunWeekIndex === idx;
+                return (
+                  <button
+                    key={b.weekStart}
+                    type="button"
+                    onClick={() => setSelectedRunWeekIndex(idx)}
+                    title={`${b.labelFull}: ${b.distanceKm} km · ${formatPaceMinPerKm(b.avgPaceSecPerKm)}`}
+                    className="flex-1 h-full flex flex-col items-center justify-end gap-1 group cursor-pointer"
+                  >
+                    <span className="text-[10px] font-mono text-on-surface tabular-nums">
+                      {b.distanceKm > 0 ? `${b.distanceKm}k` : ''}
                     </span>
-                    <h3 className="font-headline-sm text-sm text-on-surface font-semibold line-clamp-1">
-                      {lift.name}
-                    </h3>
-                  </div>
-                  {hasData && (
-                    <span className="px-1.5 py-0.5 rounded bg-surface-container-lowest text-primary font-code-data text-xs font-bold shadow-xs">
-                      {changePct}
+                    <div
+                      className={`w-full max-w-[34px] rounded-t transition-colors ${
+                        b.distanceKm <= 0
+                          ? 'bg-surface-container'
+                          : isSel
+                            ? 'bg-tertiary ring-2 ring-tertiary/40'
+                            : 'bg-tertiary/80 group-hover:bg-tertiary'
+                      }`}
+                      style={{ height: `${heightPct}%` }}
+                    />
+                    <span className="text-[10px] font-mono text-on-surface-variant tabular-nums">
+                      {b.labelShort}
                     </span>
-                  )}
-                </div>
-
-                <div className="flex items-baseline gap-1.5">
-                  <span className="font-metric-xl text-xl text-on-surface font-bold">
-                    {best1RM > 0 ? best1RM : '—'}
-                  </span>
-                  <span className="font-label-md text-xs text-on-surface-variant">kg 1RM</span>
-                </div>
-
-                {/* Mini Sparkline */}
-                <div className="w-full h-8">
-                  {hasData && summary.historyPoints.length > 1 ? (
-                    <svg className="w-full h-full text-primary" fill="none" preserveAspectRatio="none" viewBox="0 0 100 24">
-                      <path
-                        d={summary.historyPoints.map((p, idx) => {
-                          const x = (idx / (summary.historyPoints.length - 1)) * 100;
-                          const min = Math.min(...summary.historyPoints.map(pt => pt.estimated1RM));
-                          const max = Math.max(...summary.historyPoints.map(pt => pt.estimated1RM));
-                          const range = max - min || 1;
-                          const y = 20 - ((p.estimated1RM - min) / range) * 16;
-                          return `${idx === 0 ? 'M' : 'L'} ${x} ${y}`;
-                        }).join(' ')}
-                        stroke="currentColor"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth="2"
-                      />
-                    </svg>
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-xs text-on-surface-variant/60 italic">
-                      {hasData ? '1 registro' : 'Sin registros'}
-                    </div>
-                  )}
-                </div>
-
-                <div className="pt-1 bg-surface-container-lowest/60 p-2 rounded-lg flex flex-col gap-0.5 border border-surface-container/30 text-xs">
-                  <span className="text-on-surface-variant font-medium">Mejor Serie:</span>
-                  <span className="font-code-data text-on-surface font-semibold truncate">
-                    {hasData ? `${bestWeight} kg × ${bestReps} reps ${bestRir !== null ? `@ RIR ${bestRir}` : ''}` : 'Pendiente de registrar'}
-                  </span>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Selected Lift Temporal Curve Detail */}
-        {selectedLiftSummary && selectedLiftSummary.historyPoints.length > 0 && (
-          <div className="bg-surface-container-low p-space-md rounded-xl flex flex-col gap-space-sm border border-surface-container/40">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <span className="font-label-md text-sm font-semibold text-on-surface flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-primary" />
-                Curva de 1RM Estimado: {selectedLiftSummary.exerciseName}
-              </span>
-              <span className="font-code-data text-xs text-on-surface-variant">
-                {selectedLiftSummary.historyPoints.length} sesiones registradas
-              </span>
+                    <span className="text-[10px] font-mono text-on-surface-variant/80 tabular-nums hidden sm:inline">
+                      {b.avgPaceSecPerKm
+                        ? `${Math.floor(b.avgPaceSecPerKm / 60)}:${String(b.avgPaceSecPerKm % 60).padStart(2, '0')}`
+                        : '—'}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="w-full h-44 relative">
-              <svg className="w-full h-full overflow-visible" preserveAspectRatio="none" viewBox="0 0 600 140">
-                <line stroke="#bccac0" strokeDasharray="3 3" strokeOpacity="0.3" x1="0" x2="600" y1="20" y2="20" />
-                <line stroke="#bccac0" strokeDasharray="3 3" strokeOpacity="0.3" x1="0" x2="600" y1="70" y2="70" />
-                <line stroke="#bccac0" strokeDasharray="3 3" strokeOpacity="0.3" x1="0" x2="600" y1="120" y2="120" />
-
-                {selectedLiftSummary.historyPoints.length > 1 ? (
-                  <path
-                    d={selectedLiftSummary.historyPoints.map((p, idx) => {
-                      const numP = selectedLiftSummary.historyPoints.length;
-                      const x = (idx / (numP - 1)) * 600;
-                      const min = Math.min(...selectedLiftSummary.historyPoints.map(pt => pt.estimated1RM));
-                      const max = Math.max(...selectedLiftSummary.historyPoints.map(pt => pt.estimated1RM));
-                      const range = max - min || 1;
-                      const y = 120 - ((p.estimated1RM - min) / range) * 90;
-                      return `${idx === 0 ? 'M' : 'L'} ${x} ${y}`;
-                    }).join(' ')}
-                    fill="none"
-                    stroke="#006948"
-                    strokeWidth="3"
-                  />
-                ) : null}
-
-                {selectedLiftSummary.historyPoints.map((p, idx) => {
-                  const numP = selectedLiftSummary.historyPoints.length;
-                  const x = numP > 1 ? (idx / (numP - 1)) * 600 : 300;
-                  const min = Math.min(...selectedLiftSummary.historyPoints.map(pt => pt.estimated1RM));
-                  const max = Math.max(...selectedLiftSummary.historyPoints.map(pt => pt.estimated1RM));
-                  const range = max - min || 1;
-                  const y = numP > 1 ? 120 - ((p.estimated1RM - min) / range) * 90 : 70;
-
-                  return (
-                    <g key={`pt_${p.date}_${idx}`}>
-                      <circle cx={x} cy={y} r="5" className="fill-primary stroke-2 stroke-surface-container-lowest" />
-                    </g>
-                  );
-                })}
-              </svg>
-
-              <div className="flex justify-between text-on-surface-variant font-code-data text-xs pt-1">
-                {selectedLiftSummary.historyPoints.map((p, idx) => (
-                  <span key={`date_${p.date}_${idx}`} className="truncate">
-                    {p.date.slice(5)}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-2 border-t border-surface-container tabular-nums">
+              {activeRunWeek ? (
+                <>
+                  <span className="font-semibold text-on-surface">{activeRunWeek.labelFull}</span>
+                  <span className="font-mono text-tertiary font-semibold">
+                    {activeRunWeek.distanceKm} km · {activeRunWeek.sessionsCount} sesiones · Ritmo{' '}
+                    {formatPaceMinPerKm(activeRunWeek.avgPaceSecPerKm)}
                   </span>
-                ))}
-              </div>
+                </>
+              ) : (
+                <>
+                  <span className="text-on-surface-variant">
+                    Barras: km semanales · Etiqueta inferior: ritmo medio (min/km)
+                  </span>
+                  <span className="font-mono text-on-surface">
+                    Rango ritmo: {formatPaceMinPerKm(paceBounds.min + 15)} –{' '}
+                    {formatPaceMinPerKm(paceBounds.max - 15)}
+                  </span>
+                </>
+              )}
             </div>
           </div>
         )}
-      </div>
+      </section>
 
-      {/* 6. Matriz de Récords Personales Reales */}
-      <div className="bg-surface-container-lowest rounded-xl p-space-lg shadow-xs border border-surface-container/50 flex flex-col gap-space-md">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm pb-1 border-b border-surface-container/40">
-          <div className="flex items-center gap-space-xs">
-            <span className="material-symbols-outlined text-primary text-xl">emoji_events</span>
-            <h2 className="font-headline-md text-headline-md text-on-surface font-semibold tracking-tight">
-              Hitos y Récords Personales Reales (1RM Epley)
+      {/* ============================================================ */}
+      {/* 4. ADHERENCIA NUTRICIONAL (Últimos 7 / 30 días)              */}
+      {/* ============================================================ */}
+      <section className="p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-surface-container pb-3">
+          <div>
+            <h2 className="font-headline-sm text-base font-bold text-on-surface">
+              4. Adherencia Nutricional Real
             </h2>
+            <p className="text-xs text-on-surface-variant mt-0.5">
+              Comparativa de calorías y proteína consumidas en Registro Diario frente a la meta de tu Protocolo Nutricional
+            </p>
           </div>
-          <span className="font-code-data text-code-data text-on-surface-variant text-xs">
-            Warmups estrictamente excluidos de los PRs
-          </span>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 p-1 bg-surface-container rounded-lg">
+              <button
+                type="button"
+                onClick={() => {
+                  setNutritionWindow(7);
+                  setSelectedNutritionDayIndex(null);
+                }}
+                className={`min-h-[34px] px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                  nutritionWindow === 7
+                    ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                7 días
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNutritionWindow(30);
+                  setSelectedNutritionDayIndex(null);
+                }}
+                className={`min-h-[34px] px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                  nutritionWindow === 30
+                    ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                30 días
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 bg-surface-container rounded-lg">
+              <button
+                type="button"
+                onClick={() => setNutritionMetric('calories')}
+                className={`min-h-[34px] px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                  nutritionMetric === 'calories'
+                    ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                Calorías (kcal)
+              </button>
+              <button
+                type="button"
+                onClick={() => setNutritionMetric('protein')}
+                className={`min-h-[34px] px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                  nutritionMetric === 'protein'
+                    ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                Proteína (g)
+              </button>
+            </div>
+          </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-surface-container-low text-on-surface-variant font-label-sm uppercase tracking-wider">
-                <th className="py-2.5 px-space-md rounded-l-lg">Fecha</th>
-                <th className="py-2.5 px-space-md">Ejercicio</th>
-                <th className="py-2.5 px-space-md text-right">Carga Lograda</th>
-                <th className="py-2.5 px-space-md text-right">Repeticiones</th>
-                <th className="py-2.5 px-space-md text-center">RIR Registrado</th>
-                <th className="py-2.5 px-space-md text-right">1RM Calculado</th>
-                <th className="py-2.5 px-space-md rounded-r-lg text-right">Sesión</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-surface-container font-body-md text-on-surface">
-              {Object.values(exerciseProgressions).length > 0 ? (
-                Object.values(exerciseProgressions).map(prog => (
-                  <tr key={prog.canonicalId} className="hover:bg-surface-container-low transition-colors">
-                    <td className="py-2.5 px-space-md font-code-data text-on-surface-variant">{prog.allTimeBestDate || '—'}</td>
-                    <td className="py-2.5 px-space-md font-semibold flex items-center gap-space-xs">
-                      <span className="h-2 w-2 rounded-full bg-primary" />
+        {/* Adherence KPIs */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+            <span className="text-on-surface-variant block">Días con registro</span>
+            <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
+              {nutritionAdherence.loggedDaysCount} / {nutritionAdherence.windowDays}
+            </span>
+            <span className="text-[11px] text-on-surface-variant tabular-nums">
+              {nutritionAdherence.targetCalories > 0
+                ? `${nutritionAdherence.daysOnCalorieTargetCount} días en rango (±15%)`
+                : 'Configura meta en Protocolo'}
+            </span>
+          </div>
+
+          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+            <span className="text-on-surface-variant block">Promedio calórico real</span>
+            <span className="text-lg font-bold text-primary tabular-nums mt-0.5 block">
+              {nutritionAdherence.loggedDaysCount > 0
+                ? `${nutritionAdherence.avgCalories.toLocaleString('es-ES')} kcal`
+                : '—'}
+            </span>
+            <span className="text-[11px] text-on-surface-variant tabular-nums">
+              Meta: {nutritionAdherence.targetCalories > 0 ? `${nutritionAdherence.targetCalories} kcal` : 'Pendiente'}
+              {nutritionAdherence.avgCalorieAdherencePct !== null
+                ? ` (${nutritionAdherence.avgCalorieAdherencePct}%)`
+                : ''}
+            </span>
+          </div>
+
+          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+            <span className="text-on-surface-variant block">Promedio proteico real</span>
+            <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
+              {nutritionAdherence.loggedDaysCount > 0 ? `${nutritionAdherence.avgProteinG} g` : '—'}
+            </span>
+            <span className="text-[11px] text-on-surface-variant tabular-nums">
+              Meta: {nutritionAdherence.targetProteinG > 0 ? `${nutritionAdherence.targetProteinG} g` : 'Pendiente'}
+              {nutritionAdherence.avgProteinAdherencePct !== null
+                ? ` (${nutritionAdherence.avgProteinAdherencePct}%)`
+                : ''}
+            </span>
+          </div>
+
+          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+            <span className="text-on-surface-variant block">Hidratación promedio</span>
+            <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
+              {nutritionAdherence.avgWaterLiters > 0
+                ? `${nutritionAdherence.avgWaterLiters.toFixed(2)} L`
+                : '0.00 L'}
+            </span>
+            <span className="text-[11px] text-on-surface-variant">En días activos del rango</span>
+          </div>
+        </div>
+
+        {!nutritionAdherence.hasChartData ? (
+          <div className="py-10 px-4 rounded-xl border border-dashed border-outline-variant/50 bg-surface-container-lowest flex flex-col items-center justify-center text-center gap-2.5">
+            <span className="material-symbols-outlined text-3xl text-on-surface-variant/60">
+              restaurant_menu
+            </span>
+            <p className="text-sm font-semibold text-on-surface">
+              {nutritionAdherence.loggedDaysCount === 1
+                ? 'Solo 1 día con registros en este período'
+                : `Sin registros alimentarios en los últimos ${nutritionAdherence.windowDays} días`}
+            </p>
+            <p className="text-xs text-on-surface-variant max-w-md">
+              Registra 2 o más días de comidas en Registro Diario para comparar tus calorías y proteína frente a tu meta diaria.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate('registro-diario')}
+              className="min-h-[40px] mt-1 px-4 py-2 rounded-lg bg-primary text-on-primary text-xs font-semibold cursor-pointer"
+            >
+              Ir a Registro Diario
+            </button>
+          </div>
+        ) : (
+          <div className="p-4 rounded-xl bg-surface-container-lowest border border-surface-container flex flex-col gap-3">
+            <div className="relative h-48 pt-4 flex items-end justify-between gap-1">
+              {/* Target reference line */}
+              {(nutritionMetric === 'calories'
+                ? nutritionAdherence.targetCalories
+                : nutritionAdherence.targetProteinG) > 0 && (
+                <div
+                  className="absolute left-0 right-0 border-t border-dashed border-primary/70 pointer-events-none z-0 flex justify-end"
+                  style={{
+                    bottom: `${Math.min(
+                      96,
+                      Math.max(
+                        8,
+                        Math.round(
+                          ((nutritionMetric === 'calories'
+                            ? nutritionAdherence.targetCalories
+                            : nutritionAdherence.targetProteinG) /
+                            maxNutritionChartVal) *
+                            100
+                        )
+                      )
+                    )}%`,
+                  }}
+                >
+                  <span className="text-[10px] font-mono text-primary bg-surface-container-lowest px-1 -mt-2.5 tabular-nums">
+                    Meta:{' '}
+                    {nutritionMetric === 'calories'
+                      ? `${nutritionAdherence.targetCalories} kcal`
+                      : `${nutritionAdherence.targetProteinG} g`}
+                  </span>
+                </div>
+              )}
+
+              {nutritionAdherence.days.map((d, idx) => {
+                const value = nutritionMetric === 'calories' ? d.calories : d.protein;
+                const heightPct = d.hasData
+                  ? Math.max(8, Math.min(100, Math.round((value / maxNutritionChartVal) * 100)))
+                  : 4;
+                const isSel = activeNutritionDay?.dateStr === d.dateStr;
+
+                return (
+                  <button
+                    key={d.dateStr}
+                    type="button"
+                    onClick={() => setSelectedNutritionDayIndex(idx)}
+                    title={
+                      d.hasData
+                        ? `${d.dateStr}: ${d.calories} kcal · ${d.protein}g P · ${d.waterLiters} L`
+                        : `${d.dateStr}: Sin registro`
+                    }
+                    className="flex-1 h-full flex flex-col items-center justify-end gap-1 z-10 cursor-pointer group"
+                  >
+                    <div
+                      className={`w-full max-w-[24px] rounded-t transition-colors ${
+                        !d.hasData
+                          ? 'bg-surface-container'
+                          : isSel
+                            ? 'bg-primary ring-2 ring-primary/40'
+                            : nutritionMetric === 'calories'
+                              ? 'bg-primary/80 group-hover:bg-primary'
+                              : 'bg-secondary/85 group-hover:bg-secondary'
+                      }`}
+                      style={{ height: `${heightPct}%` }}
+                    />
+                    {(nutritionWindow === 7 || idx % 5 === 0 || idx === nutritionAdherence.days.length - 1) && (
+                      <span className="text-[10px] font-mono text-on-surface-variant tabular-nums">
+                        {d.labelShort}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-2 border-t border-surface-container tabular-nums">
+              {activeNutritionDay ? (
+                activeNutritionDay.hasData ? (
+                  <>
+                    <span className="font-semibold text-on-surface">
+                      {formatShortDateEs(activeNutritionDay.dateStr)} · {activeNutritionDay.mealCount} comidas
+                    </span>
+                    <span className="font-mono text-on-surface font-semibold">
+                      {activeNutritionDay.calories} kcal · P {activeNutritionDay.protein}g · C{' '}
+                      {activeNutritionDay.carbs}g · G {activeNutritionDay.fats}g ·{' '}
+                      {activeNutritionDay.waterLiters.toFixed(2)} L agua
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-on-surface-variant">
+                    {formatShortDateEs(activeNutritionDay.dateStr)}: Sin registro (excluido del promedio para no sesgar a cero)
+                  </span>
+                )
+              ) : (
+                <span className="text-on-surface-variant">
+                  Pulsa un día para inspeccionar calorías, proteína y agua registrada
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* ============================================================ */}
+      {/* 5. RÉCORDS PERSONALES REALES (1RM Epley)                     */}
+      {/* ============================================================ */}
+      <section className="p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-surface-container pb-3">
+          <div>
+            <h2 className="font-headline-sm text-base font-bold text-on-surface">
+              Récords Personales Verificados (1RM Epley)
+            </h2>
+            <p className="text-xs text-on-surface-variant mt-0.5">
+              Series efectivas históricas · series de calentamiento excluidas
+            </p>
+          </div>
+        </div>
+
+        {Object.values(exerciseProgressions).length === 0 ? (
+          <p className="text-xs text-on-surface-variant py-6 text-center">
+            Sin récords registrados en este período. Completa un entrenamiento para registrar tus marcas personales.
+          </p>
+        ) : (
+          <div className="overflow-x-auto bg-surface-container-lowest rounded-xl border border-surface-container">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-surface-container/40 text-on-surface-variant font-semibold border-b border-surface-container">
+                  <th className="py-2.5 px-4">Fecha</th>
+                  <th className="py-2.5 px-4">Ejercicio</th>
+                  <th className="py-2.5 px-4 text-right">Carga lograda</th>
+                  <th className="py-2.5 px-4 text-right">Reps</th>
+                  <th className="py-2.5 px-4 text-center">RIR</th>
+                  <th className="py-2.5 px-4 text-right">1RM est.</th>
+                  <th className="py-2.5 px-4 text-right">Sesiones</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-surface-container tabular-nums">
+                {Object.values(exerciseProgressions).map(prog => (
+                  <tr key={prog.canonicalId} className="hover:bg-surface-container/30">
+                    <td className="py-2.5 px-4 font-mono text-on-surface-variant">
+                      {prog.allTimeBestDate || '—'}
+                    </td>
+                    <td className="py-2.5 px-4 font-semibold text-on-surface">
                       {prog.exerciseName}
                     </td>
-                    <td className="py-2.5 px-space-md text-right font-code-data font-bold">{prog.allTimeBestWeightKg} kg</td>
-                    <td className="py-2.5 px-space-md text-right font-code-data">{prog.allTimeBestReps} reps</td>
-                    <td className="py-2.5 px-space-md text-center">
-                      <span className="px-2 py-0.5 rounded-full bg-surface-container text-on-surface font-code-data text-xs font-medium">
-                        {prog.allTimeBestRir !== null ? `RIR ${prog.allTimeBestRir}` : 'RIR N/D'}
-                      </span>
+                    <td className="py-2.5 px-4 text-right font-mono font-bold">
+                      {prog.allTimeBestWeightKg} kg
                     </td>
-                    <td className="py-2.5 px-space-md text-right font-code-data font-semibold text-primary">{prog.allTimeBest1RM} kg</td>
-                    <td className="py-2.5 px-space-md text-right font-code-data text-on-surface-variant">{prog.totalSessions} sesiones</td>
+                    <td className="py-2.5 px-4 text-right font-mono">{prog.allTimeBestReps}</td>
+                    <td className="py-2.5 px-4 text-center font-mono text-on-surface-variant">
+                      {prog.allTimeBestRir !== null ? `RIR ${prog.allTimeBestRir}` : '—'}
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono font-semibold text-primary">
+                      {prog.allTimeBest1RM} kg
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono text-on-surface-variant">
+                      {prog.totalSessions}
+                    </td>
                   </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan={7} className="py-6 text-center text-on-surface-variant italic">
-                    Sin registros suficientes en este período. Realiza un entrenamiento para registrar tus récords personales.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
-      {/* MODAL DE EXPORTACIÓN PROFESIONAL PDF / CSV (Incremento 6E) */}
       <ExportWorkoutModal
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
         executedWorkouts={executedWorkoutsHistory}
         workoutHistory={workoutHistory}
-        userName={currentUser?.name || 'Atleta Vigor'}
+        userName={currentUser?.name || 'Atleta VigorCore'}
         initialPeriod={selectedPeriod}
         onShowToast={showToast}
       />
