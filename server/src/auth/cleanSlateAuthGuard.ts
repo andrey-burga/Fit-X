@@ -35,6 +35,7 @@ import {
 } from '../sdk/catalystSdkStubs.js';
 import {
   KeyBuilders,
+  type AuditLogItem,
   type AuthoritativeActor,
   type SessionRecordItem,
   type UserAccountItem,
@@ -1894,12 +1895,42 @@ export class CleanSlateAuthGuard {
     return { revoked: true, sid: targetSid, ownerUserId: existing.ownerUserId };
   }
 
+  private async recordSecurityAuditEvent(entry: {
+    action: string;
+    actorUid: string;
+    actorRole: UserRole | 'system';
+    actorEmail: string;
+    targetUid: string;
+    targetEmail?: string;
+    reason?: string;
+    changes?: Record<string, unknown>;
+  }): Promise<void> {
+    try {
+      const nowMs = this.sessionTokens.getNowSec() * 1000;
+      const nowIso = new Date(nowMs).toISOString();
+      const eventId = `aud_${nowMs}_${crypto.randomBytes(4).toString('hex')}`;
+      const item: AuditLogItem = {
+        pk: KeyBuilders.auditPk(nowIso),
+        sk: KeyBuilders.auditSk(nowMs, eventId),
+        auditPeriodBucket: KeyBuilders.auditPeriodBucket(nowIso),
+        globalChronologyKey: `${nowIso}#${eventId}`,
+        eventId,
+        timestamp: nowIso,
+        ...entry,
+      };
+      await this.db.insertItem('AuditLogs', item);
+    } catch {
+      // Security audit logging is best-effort for auth lifecycle operations
+    }
+  }
+
   /**
    * Revokes ALL sessions of a user globally by incrementing `Users.sessionEpoch`.
    */
   async revokeAllUserSessionsGlobally(
     actor: AuthoritativeActor,
-    targetUid: string
+    targetUid: string,
+    reason?: string
   ): Promise<{ revokedAll: boolean; targetUid: string; newSessionEpoch: number }> {
     const isSelf = targetUid === actor.catalystUserId;
     const isAdmin = actor.role === 'admin' || actor.role === 'superadmin';
@@ -1929,6 +1960,20 @@ export class CleanSlateAuthGuard {
     if (!upd.updated || upd.status !== 'Success') {
       throw new AuthGuardError(409, 'GLOBAL_REVOKE_CONFLICT', 'Conflicto concurrente al incrementar sessionEpoch.');
     }
+
+    await this.recordSecurityAuditEvent({
+      action: 'sessions_revoked',
+      actorUid: actor.catalystUserId,
+      actorRole: actor.role,
+      actorEmail: actor.email,
+      targetUid,
+      targetEmail: targetUser.email,
+      reason: reason || (isSelf ? 'Cierre global de sesiones por el usuario' : 'Revocación forzada de sesiones desde panel administrativo'),
+      changes: {
+        before: { sessionEpoch: targetUser.sessionEpoch },
+        after: { sessionEpoch: nextEpoch },
+      },
+    });
 
     return { revokedAll: true, targetUid, newSessionEpoch: nextEpoch };
   }
@@ -2014,6 +2059,15 @@ export class CleanSlateAuthGuard {
       isConfirmed: actor.isConfirmed,
     };
     const issued = await this.issueSignedSession(updatedActor);
+    await this.recordSecurityAuditEvent({
+      action: 'password_changed',
+      actorUid: updatedUser.uid,
+      actorRole: updatedUser.role,
+      actorEmail: updatedUser.email,
+      targetUid: updatedUser.uid,
+      targetEmail: updatedUser.email,
+      reason: 'Cambio de contraseña verificado con scrypt',
+    });
     return {
       actor: {
         ...updatedActor,
@@ -2057,6 +2111,15 @@ export class CleanSlateAuthGuard {
       );
     }
     const issued = await this.issueSignedSession(actor);
+    await this.recordSecurityAuditEvent({
+      action: 'user_login',
+      actorUid: actor.catalystUserId,
+      actorRole: actor.role,
+      actorEmail: actor.email,
+      targetUid: actor.catalystUserId,
+      targetEmail: actor.email,
+      reason: 'Inicio de sesión con credenciales verificadas',
+    });
     const hydratedActor: AuthoritativeActor = {
       ...actor,
       sessionId: issued.sid,

@@ -2,50 +2,113 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * VigorCore — AdminUsersView (Increment 7D)
- * Enterprise-grade SaaS Administrative Console for User Management, RBAC,
- * Invitations, Account Suspension, and Append-Only Audit Logging.
+ * VigorCore — AdminUsersView
+ * SaaS Administrative Command Center backed by Neon PostgreSQL:
+ * global platform telemetry, user directory & inspector, cryptographic invitations,
+ * RBAC governance, session revocation, and localized security audit logs with safe CSV export.
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
+import type { AdminInvitationModel } from '../api/contracts/cleanSlateModels';
 import {
-  AdminUserSummary,
-  AdminPlatformStats,
-  AdminUserDirectoryFilter,
-  UserRole,
   AccountAccessStatus,
   AdminAuditLog,
+  AdminAuditQuickFilter,
+  AdminPlatformOverview,
+  AdminUserEntityCounts,
+  AdminUserSummary,
+  UserRole,
 } from '../types/admin';
 import {
-  fetchAdminUserDirectory,
-  fetchAdminUserDetail,
   createInvitation,
+  fetchAdminInvitations,
+  fetchAdminPlatformOverview,
+  fetchAdminUserDetail,
+  fetchAdminUserDirectory,
+  fetchAuditLogs,
+  requestUserPasswordReset,
   revokeInvitation,
+  revokeUserSessions,
   updateUserRole,
   updateUserStatus,
-  requestUserPasswordReset,
-  fetchAuditLogs,
 } from '../services/adminUserService';
+import { UserInspectorModal } from '../components/modals/UserInspectorModal';
+import {
+  downloadAdminCsv,
+  formatDateTimeEs,
+  formatRoleLabel,
+  matchesAuditQuickFilter,
+  translateAuditLog,
+} from '../utils/adminAuditFormat';
+
+type AdminTab = 'users' | 'invitations' | 'audit';
+
+const EMPTY_OVERVIEW: AdminPlatformOverview = {
+  totalUsers: 0,
+  activeUsers: 0,
+  activeUsers7d: 0,
+  suspendedUsers: 0,
+  superadmins: 0,
+  admins: 0,
+  pendingVerificationUsers: 0,
+  pendingInvitations: 0,
+  recentSignups30d: 0,
+  totalWorkouts: 0,
+  totalCardioSessions: 0,
+  totalDailyLogs: 0,
+  totalMealLogs: 0,
+  totalNutritionLogs: 0,
+};
+
+const INVITE_STATUS_LABELS: Record<AdminInvitationModel['status'], string> = {
+  pending: 'Pendiente',
+  redeeming: 'En proceso',
+  redeemed: 'Canjeada',
+  revoked: 'Revocada',
+  expired: 'Expirada',
+};
+
+function getAccountStatusLabel(status: AccountAccessStatus): string {
+  if (status === 'suspended') return 'Suspendida';
+  if (status === 'pending_verification' || status === 'pending' || status === 'pending_invitation') {
+    return 'Pendiente';
+  }
+  return 'Activa';
+}
+
+function getAccountStatusClass(status: AccountAccessStatus): string {
+  if (status === 'suspended') return 'text-error font-semibold';
+  if (status === 'pending_verification' || status === 'pending' || status === 'pending_invitation') {
+    return 'text-amber-600 dark:text-amber-400 font-semibold';
+  }
+  return 'text-emerald-600 dark:text-emerald-400 font-semibold';
+}
+
+function getInviteStatusClass(status: AdminInvitationModel['status']): string {
+  if (status === 'redeemed') return 'text-emerald-600 dark:text-emerald-400 font-semibold';
+  if (status === 'revoked' || status === 'expired') return 'text-error font-semibold';
+  return 'text-primary font-semibold';
+}
 
 export const AdminUsersView: React.FC = () => {
   const { currentUserRole, currentUser, showToast } = useApp();
+  const isSuperadmin = currentUserRole === 'superadmin';
 
-  // State
-  const [loading, setLoading] = useState<boolean>(true);
+  // Active tab
+  const [activeTab, setActiveTab] = useState<AdminTab>('users');
+
+  // Overview telemetry
+  const [overview, setOverview] = useState<AdminPlatformOverview>(EMPTY_OVERVIEW);
+  const [overviewLoading, setOverviewLoading] = useState<boolean>(true);
+
+  // User Directory state
+  const [loadingUsers, setLoadingUsers] = useState<boolean>(true);
   const [users, setUsers] = useState<AdminUserSummary[]>([]);
-  const [stats, setStats] = useState<AdminPlatformStats>({
-    totalUsers: 0,
-    activeUsers: 0,
-    suspendedUsers: 0,
-    pendingVerificationUsers: 0,
-    pendingInvitations: 0,
-    recentSignups30d: 0,
-  });
   const [totalPages, setTotalPages] = useState<number>(1);
   const [totalCount, setTotalCount] = useState<number>(0);
 
-  // Filters
+  // Directory filters
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedRole, setSelectedRole] = useState<UserRole | 'all'>('all');
   const [selectedStatus, setSelectedStatus] = useState<AccountAccessStatus | 'all'>('all');
@@ -54,30 +117,54 @@ export const AdminUsersView: React.FC = () => {
   const [sortBy, setSortBy] = useState<'createdAt' | 'lastSignInAt' | 'displayName' | 'email'>('createdAt');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
-  // Modals & Panels
-  const [selectedUserUid, setSelectedUserUid] = useState<string | null>(null);
+  // Invitations state
+  const [invitations, setInvitations] = useState<AdminInvitationModel[]>([]);
+  const [loadingInvitations, setLoadingInvitations] = useState<boolean>(false);
+  const [inviteStatusFilter, setInviteStatusFilter] = useState<AdminInvitationModel['status'] | 'all'>('all');
+
+  // Audit log state
+  const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
+  const [loadingAudit, setLoadingAudit] = useState<boolean>(false);
+  const [auditQuickFilter, setAuditQuickFilter] = useState<AdminAuditQuickFilter>('all');
+  const [auditSearch, setAuditSearch] = useState<string>('');
+
+  // Inspector drawer state
+  const [isInspectorOpen, setIsInspectorOpen] = useState<boolean>(false);
+  const [isInspectorLoading, setIsInspectorLoading] = useState<boolean>(false);
   const [detailUser, setDetailUser] = useState<AdminUserSummary | null>(null);
+  const [detailEntityCounts, setDetailEntityCounts] = useState<AdminUserEntityCounts | null>(null);
   const [detailLogs, setDetailLogs] = useState<AdminAuditLog[]>([]);
-  const [isDetailDrawerOpen, setIsDetailDrawerOpen] = useState<boolean>(false);
+
+  // Action Modals
   const [isInviteModalOpen, setIsInviteModalOpen] = useState<boolean>(false);
   const [isStatusModalOpen, setIsStatusModalOpen] = useState<boolean>(false);
   const [isRoleModalOpen, setIsRoleModalOpen] = useState<boolean>(false);
-  const [isAuditDrawerOpen, setIsAuditDrawerOpen] = useState<boolean>(false);
-  const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
+  const [revokeTargetInv, setRevokeTargetInv] = useState<AdminInvitationModel | null>(null);
 
-  // Action Form States
+  // Form states
   const [inviteEmail, setInviteEmail] = useState<string>('');
   const [inviteRole, setInviteRole] = useState<'athlete' | 'admin'>('athlete');
   const [generatedInviteLink, setGeneratedInviteLink] = useState<string | null>(null);
+  const [inviteCopied, setInviteCopied] = useState<boolean>(false);
   const [actionReason, setActionReason] = useState<string>('');
+  const [revokeReason, setRevokeReason] = useState<string>('');
   const [newTargetRole, setNewTargetRole] = useState<UserRole>('athlete');
   const [isActionSubmitting, setIsActionSubmitting] = useState<boolean>(false);
 
-  const isSuperadmin = currentUserRole === 'superadmin';
+  const loadOverview = useCallback(async () => {
+    setOverviewLoading(true);
+    try {
+      const data = await fetchAdminPlatformOverview();
+      setOverview(data);
+    } catch (err: any) {
+      showToast(err.message || 'Error al cargar métricas globales', 'warning');
+    } finally {
+      setOverviewLoading(false);
+    }
+  }, [showToast]);
 
-  // Load Directory
-  const loadDirectory = async () => {
-    setLoading(true);
+  const loadDirectory = useCallback(async () => {
+    setLoadingUsers(true);
     try {
       const res = await fetchAdminUserDirectory({
         searchQuery,
@@ -90,46 +177,89 @@ export const AdminUsersView: React.FC = () => {
         sortOrder,
       });
       setUsers(res.users);
-      setStats(res.stats);
       setTotalPages(res.totalPages);
       setTotalCount(res.totalCount);
     } catch (err: any) {
       showToast(err.message || 'Error al cargar directorio de usuarios', 'warning');
     } finally {
-      setLoading(false);
+      setLoadingUsers(false);
     }
-  };
+  }, [searchQuery, selectedRole, selectedStatus, selectedVerified, page, sortBy, sortOrder, showToast]);
+
+  const loadInvitations = useCallback(async () => {
+    setLoadingInvitations(true);
+    try {
+      const items = await fetchAdminInvitations({
+        status: inviteStatusFilter,
+        limit: 100,
+      });
+      setInvitations(items);
+    } catch (err: any) {
+      showToast(err.message || 'Error al cargar invitaciones', 'warning');
+    } finally {
+      setLoadingInvitations(false);
+    }
+  }, [inviteStatusFilter, showToast]);
+
+  const loadAuditLogs = useCallback(async () => {
+    setLoadingAudit(true);
+    try {
+      const res = await fetchAuditLogs({ pageSize: 100 });
+      setAuditLogs(res.logs);
+    } catch (err: any) {
+      showToast(err.message || 'Error al cargar eventos de auditoría', 'warning');
+    } finally {
+      setLoadingAudit(false);
+    }
+  }, [showToast]);
 
   useEffect(() => {
-    loadDirectory();
-  }, [searchQuery, selectedRole, selectedStatus, selectedVerified, page, sortBy, sortOrder]);
+    void loadOverview();
+  }, [loadOverview]);
 
-  // Open User Detail
-  const handleOpenDetail = async (uid: string) => {
-    setSelectedUserUid(uid);
-    setIsDetailDrawerOpen(true);
+  useEffect(() => {
+    void loadDirectory();
+  }, [loadDirectory]);
+
+  useEffect(() => {
+    if (activeTab === 'invitations') {
+      void loadInvitations();
+    } else if (activeTab === 'audit') {
+      void loadAuditLogs();
+    }
+  }, [activeTab, loadInvitations, loadAuditLogs]);
+
+  const handleOpenInspector = async (uid: string) => {
+    setIsInspectorOpen(true);
+    setIsInspectorLoading(true);
     try {
       const res = await fetchAdminUserDetail(uid);
       setDetailUser(res.user);
+      setDetailEntityCounts(res.entityCounts);
       setDetailLogs(res.recentLogs);
     } catch (err: any) {
-      showToast(err.message || 'Error al cargar detalles del usuario', 'warning');
+      showToast(err.message || 'Error al cargar ficha del usuario', 'warning');
+      setIsInspectorOpen(false);
+    } finally {
+      setIsInspectorLoading(false);
     }
   };
 
-  // Handle Invitation Creation
   const handleCreateInvitation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inviteEmail || !inviteEmail.includes('@')) {
-      showToast('Por favor ingrese un correo electrónico válido', 'warning');
+      showToast('Ingrese un correo electrónico válido.', 'warning');
       return;
     }
     setIsActionSubmitting(true);
     try {
-      const res = await createInvitation(inviteEmail, inviteRole);
+      const res = await createInvitation(inviteEmail.trim(), inviteRole);
       setGeneratedInviteLink(res.inviteLink);
-      showToast('Invitación creada exitosamente.', 'success');
-      loadDirectory();
+      setInviteCopied(false);
+      showToast('Invitación generada correctamente.', 'success');
+      void loadOverview();
+      void loadInvitations();
+      if (activeTab === 'audit') void loadAuditLogs();
     } catch (err: any) {
       showToast(err.message || 'Error al crear invitación', 'warning');
     } finally {
@@ -137,655 +267,1061 @@ export const AdminUsersView: React.FC = () => {
     }
   };
 
-  // Handle Account Suspension / Reactivation
+  const handleRevokeInvitationConfirm = async () => {
+    if (!revokeTargetInv) return;
+    setIsActionSubmitting(true);
+    try {
+      await revokeInvitation(
+        revokeTargetInv.inviteId,
+        revokeReason.trim() || 'Revocada desde Consola Administrativa'
+      );
+      showToast('Invitación revocada correctamente.', 'success');
+      setRevokeTargetInv(null);
+      setRevokeReason('');
+      void loadOverview();
+      void loadInvitations();
+      if (activeTab === 'audit') void loadAuditLogs();
+    } catch (err: any) {
+      showToast(err.message || 'Error al revocar invitación', 'warning');
+    } finally {
+      setIsActionSubmitting(false);
+    }
+  };
+
   const handleToggleAccountStatus = async () => {
     if (!detailUser) return;
+    if (detailUser.uid === currentUser?.id) {
+      showToast('No puedes suspender tu propia cuenta administrativa.', 'warning');
+      return;
+    }
     const targetStatus = detailUser.accountStatus === 'suspended' ? 'active' : 'suspended';
     setIsActionSubmitting(true);
     try {
-      await updateUserStatus(detailUser.uid, targetStatus, actionReason);
+      await updateUserStatus(detailUser.uid, targetStatus, actionReason.trim());
       showToast(
-        targetStatus === 'suspended' ? 'Cuenta suspendida exitosamente.' : 'Cuenta reactivada exitosamente.',
+        targetStatus === 'suspended'
+          ? 'Cuenta suspendida y sesiones revocadas.'
+          : 'Cuenta reactivada correctamente.',
         'success'
       );
       setIsStatusModalOpen(false);
       setActionReason('');
-      await loadDirectory();
-      handleOpenDetail(detailUser.uid);
+      await Promise.all([loadDirectory(), loadOverview()]);
+      await handleOpenInspector(detailUser.uid);
+      if (activeTab === 'audit') void loadAuditLogs();
     } catch (err: any) {
-      showToast(err.message || 'Error al modificar estado de la cuenta', 'warning');
+      showToast(err.message || 'Error al actualizar estado de cuenta', 'warning');
     } finally {
       setIsActionSubmitting(false);
     }
   };
 
-  // Handle Role Change
   const handleChangeRole = async () => {
     if (!detailUser) return;
+    if (detailUser.uid === currentUser?.id) {
+      showToast('No puedes degradar ni modificar tu propio rol de superadministrador.', 'warning');
+      return;
+    }
     setIsActionSubmitting(true);
     try {
-      await updateUserRole(detailUser.uid, newTargetRole, actionReason);
-      showToast(`Rol actualizado a [${newTargetRole}] exitosamente.`, 'success');
+      await updateUserRole(detailUser.uid, newTargetRole, actionReason.trim());
+      showToast(`Rol actualizado a ${formatRoleLabel(newTargetRole)}.`, 'success');
       setIsRoleModalOpen(false);
       setActionReason('');
-      await loadDirectory();
-      handleOpenDetail(detailUser.uid);
+      await Promise.all([loadDirectory(), loadOverview()]);
+      await handleOpenInspector(detailUser.uid);
+      if (activeTab === 'audit') void loadAuditLogs();
     } catch (err: any) {
-      showToast(err.message || 'Error al cambiar rol del usuario', 'warning');
+      showToast(err.message || 'Error al actualizar rol del usuario', 'warning');
     } finally {
       setIsActionSubmitting(false);
     }
   };
 
-  // Handle Password Reset Request
+  const handleForceRevokeSessions = async (uid: string) => {
+    if (uid === currentUser?.id) {
+      showToast('Usa cerrar sesión estándar para tu propia sesión.', 'warning');
+      return;
+    }
+    setIsActionSubmitting(true);
+    try {
+      const res = await revokeUserSessions(
+        uid,
+        'Revocación global forzada desde Inspector de Usuario'
+      );
+      showToast(`Sesiones revocadas (Epoch v${res.newSessionEpoch}).`, 'success');
+      await handleOpenInspector(uid);
+      if (activeTab === 'audit') void loadAuditLogs();
+    } catch (err: any) {
+      showToast(err.message || 'Error al revocar sesiones activas', 'warning');
+    } finally {
+      setIsActionSubmitting(false);
+    }
+  };
+
   const handlePasswordReset = async (uid: string) => {
+    setIsActionSubmitting(true);
     try {
       const res = await requestUserPasswordReset(uid);
-      showToast(`Enlace de restablecimiento enviado a ${res.emailSentTo}.`, 'info');
+      showToast(`Restablecimiento registrado para ${res.emailSentTo}.`, 'info');
+      await handleOpenInspector(uid);
+      if (activeTab === 'audit') void loadAuditLogs();
     } catch (err: any) {
-      showToast(err.message || 'Error al solicitar recuperación de contraseña', 'warning');
+      showToast(err.message || 'Error al solicitar restablecimiento', 'warning');
+    } finally {
+      setIsActionSubmitting(false);
     }
   };
 
-  // Load Audit Trail
-  const handleOpenAuditLogs = async () => {
-    setIsAuditDrawerOpen(true);
+  const handleCopyText = async (text: string, message: string) => {
     try {
-      const res = await fetchAuditLogs({ pageSize: 50 });
-      setAuditLogs(res.logs);
-    } catch (err: any) {
-      showToast(err.message || 'Error al consultar logs de auditoría', 'warning');
+      await navigator.clipboard.writeText(text);
+      showToast(message, 'success');
+    } catch {
+      showToast('No se pudo copiar al portapapeles.', 'warning');
     }
   };
+
+  const filteredAuditLogs = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    return auditLogs.filter(log => {
+      if (!matchesAuditQuickFilter(log, auditQuickFilter)) return false;
+      if (!q) return true;
+      const translated = translateAuditLog(log);
+      const haystack = [
+        translated.label,
+        translated.detailSummary,
+        log.action,
+        log.actorEmail,
+        log.actorUid,
+        log.targetEmail,
+        log.targetUid,
+        log.reason,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [auditLogs, auditQuickFilter, auditSearch]);
+
+  const handleExportUsersCsv = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    downloadAdminCsv(
+      `vigorcore-usuarios-${today}.csv`,
+      [
+        'UID',
+        'Nombre',
+        'Correo',
+        'Rol',
+        'Estado',
+        'Correo Verificado',
+        'Fecha de Registro',
+        'Último Acceso',
+        'Consentimiento Legal',
+      ],
+      users.map(u => [
+        u.uid,
+        u.displayName,
+        u.email,
+        formatRoleLabel(u.role),
+        getAccountStatusLabel(u.accountStatus),
+        u.emailVerified ? 'Sí' : 'No',
+        u.createdAt,
+        u.lastSignInAt || '',
+        u.acceptedTermsAt || '',
+      ])
+    );
+    showToast(`Exportados ${users.length} usuarios a CSV.`, 'success');
+  };
+
+  const handleExportAuditCsv = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    downloadAdminCsv(
+      `vigorcore-auditoria-${today}.csv`,
+      [
+        'ID Evento',
+        'Fecha y Hora',
+        'Evento',
+        'Categoría',
+        'Detalle',
+        'Actor',
+        'Rol Actor',
+        'Objetivo',
+        'Motivo',
+      ],
+      filteredAuditLogs.map(log => {
+        const translated = translateAuditLog(log);
+        return [
+          log.eventId,
+          log.timestamp,
+          translated.label,
+          translated.category,
+          translated.detailSummary,
+          log.actorEmail || log.actorUid,
+          formatRoleLabel(log.actorRole),
+          log.targetEmail || log.targetUid || '',
+          log.reason || '',
+        ];
+      })
+    );
+    showToast(`Exportados ${filteredAuditLogs.length} registros de auditoría a CSV.`, 'success');
+  };
+
+  const isInspectingSelf = Boolean(detailUser && currentUser?.id && detailUser.uid === currentUser.id);
 
   return (
-    <div className="p-space-lg max-w-7xl mx-auto flex flex-col gap-space-lg text-on-surface">
-      {/* 1. Header Section */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-space-md border-b border-surface-container pb-space-md">
-        <div>
-          <div className="flex items-center gap-space-xs">
-            <span className="material-symbols-outlined text-primary text-2xl">manage_accounts</span>
-            <h1 className="font-headline-md text-headline-md font-bold tracking-tight">
-              Gestión de Usuarios
-            </h1>
-            <span className="ml-2 px-2 py-0.5 rounded-full text-xs font-semibold uppercase bg-primary-fixed text-on-primary-fixed">
-              {currentUserRole}
-            </span>
-          </div>
-          <p className="font-body-sm text-body-sm text-on-surface-variant mt-1">
-            Control de identidades, perfiles RBAC, invitaciones criptográficas y auditoría de accesos.
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto flex flex-col gap-6 text-on-surface">
+      {/* 1. Header */}
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-surface-container pb-4">
+        <div className="min-w-0">
+          <h1 className="font-headline-md text-xl sm:text-2xl font-bold tracking-tight text-on-surface">
+            Centro de Mando Administrativo
+          </h1>
+          <p className="text-xs sm:text-sm text-on-surface-variant mt-1">
+            Gobernanza RBAC, telemetría de plataforma en tiempo real, invitaciones y auditoría de seguridad ·{' '}
+            <span className="font-medium text-on-surface">{formatRoleLabel(currentUserRole)}</span>
           </p>
         </div>
 
-        <div className="flex items-center gap-space-sm w-full sm:w-auto">
+        <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
           <button
-            onClick={handleOpenAuditLogs}
-            className="flex-1 sm:flex-none px-space-md py-2 rounded-lg bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-medium text-body-sm flex items-center justify-center gap-1.5 transition-colors border border-surface-container-highest"
+            type="button"
+            onClick={() => {
+              void loadOverview();
+              void loadDirectory();
+              if (activeTab === 'invitations') void loadInvitations();
+              if (activeTab === 'audit') void loadAuditLogs();
+            }}
+            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface border border-surface-container text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <span className="material-symbols-outlined text-lg">history</span>
-            Auditoría
+            <span className="material-symbols-outlined text-[18px]">refresh</span>
+            <span>Actualizar</span>
           </button>
           <button
+            type="button"
             onClick={() => {
               setGeneratedInviteLink(null);
+              setInviteCopied(false);
               setInviteEmail('');
               setInviteRole('athlete');
               setIsInviteModalOpen(true);
             }}
-            className="flex-1 sm:flex-none px-space-md py-2 rounded-lg bg-primary hover:bg-primary/90 text-on-primary font-medium text-body-sm flex items-center justify-center gap-1.5 transition-all shadow-sm"
+            className="min-h-[44px] flex-1 sm:flex-none px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-on-primary text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <span className="material-symbols-outlined text-lg">person_add</span>
-            Invitar Usuario
+            <span className="material-symbols-outlined text-[18px]">person_add</span>
+            <span>Invitar usuario</span>
           </button>
         </div>
       </div>
 
-      {/* 2. Platform KPI Metrics */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-space-sm">
-        <div className="p-space-md rounded-xl bg-surface-container-low border border-surface-container flex flex-col">
-          <span className="text-label-sm text-on-surface-variant font-medium">Total Usuarios</span>
-          <span className="text-2xl font-bold mt-1 text-on-surface">{stats.totalUsers}</span>
-          <span className="text-[11px] text-on-surface-variant/80 mt-1">Directorio global</span>
+      {/* 2. Global Platform Telemetry KPIs */}
+      <section aria-label="Telemetría global de plataforma" className="flex flex-col gap-3">
+        {/* Identity & Security KPIs */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="p-4 rounded-xl bg-surface-container-low border border-surface-container flex flex-col justify-between">
+            <span className="text-xs text-on-surface-variant font-medium">Usuarios totales</span>
+            <span className="text-2xl font-bold text-on-surface tabular-nums mt-1">
+              {overviewLoading ? '—' : overview.totalUsers}
+            </span>
+            <span className="text-[11px] text-on-surface-variant mt-1 tabular-nums">
+              {overview.superadmins + overview.admins} administradores
+            </span>
+          </div>
+
+          <div className="p-4 rounded-xl bg-surface-container-low border border-surface-container flex flex-col justify-between">
+            <span className="text-xs text-on-surface-variant font-medium">Activos últimos 7 días</span>
+            <span className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-1">
+              {overviewLoading ? '—' : overview.activeUsers7d}
+            </span>
+            <span className="text-[11px] text-on-surface-variant mt-1 tabular-nums">
+              {overview.activeUsers} cuentas habilitadas
+            </span>
+          </div>
+
+          <div className="p-4 rounded-xl bg-surface-container-low border border-surface-container flex flex-col justify-between">
+            <span className="text-xs text-on-surface-variant font-medium">Cuentas suspendidas</span>
+            <span className="text-2xl font-bold text-error tabular-nums mt-1">
+              {overviewLoading ? '—' : overview.suspendedUsers}
+            </span>
+            <span className="text-[11px] text-on-surface-variant mt-1 tabular-nums">
+              {overview.pendingVerificationUsers} pendientes de verificación
+            </span>
+          </div>
+
+          <div className="p-4 rounded-xl bg-surface-container-low border border-surface-container flex flex-col justify-between">
+            <span className="text-xs text-on-surface-variant font-medium">Invitaciones pendientes</span>
+            <span className="text-2xl font-bold text-primary tabular-nums mt-1">
+              {overviewLoading ? '—' : overview.pendingInvitations}
+            </span>
+            <span className="text-[11px] text-on-surface-variant mt-1 tabular-nums">
+              {overview.recentSignups30d} registros últimos 30d
+            </span>
+          </div>
         </div>
-        <div className="p-space-md rounded-xl bg-surface-container-low border border-surface-container flex flex-col">
-          <span className="text-label-sm text-on-surface-variant font-medium">Activos</span>
-          <span className="text-2xl font-bold mt-1 text-emerald-500">{stats.activeUsers}</span>
-          <span className="text-[11px] text-emerald-600/80 mt-1">Acceso pleno</span>
+
+        {/* Platform Activity Telemetry */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="p-4 rounded-xl bg-surface-container-low border border-surface-container flex items-center justify-between gap-3">
+            <div>
+              <span className="text-xs text-on-surface-variant font-medium block">
+                Sesiones de entrenamiento
+              </span>
+              <span className="text-xl font-bold text-on-surface tabular-nums mt-0.5 block">
+                {overviewLoading ? '—' : overview.totalWorkouts}
+              </span>
+            </div>
+            <span className="text-[11px] text-on-surface-variant text-right">
+              Fuerza registrada
+            </span>
+          </div>
+
+          <div className="p-4 rounded-xl bg-surface-container-low border border-surface-container flex items-center justify-between gap-3">
+            <div>
+              <span className="text-xs text-on-surface-variant font-medium block">
+                Sesiones cardio y running
+              </span>
+              <span className="text-xl font-bold text-on-surface tabular-nums mt-0.5 block">
+                {overviewLoading ? '—' : overview.totalCardioSessions}
+              </span>
+            </div>
+            <span className="text-[11px] text-on-surface-variant text-right">
+              Resistencia global
+            </span>
+          </div>
+
+          <div className="p-4 rounded-xl bg-surface-container-low border border-surface-container flex items-center justify-between gap-3">
+            <div>
+              <span className="text-xs text-on-surface-variant font-medium block">
+                Registros diarios de nutrición
+              </span>
+              <span className="text-xl font-bold text-on-surface tabular-nums mt-0.5 block">
+                {overviewLoading ? '—' : overview.totalDailyLogs}
+              </span>
+            </div>
+            <span className="text-[11px] text-on-surface-variant text-right tabular-nums">
+              {overview.totalMealLogs} comidas registradas
+            </span>
+          </div>
         </div>
-        <div className="p-space-md rounded-xl bg-surface-container-low border border-surface-container flex flex-col">
-          <span className="text-label-sm text-on-surface-variant font-medium">Suspendidos</span>
-          <span className="text-2xl font-bold mt-1 text-rose-500">{stats.suspendedUsers}</span>
-          <span className="text-[11px] text-rose-600/80 mt-1">Acceso revocado</span>
-        </div>
-        <div className="p-space-md rounded-xl bg-surface-container-low border border-surface-container flex flex-col">
-          <span className="text-label-sm text-on-surface-variant font-medium">Sin Verificar</span>
-          <span className="text-2xl font-bold mt-1 text-amber-500">{stats.pendingVerificationUsers}</span>
-          <span className="text-[11px] text-amber-600/80 mt-1">Correo pendiente</span>
-        </div>
-        <div className="p-space-md rounded-xl bg-surface-container-low border border-surface-container flex flex-col">
-          <span className="text-label-sm text-on-surface-variant font-medium">Invitaciones</span>
-          <span className="text-2xl font-bold mt-1 text-primary">{stats.pendingInvitations}</span>
-          <span className="text-[11px] text-primary/80 mt-1">Por canjear</span>
-        </div>
-        <div className="p-space-md rounded-xl bg-surface-container-low border border-surface-container flex flex-col">
-          <span className="text-label-sm text-on-surface-variant font-medium">Nuevos (30d)</span>
-          <span className="text-2xl font-bold mt-1 text-sky-500">{stats.recentSignups30d}</span>
-          <span className="text-[11px] text-sky-600/80 mt-1">Último mes</span>
-        </div>
+      </section>
+
+      {/* 3. Interactive Section Tabs */}
+      <div className="flex items-center gap-1 p-1 bg-surface-container rounded-xl w-full sm:w-fit overflow-x-auto">
+        <button
+          type="button"
+          onClick={() => setActiveTab('users')}
+          className={`min-h-[40px] px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'users'
+              ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+              : 'text-on-surface-variant hover:text-on-surface'
+          }`}
+        >
+          Directorio de usuarios · <span className="tabular-nums">{totalCount}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('invitations')}
+          className={`min-h-[40px] px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'invitations'
+              ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+              : 'text-on-surface-variant hover:text-on-surface'
+          }`}
+        >
+          Invitaciones · <span className="tabular-nums">{overview.pendingInvitations}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('audit')}
+          className={`min-h-[40px] px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'audit'
+              ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+              : 'text-on-surface-variant hover:text-on-surface'
+          }`}
+        >
+          Auditoría de seguridad
+        </button>
       </div>
 
-      {/* 3. Search and Filters Bar */}
-      <div className="p-space-md bg-surface-container-low rounded-xl border border-surface-container flex flex-col md:flex-row gap-space-sm items-center justify-between">
-        <div className="relative w-full md:w-96">
-          <span className="material-symbols-outlined absolute left-3 top-2.5 text-on-surface-variant text-lg">
-            search
-          </span>
-          <input
-            type="text"
-            placeholder="Buscar por UID, correo o nombre..."
-            value={searchQuery}
-            onChange={e => {
-              setSearchQuery(e.target.value);
-              setPage(1);
-            }}
-            className="w-full pl-9 pr-3 py-2 bg-surface-container rounded-lg text-body-sm text-on-surface placeholder:text-on-surface-variant/60 border border-transparent focus:border-primary focus:outline-hidden"
-          />
-        </div>
+      {/* 4. TAB 1: User Directory */}
+      {activeTab === 'users' && (
+        <section className="flex flex-col gap-4">
+          {/* Filters + Export */}
+          <div className="p-4 bg-surface-container-low rounded-xl border border-surface-container flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+            <div className="relative flex-1 lg:max-w-sm">
+              <span className="material-symbols-outlined absolute left-3 top-2.5 text-on-surface-variant text-[18px]">
+                search
+              </span>
+              <input
+                type="text"
+                placeholder="Buscar por nombre, correo o UID..."
+                value={searchQuery}
+                onChange={e => {
+                  setSearchQuery(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full min-h-[40px] pl-9 pr-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface placeholder:text-on-surface-variant/70 border border-transparent focus:border-primary focus:outline-hidden"
+              />
+            </div>
 
-        <div className="flex flex-wrap items-center gap-space-xs w-full md:w-auto">
-          {/* Role Filter */}
-          <select
-            value={selectedRole}
-            onChange={e => {
-              setSelectedRole(e.target.value as any);
-              setPage(1);
-            }}
-            className="px-3 py-2 bg-surface-container rounded-lg text-body-sm text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
-          >
-            <option value="all">Todos los Roles</option>
-            <option value="athlete">Atletas</option>
-            <option value="admin">Administradores</option>
-            <option value="superadmin">Superadministradores</option>
-          </select>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={selectedRole}
+                onChange={e => {
+                  setSelectedRole(e.target.value as UserRole | 'all');
+                  setPage(1);
+                }}
+                aria-label="Filtrar por rol"
+                className="min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+              >
+                <option value="all">Todos los roles</option>
+                <option value="athlete">Atletas</option>
+                <option value="admin">Administradores</option>
+                <option value="superadmin">Superadministradores</option>
+              </select>
 
-          {/* Status Filter */}
-          <select
-            value={selectedStatus}
-            onChange={e => {
-              setSelectedStatus(e.target.value as any);
-              setPage(1);
-            }}
-            className="px-3 py-2 bg-surface-container rounded-lg text-body-sm text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
-          >
-            <option value="all">Todos los Estados</option>
-            <option value="active">Activos</option>
-            <option value="suspended">Suspendidos</option>
-            <option value="pending_verification">Sin Verificar</option>
-          </select>
+              <select
+                value={selectedStatus}
+                onChange={e => {
+                  setSelectedStatus(e.target.value as AccountAccessStatus | 'all');
+                  setPage(1);
+                }}
+                aria-label="Filtrar por estado"
+                className="min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+              >
+                <option value="all">Todos los estados</option>
+                <option value="active">Activos</option>
+                <option value="suspended">Suspendidos</option>
+                <option value="pending_verification">Sin verificar</option>
+              </select>
 
-          {/* Email Verified Filter */}
-          <select
-            value={String(selectedVerified)}
-            onChange={e => {
-              const val = e.target.value;
-              setSelectedVerified(val === 'all' ? 'all' : val === 'true');
-              setPage(1);
-            }}
-            className="px-3 py-2 bg-surface-container rounded-lg text-body-sm text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
-          >
-            <option value="all">Verificación Email (Todos)</option>
-            <option value="true">Verificado</option>
-            <option value="false">No Verificado</option>
-          </select>
+              <select
+                value={String(selectedVerified)}
+                onChange={e => {
+                  const val = e.target.value;
+                  setSelectedVerified(val === 'all' ? 'all' : val === 'true');
+                  setPage(1);
+                }}
+                aria-label="Filtrar por verificación de correo"
+                className="min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+              >
+                <option value="all">Correo (Todos)</option>
+                <option value="true">Verificado</option>
+                <option value="false">No verificado</option>
+              </select>
 
-          {/* Refresh button */}
-          <button
-            onClick={loadDirectory}
-            className="p-2 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface-variant transition-colors"
-            title="Recargar directorio"
-          >
-            <span className="material-symbols-outlined text-lg">refresh</span>
-          </button>
-        </div>
-      </div>
+              <select
+                value={`${sortBy}:${sortOrder}`}
+                onChange={e => {
+                  const [nextBy, nextOrder] = e.target.value.split(':') as [
+                    typeof sortBy,
+                    typeof sortOrder,
+                  ];
+                  setSortBy(nextBy);
+                  setSortOrder(nextOrder);
+                  setPage(1);
+                }}
+                aria-label="Ordenar usuarios"
+                className="min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+              >
+                <option value="createdAt:desc">Registro más reciente</option>
+                <option value="lastSignInAt:desc">Último acceso</option>
+                <option value="displayName:asc">Nombre (A–Z)</option>
+                <option value="email:asc">Correo (A–Z)</option>
+              </select>
 
-      {/* 4. Users Table */}
-      <div className="bg-surface-container-low rounded-xl border border-surface-container overflow-hidden shadow-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-surface-container bg-surface-container/50 text-label-sm text-on-surface-variant uppercase tracking-wider font-semibold">
-                <th className="py-3 px-4">Usuario</th>
-                <th className="py-3 px-4">Correo</th>
-                <th className="py-3 px-4">Rol</th>
-                <th className="py-3 px-4">Estado</th>
-                <th className="py-3 px-4">Verificado</th>
-                <th className="py-3 px-4">Registro</th>
-                <th className="py-3 px-4">Último Acceso</th>
-                <th className="py-3 px-4 text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-surface-container text-body-sm">
-              {loading ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center text-on-surface-variant">
-                    <div className="flex flex-col items-center justify-center gap-2">
-                      <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                      <span>Cargando directorio seguro de usuarios...</span>
-                    </div>
-                  </td>
-                </tr>
-              ) : users.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center text-on-surface-variant">
-                    <span className="material-symbols-outlined text-4xl text-on-surface-variant/40 mb-2">
-                      group_off
-                    </span>
-                    <p className="font-medium">No se encontraron usuarios con los filtros especificados.</p>
-                  </td>
-                </tr>
-              ) : (
-                users.map(u => {
-                  const isCurrentLoggedUser = u.uid === currentUser?.id;
-                  return (
-                    <tr
-                      key={u.uid}
-                      className="hover:bg-surface-container/40 transition-colors cursor-pointer"
-                      onClick={() => handleOpenDetail(u.uid)}
-                    >
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-2.5">
-                          {u.avatarUrl ? (
-                            <img
-                              src={u.avatarUrl}
-                              alt={u.displayName}
-                              className="w-8 h-8 rounded-full object-cover ring-1 ring-surface-container-highest"
-                            />
-                          ) : (
-                            <div className="w-8 h-8 rounded-full bg-surface-container-high flex items-center justify-center text-primary font-bold text-xs">
-                              {u.displayName.charAt(0).toUpperCase()}
-                            </div>
-                          )}
-                          <div className="flex flex-col">
-                            <span className="font-semibold text-on-surface flex items-center gap-1.5">
-                              {u.displayName}
-                              {isCurrentLoggedUser && (
-                                <span className="text-[10px] bg-primary/10 text-primary px-1.5 py-0.2 rounded-full font-medium">
-                                  Tú
-                                </span>
-                              )}
-                            </span>
-                            <span className="text-[11px] text-on-surface-variant font-mono">
-                              {u.uid.substring(0, 12)}...
-                            </span>
-                          </div>
-                        </div>
-                      </td>
+              <button
+                type="button"
+                onClick={handleExportUsersCsv}
+                disabled={users.length === 0}
+                className="min-h-[40px] px-3.5 py-2 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span className="material-symbols-outlined text-[16px]">download</span>
+                <span>Exportar CSV</span>
+              </button>
+            </div>
+          </div>
 
-                      <td className="py-3 px-4 text-on-surface font-mono text-xs">{u.email}</td>
-
-                      <td className="py-3 px-4">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${
-                            u.role === 'superadmin'
-                              ? 'bg-purple-100 text-purple-900 border border-purple-300 dark:bg-purple-900/40 dark:text-purple-300'
-                              : u.role === 'admin'
-                              ? 'bg-indigo-100 text-indigo-900 border border-indigo-300 dark:bg-indigo-900/40 dark:text-indigo-300'
-                              : 'bg-emerald-100 text-emerald-900 border border-emerald-300 dark:bg-emerald-900/40 dark:text-emerald-300'
-                          }`}
-                        >
-                          {u.role}
-                        </span>
-                      </td>
-
-                      <td className="py-3 px-4">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold ${
-                            u.accountStatus === 'suspended'
-                              ? 'bg-rose-100 text-rose-900 border border-rose-300 dark:bg-rose-900/40 dark:text-rose-300'
-                              : u.accountStatus === 'pending_verification'
-                              ? 'bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-900/40 dark:text-amber-300'
-                              : 'bg-emerald-100 text-emerald-900 border border-emerald-300 dark:bg-emerald-900/40 dark:text-emerald-300'
-                          }`}
-                        >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              u.accountStatus === 'suspended'
-                                ? 'bg-rose-500'
-                                : u.accountStatus === 'pending_verification'
-                                ? 'bg-amber-500'
-                                : 'bg-emerald-500'
-                            }`}
-                          />
-                          {u.accountStatus === 'suspended'
-                            ? 'Suspendida'
-                            : u.accountStatus === 'pending_verification'
-                            ? 'Pendiente'
-                            : 'Activa'}
-                        </span>
-                      </td>
-
-                      <td className="py-3 px-4">
-                        {u.emailVerified ? (
-                          <span className="material-symbols-outlined text-emerald-500 text-lg" title="Verificado">
-                            verified
-                          </span>
-                        ) : (
-                          <span className="material-symbols-outlined text-amber-500 text-lg" title="No verificado">
-                            schedule
-                          </span>
-                        )}
-                      </td>
-
-                      <td className="py-3 px-4 text-xs text-on-surface-variant">
-                        {new Date(u.createdAt).toLocaleDateString('es-ES', {
-                          day: '2-digit',
-                          month: 'short',
-                          year: 'numeric',
-                        })}
-                      </td>
-
-                      <td className="py-3 px-4 text-xs text-on-surface-variant">
-                        {u.lastSignInAt
-                          ? new Date(u.lastSignInAt).toLocaleDateString('es-ES', {
-                              day: '2-digit',
-                              month: 'short',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })
-                          : 'Nunca'}
-                      </td>
-
-                      <td className="py-3 px-4 text-right" onClick={e => e.stopPropagation()}>
-                        <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={() => handleOpenDetail(u.uid)}
-                            className="p-1 rounded-md text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors"
-                            title="Ver detalles"
-                          >
-                            <span className="material-symbols-outlined text-lg">visibility</span>
-                          </button>
+          {/* Directory Surface */}
+          <div className="bg-surface-container-low rounded-xl border border-surface-container overflow-hidden">
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-surface-container bg-surface-container/40 text-[11px] text-on-surface-variant font-semibold">
+                    <th className="py-3 px-4">Usuario</th>
+                    <th className="py-3 px-4">Correo</th>
+                    <th className="py-3 px-4">Rol</th>
+                    <th className="py-3 px-4">Estado</th>
+                    <th className="py-3 px-4">Correo</th>
+                    <th className="py-3 px-4">Registro</th>
+                    <th className="py-3 px-4">Último acceso</th>
+                    <th className="py-3 px-4 text-right">Acción</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-surface-container text-xs">
+                  {loadingUsers ? (
+                    <tr>
+                      <td colSpan={8} className="py-12 text-center text-on-surface-variant">
+                        <div className="flex flex-col items-center justify-center gap-2">
+                          <div className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+                          <span>Cargando directorio de usuarios...</span>
                         </div>
                       </td>
                     </tr>
+                  ) : users.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-12 text-center text-on-surface-variant">
+                        <p className="font-medium text-on-surface">
+                          No se encontraron usuarios con los filtros actuales.
+                        </p>
+                        <p className="text-[11px] mt-1">
+                          Ajusta el buscador o invita un nuevo usuario a la plataforma.
+                        </p>
+                      </td>
+                    </tr>
+                  ) : (
+                    users.map(u => {
+                      const isSelf = u.uid === currentUser?.id;
+                      return (
+                        <tr
+                          key={u.uid}
+                          onClick={() => void handleOpenInspector(u.uid)}
+                          className="hover:bg-surface-container/40 transition-colors cursor-pointer"
+                        >
+                          <td className="py-3 px-4">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              {u.avatarUrl ? (
+                                <img
+                                  src={u.avatarUrl}
+                                  alt={u.displayName}
+                                  className="w-8 h-8 rounded-lg object-cover shrink-0 border border-surface-container"
+                                />
+                              ) : (
+                                <div className="w-8 h-8 rounded-lg bg-surface-container flex items-center justify-center text-primary font-bold text-xs shrink-0">
+                                  {(u.displayName || u.email).charAt(0).toUpperCase()}
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <div className="font-semibold text-on-surface truncate">
+                                  {u.displayName}
+                                  {isSelf && (
+                                    <span className="ml-1.5 text-[11px] font-medium text-primary">
+                                      (Tú)
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-on-surface-variant font-mono truncate">
+                                  {u.uid}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 font-mono text-on-surface">{u.email}</td>
+                          <td className="py-3 px-4 font-medium text-on-surface">
+                            {formatRoleLabel(u.role)}
+                          </td>
+                          <td className={`py-3 px-4 ${getAccountStatusClass(u.accountStatus)}`}>
+                            {getAccountStatusLabel(u.accountStatus)}
+                          </td>
+                          <td className="py-3 px-4 text-on-surface-variant">
+                            {u.emailVerified ? 'Verificado' : 'Pendiente'}
+                          </td>
+                          <td className="py-3 px-4 text-on-surface-variant tabular-nums">
+                            {formatDateTimeEs(u.createdAt)}
+                          </td>
+                          <td className="py-3 px-4 text-on-surface-variant tabular-nums">
+                            {u.lastSignInAt ? formatDateTimeEs(u.lastSignInAt) : 'Sin acceso'}
+                          </td>
+                          <td className="py-3 px-4 text-right" onClick={e => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenInspector(u.uid)}
+                              className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-primary hover:bg-surface-container font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                              <span>Inspeccionar</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Cards */}
+            <div className="md:hidden divide-y divide-surface-container">
+              {loadingUsers ? (
+                <div className="py-10 text-center text-xs text-on-surface-variant">
+                  Cargando directorio de usuarios...
+                </div>
+              ) : users.length === 0 ? (
+                <div className="py-10 px-4 text-center text-xs text-on-surface-variant">
+                  No se encontraron usuarios con los filtros actuales.
+                </div>
+              ) : (
+                users.map(u => {
+                  const isSelf = u.uid === currentUser?.id;
+                  return (
+                    <button
+                      type="button"
+                      key={u.uid}
+                      onClick={() => void handleOpenInspector(u.uid)}
+                      className="w-full text-left p-4 hover:bg-surface-container/40 transition-colors flex flex-col gap-1.5 cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-sm text-on-surface truncate">
+                          {u.displayName}
+                          {isSelf && <span className="ml-1 text-xs text-primary">(Tú)</span>}
+                        </span>
+                        <span className={`text-xs shrink-0 ${getAccountStatusClass(u.accountStatus)}`}>
+                          {getAccountStatusLabel(u.accountStatus)}
+                        </span>
+                      </div>
+                      <span className="text-xs font-mono text-on-surface-variant truncate">
+                        {u.email}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-on-surface-variant tabular-nums">
+                        <span>{formatRoleLabel(u.role)}</span>
+                        <span>·</span>
+                        <span>{u.emailVerified ? 'Correo verificado' : 'Sin verificar'}</span>
+                        <span>·</span>
+                        <span>Último acceso: {u.lastSignInAt ? formatDateTimeEs(u.lastSignInAt) : 'Nunca'}</span>
+                      </div>
+                    </button>
                   );
                 })
               )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Pagination Bar */}
-        <div className="py-3 px-4 bg-surface-container/30 border-t border-surface-container flex items-center justify-between text-body-sm text-on-surface-variant">
-          <span>
-            Mostrando {users.length} de {totalCount} usuarios
-          </span>
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => setPage(p => Math.max(1, p - 1))}
-              disabled={page <= 1}
-              className="p-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface disabled:opacity-40 transition-colors"
-            >
-              <span className="material-symbols-outlined text-sm">chevron_left</span>
-            </button>
-            <span className="px-2 text-xs font-semibold">
-              Página {page} de {totalPages}
-            </span>
-            <button
-              onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-              disabled={page >= totalPages}
-              className="p-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface disabled:opacity-40 transition-colors"
-            >
-              <span className="material-symbols-outlined text-sm">chevron_right</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* 5. User Detail Slide-Over Drawer */}
-      {isDetailDrawerOpen && detailUser && (
-        <div className="fixed inset-0 z-50 flex justify-end">
-          <div
-            className="fixed inset-0 bg-inverse-surface/40 backdrop-blur-xs transition-opacity"
-            onClick={() => setIsDetailDrawerOpen(false)}
-          />
-          <div className="relative w-full max-w-lg bg-surface-container-lowest h-full shadow-2xl z-10 flex flex-col overflow-y-auto border-l border-surface-container">
-            <div className="p-space-lg border-b border-surface-container flex items-center justify-between sticky top-0 bg-surface-container-lowest/90 backdrop-blur-sm z-10">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-primary text-xl">account_circle</span>
-                <h2 className="font-headline-sm text-headline-sm font-bold">Detalle de Usuario</h2>
-              </div>
-              <button
-                onClick={() => setIsDetailDrawerOpen(false)}
-                className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container"
-              >
-                <span className="material-symbols-outlined">close</span>
-              </button>
             </div>
 
-            <div className="p-space-lg flex flex-col gap-space-lg flex-1">
-              {/* Profile Card */}
-              <div className="p-space-md bg-surface-container-low rounded-xl border border-surface-container flex items-center gap-3">
-                {detailUser.avatarUrl ? (
-                  <img
-                    src={detailUser.avatarUrl}
-                    alt={detailUser.displayName}
-                    className="w-14 h-14 rounded-full object-cover ring-2 ring-primary"
-                  />
-                ) : (
-                  <div className="w-14 h-14 rounded-full bg-surface-container-high flex items-center justify-center text-primary font-bold text-xl">
-                    {detailUser.displayName.charAt(0).toUpperCase()}
-                  </div>
-                )}
-                <div className="flex flex-col">
-                  <span className="text-lg font-bold text-on-surface">{detailUser.displayName}</span>
-                  <span className="text-xs text-on-surface-variant font-mono">{detailUser.email}</span>
-                  <div className="flex items-center gap-2 mt-2">
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-                        detailUser.role === 'superadmin'
-                          ? 'bg-purple-100 text-purple-900 border border-purple-300'
-                          : detailUser.role === 'admin'
-                          ? 'bg-indigo-100 text-indigo-900 border border-indigo-300'
-                          : 'bg-emerald-100 text-emerald-900 border border-emerald-300'
-                      }`}
-                    >
-                      {detailUser.role}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-                        detailUser.accountStatus === 'suspended'
-                          ? 'bg-rose-100 text-rose-900 border border-rose-300'
-                          : 'bg-emerald-100 text-emerald-900 border border-emerald-300'
-                      }`}
-                    >
-                      {detailUser.accountStatus}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Technical Identifiers */}
-              <div className="flex flex-col gap-space-xs text-body-sm">
-                <span className="text-label-sm uppercase tracking-wider text-on-surface-variant font-semibold">
-                  Metadatos de Autenticación
+            {/* Pagination */}
+            <div className="py-3 px-4 bg-surface-container/30 border-t border-surface-container flex items-center justify-between text-xs text-on-surface-variant">
+              <span className="tabular-nums">
+                Mostrando {users.length} de {totalCount} usuarios
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPage(p => Math.max(1, p - 1))}
+                  disabled={page <= 1}
+                  aria-label="Página anterior"
+                  className="min-h-[36px] min-w-[36px] rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface disabled:opacity-40 inline-flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-base">chevron_left</span>
+                </button>
+                <span className="px-2 font-semibold tabular-nums">
+                  {page} / {totalPages}
                 </span>
-                <div className="p-space-sm bg-surface-container-low rounded-lg border border-surface-container flex flex-col gap-1 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-on-surface-variant">UID:</span>
-                    <span className="font-mono text-on-surface">{detailUser.uid}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-on-surface-variant">Proveedor Auth:</span>
-                    <span className="font-medium text-on-surface">{detailUser.authProvider}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-on-surface-variant">Email Verificado:</span>
-                    <span className={detailUser.emailVerified ? 'text-emerald-500 font-semibold' : 'text-amber-500 font-semibold'}>
-                      {detailUser.emailVerified ? 'SÍ' : 'NO'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-on-surface-variant">Fecha de Registro:</span>
-                    <span className="text-on-surface">{new Date(detailUser.createdAt).toLocaleString('es-ES')}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-on-surface-variant">Último Acceso:</span>
-                    <span className="text-on-surface">
-                      {detailUser.lastSignInAt ? new Date(detailUser.lastSignInAt).toLocaleString('es-ES') : 'Sin registros'}
-                    </span>
-                  </div>
-                  {detailUser.accountStatus === 'suspended' && (
-                    <div className="mt-2 pt-2 border-t border-rose-200 dark:border-rose-900/50 flex flex-col gap-1 text-rose-600">
-                      <span className="font-semibold">Información de Suspensión:</span>
-                      <span>Motivo: {detailUser.suspensionReason || 'No especificado'}</span>
-                      <span>Fecha: {detailUser.suspendedAt ? new Date(detailUser.suspendedAt).toLocaleString('es-ES') : 'Desconocida'}</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Administrative Actions */}
-              <div className="flex flex-col gap-space-xs">
-                <span className="text-label-sm uppercase tracking-wider text-on-surface-variant font-semibold">
-                  Acciones Administrativas
-                </span>
-                <div className="grid grid-cols-1 gap-2">
-                  {/* Superadmin: Change Role */}
-                  {isSuperadmin && (
-                    <button
-                      onClick={() => {
-                        setNewTargetRole(detailUser.role);
-                        setIsRoleModalOpen(true);
-                      }}
-                      className="w-full py-2 px-3 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-medium text-body-sm flex items-center justify-between border border-surface-container-highest transition-colors"
-                    >
-                      <span className="flex items-center gap-2">
-                        <span className="material-symbols-outlined text-primary">badge</span>
-                        Modificar Rol de Usuario
-                      </span>
-                      <span className="text-xs text-on-surface-variant">Superadmin</span>
-                    </button>
-                  )}
-
-                  {/* Suspend or Reactivate */}
-                  <button
-                    onClick={() => {
-                      setActionReason('');
-                      setIsStatusModalOpen(true);
-                    }}
-                    disabled={detailUser.uid === currentUser?.id}
-                    className={`w-full py-2 px-3 rounded-lg font-medium text-body-sm flex items-center justify-between border transition-colors disabled:opacity-50 ${
-                      detailUser.accountStatus === 'suspended'
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300'
-                        : 'bg-rose-50 border-rose-200 text-rose-800 hover:bg-rose-100 dark:bg-rose-950/40 dark:border-rose-800 dark:text-rose-300'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <span className="material-symbols-outlined">
-                        {detailUser.accountStatus === 'suspended' ? 'lock_open' : 'block'}
-                      </span>
-                      {detailUser.accountStatus === 'suspended' ? 'Reactivar Cuenta' : 'Suspender Cuenta'}
-                    </span>
-                    {detailUser.uid === currentUser?.id && (
-                      <span className="text-xs">No permitido (Tu cuenta)</span>
-                    )}
-                  </button>
-
-                  {/* Password Reset */}
-                  <button
-                    onClick={() => handlePasswordReset(detailUser.uid)}
-                    className="w-full py-2 px-3 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-medium text-body-sm flex items-center justify-between border border-surface-container-highest transition-colors"
-                  >
-                    <span className="flex items-center gap-2">
-                      <span className="material-symbols-outlined text-amber-500">lock_reset</span>
-                      Solicitar Restablecimiento de Contraseña
-                    </span>
-                    <span className="text-xs text-on-surface-variant">Email</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* User Specific Audit History */}
-              <div className="flex flex-col gap-space-xs flex-1">
-                <span className="text-label-sm uppercase tracking-wider text-on-surface-variant font-semibold">
-                  Historial de Auditoría Reciente
-                </span>
-                <div className="p-space-sm bg-surface-container-low rounded-lg border border-surface-container flex flex-col gap-2 max-h-56 overflow-y-auto">
-                  {detailLogs.length === 0 ? (
-                    <span className="text-xs text-on-surface-variant/80 italic text-center py-2">
-                      No hay registros de auditoría previos para esta cuenta.
-                    </span>
-                  ) : (
-                    detailLogs.map(log => (
-                      <div key={log.eventId} className="flex flex-col gap-0.5 text-xs pb-1.5 border-b border-surface-container last:border-b-0">
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-primary">{log.action}</span>
-                          <span className="text-[10px] text-on-surface-variant">
-                            {new Date(log.timestamp).toLocaleString('es-ES')}
-                          </span>
-                        </div>
-                        {log.reason && <span className="text-on-surface-variant">{log.reason}</span>}
-                        <span className="text-[10px] text-on-surface-variant/70 font-mono">
-                          Actor: {log.actorEmail || log.actorUid} ({log.actorRole})
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                  disabled={page >= totalPages}
+                  aria-label="Página siguiente"
+                  className="min-h-[36px] min-w-[36px] rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface disabled:opacity-40 inline-flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-base">chevron_right</span>
+                </button>
               </div>
             </div>
           </div>
-        </div>
+        </section>
       )}
 
-      {/* 6. Invite Modal */}
+      {/* 5. TAB 2: Invitations */}
+      {activeTab === 'invitations' && (
+        <section className="flex flex-col gap-4">
+          <div className="p-4 bg-surface-container-low rounded-xl border border-surface-container flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={inviteStatusFilter}
+                onChange={e =>
+                  setInviteStatusFilter(e.target.value as AdminInvitationModel['status'] | 'all')
+                }
+                aria-label="Filtrar invitaciones por estado"
+                className="min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+              >
+                <option value="all">Todas las invitaciones</option>
+                <option value="pending">Pendientes</option>
+                <option value="redeemed">Canjeadas</option>
+                <option value="revoked">Revocadas</option>
+                <option value="expired">Expiradas</option>
+              </select>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setGeneratedInviteLink(null);
+                setInviteCopied(false);
+                setInviteEmail('');
+                setInviteRole('athlete');
+                setIsInviteModalOpen(true);
+              }}
+              className="min-h-[40px] px-4 py-2 rounded-lg bg-primary hover:bg-primary/90 text-on-primary text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <span className="material-symbols-outlined text-[16px]">add</span>
+              <span>Nueva invitación</span>
+            </button>
+          </div>
+
+          <div className="bg-surface-container-low rounded-xl border border-surface-container overflow-hidden">
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-surface-container bg-surface-container/40 text-[11px] text-on-surface-variant font-semibold">
+                    <th className="py-3 px-4">Correo invitado</th>
+                    <th className="py-3 px-4">Rol asignado</th>
+                    <th className="py-3 px-4">Estado</th>
+                    <th className="py-3 px-4">Emitida por</th>
+                    <th className="py-3 px-4">Creada</th>
+                    <th className="py-3 px-4">Expira</th>
+                    <th className="py-3 px-4 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-surface-container text-xs">
+                  {loadingInvitations ? (
+                    <tr>
+                      <td colSpan={7} className="py-12 text-center text-on-surface-variant">
+                        Cargando invitaciones criptográficas...
+                      </td>
+                    </tr>
+                  ) : invitations.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-12 text-center text-on-surface-variant">
+                        No hay invitaciones registradas para este filtro.
+                      </td>
+                    </tr>
+                  ) : (
+                    invitations.map(inv => (
+                      <tr key={inv.inviteId} className="hover:bg-surface-container/30 transition-colors">
+                        <td className="py-3 px-4 font-mono text-on-surface">
+                          {inv.emailNormalized}
+                        </td>
+                        <td className="py-3 px-4 font-medium text-on-surface">
+                          {formatRoleLabel(inv.targetRole)}
+                        </td>
+                        <td className={`py-3 px-4 ${getInviteStatusClass(inv.status)}`}>
+                          {INVITE_STATUS_LABELS[inv.status]}
+                        </td>
+                        <td className="py-3 px-4 text-on-surface-variant font-mono">
+                          {inv.createdByEmail || inv.createdBy}
+                        </td>
+                        <td className="py-3 px-4 text-on-surface-variant tabular-nums">
+                          {formatDateTimeEs(inv.createdAt)}
+                        </td>
+                        <td className="py-3 px-4 text-on-surface-variant tabular-nums">
+                          {formatDateTimeEs(inv.expiresAt)}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          {inv.status === 'pending' ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRevokeReason('');
+                                setRevokeTargetInv(inv);
+                              }}
+                              className="min-h-[36px] px-3 py-1.5 rounded-lg text-error hover:bg-error-container/15 font-medium transition-colors cursor-pointer"
+                            >
+                              Revocar
+                            </button>
+                          ) : (
+                            <span className="text-on-surface-variant/60">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile List */}
+            <div className="md:hidden divide-y divide-surface-container">
+              {loadingInvitations ? (
+                <div className="py-10 text-center text-xs text-on-surface-variant">
+                  Cargando invitaciones...
+                </div>
+              ) : invitations.length === 0 ? (
+                <div className="py-10 px-4 text-center text-xs text-on-surface-variant">
+                  No hay invitaciones registradas para este filtro.
+                </div>
+              ) : (
+                invitations.map(inv => (
+                  <div key={inv.inviteId} className="p-4 flex flex-col gap-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-on-surface truncate">
+                        {inv.emailNormalized}
+                      </span>
+                      <span className={getInviteStatusClass(inv.status)}>
+                        {INVITE_STATUS_LABELS[inv.status]}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-on-surface-variant tabular-nums">
+                      <span>Rol: {formatRoleLabel(inv.targetRole)}</span>
+                      <span>·</span>
+                      <span>Expira: {formatDateTimeEs(inv.expiresAt)}</span>
+                    </div>
+                    {inv.status === 'pending' && (
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRevokeReason('');
+                            setRevokeTargetInv(inv);
+                          }}
+                          className="min-h-[40px] px-3 py-1.5 rounded-lg border border-error/30 text-error font-medium cursor-pointer"
+                        >
+                          Revocar invitación
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 6. TAB 3: Security Audit Logs */}
+      {activeTab === 'audit' && (
+        <section className="flex flex-col gap-4">
+          <div className="p-4 bg-surface-container-low rounded-xl border border-surface-container flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+            {/* Quick Filters */}
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-surface-container rounded-lg w-fit">
+              {(
+                [
+                  { id: 'all', label: 'Todos' },
+                  { id: 'access', label: 'Accesos' },
+                  { id: 'invitations', label: 'Invitaciones' },
+                  { id: 'security', label: 'Cambios de rol y seguridad' },
+                ] as const
+              ).map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setAuditQuickFilter(item.id)}
+                  className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    auditQuickFilter === item.id
+                      ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <div className="relative sm:w-64">
+                <span className="material-symbols-outlined absolute left-3 top-2.5 text-on-surface-variant text-[18px]">
+                  search
+                </span>
+                <input
+                  type="text"
+                  placeholder="Filtrar por actor, correo o motivo..."
+                  value={auditSearch}
+                  onChange={e => setAuditSearch(e.target.value)}
+                  className="w-full min-h-[40px] pl-9 pr-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface placeholder:text-on-surface-variant/70 border border-transparent focus:border-primary focus:outline-hidden"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={handleExportAuditCsv}
+                disabled={filteredAuditLogs.length === 0}
+                className="min-h-[40px] px-3.5 py-2 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span className="material-symbols-outlined text-[16px]">download</span>
+                <span>Exportar CSV</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-surface-container-low rounded-xl border border-surface-container overflow-hidden">
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-surface-container bg-surface-container/40 text-[11px] text-on-surface-variant font-semibold">
+                    <th className="py-3 px-4">Fecha y hora</th>
+                    <th className="py-3 px-4">Evento</th>
+                    <th className="py-3 px-4">Detalle</th>
+                    <th className="py-3 px-4">Actor</th>
+                    <th className="py-3 px-4">Usuario objetivo</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-surface-container text-xs">
+                  {loadingAudit ? (
+                    <tr>
+                      <td colSpan={5} className="py-12 text-center text-on-surface-variant">
+                        Cargando eventos de auditoría...
+                      </td>
+                    </tr>
+                  ) : filteredAuditLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-12 text-center text-on-surface-variant">
+                        No hay eventos registrados para este filtro.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredAuditLogs.map(log => {
+                      const translated = translateAuditLog(log);
+                      const toneClass =
+                        translated.tone === 'danger'
+                          ? 'text-error font-semibold'
+                          : translated.tone === 'warning'
+                            ? 'text-amber-600 dark:text-amber-400 font-semibold'
+                            : translated.tone === 'success'
+                              ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                              : translated.tone === 'primary'
+                                ? 'text-primary font-semibold'
+                                : 'text-on-surface font-semibold';
+                      return (
+                        <tr key={log.eventId} className="hover:bg-surface-container/30 transition-colors">
+                          <td className="py-3 px-4 text-on-surface-variant tabular-nums whitespace-nowrap">
+                            {formatDateTimeEs(log.timestamp)}
+                          </td>
+                          <td className={`py-3 px-4 whitespace-nowrap ${toneClass}`}>
+                            {translated.label}
+                          </td>
+                          <td className="py-3 px-4 text-on-surface">
+                            {translated.detailSummary}
+                          </td>
+                          <td className="py-3 px-4 text-on-surface-variant font-mono">
+                            {log.actorEmail || log.actorUid} · {formatRoleLabel(log.actorRole)}
+                          </td>
+                          <td className="py-3 px-4 text-on-surface-variant font-mono">
+                            {log.targetEmail || log.targetUid || '—'}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile List */}
+            <div className="md:hidden divide-y divide-surface-container">
+              {loadingAudit ? (
+                <div className="py-10 text-center text-xs text-on-surface-variant">
+                  Cargando auditoría...
+                </div>
+              ) : filteredAuditLogs.length === 0 ? (
+                <div className="py-10 px-4 text-center text-xs text-on-surface-variant">
+                  No hay eventos registrados para este filtro.
+                </div>
+              ) : (
+                filteredAuditLogs.map(log => {
+                  const translated = translateAuditLog(log);
+                  return (
+                    <div key={log.eventId} className="p-4 flex flex-col gap-1 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-on-surface">{translated.label}</span>
+                        <span className="text-[11px] text-on-surface-variant tabular-nums shrink-0">
+                          {formatDateTimeEs(log.timestamp)}
+                        </span>
+                      </div>
+                      <p className="text-on-surface-variant">{translated.detailSummary}</p>
+                      <span className="text-[11px] text-on-surface-variant font-mono">
+                        Actor: {log.actorEmail || log.actorUid}
+                        {log.targetEmail ? ` · Objetivo: ${log.targetEmail}` : ''}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 7. Detailed User Inspector Drawer */}
+      <UserInspectorModal
+        isOpen={isInspectorOpen}
+        loading={isInspectorLoading}
+        user={detailUser}
+        entityCounts={detailEntityCounts}
+        recentLogs={detailLogs}
+        currentUserId={currentUser?.id}
+        isSuperadmin={isSuperadmin}
+        isActionSubmitting={isActionSubmitting}
+        onClose={() => setIsInspectorOpen(false)}
+        onOpenRoleModal={() => {
+          if (!detailUser) return;
+          setNewTargetRole(detailUser.role);
+          setActionReason('');
+          setIsRoleModalOpen(true);
+        }}
+        onOpenStatusModal={() => {
+          setActionReason('');
+          setIsStatusModalOpen(true);
+        }}
+        onForceRevokeSessions={handleForceRevokeSessions}
+        onRequestPasswordReset={handlePasswordReset}
+        onCopyUid={uid => void handleCopyText(uid, 'UID copiado al portapapeles.')}
+      />
+
+      {/* 8. Invite Creation Modal */}
       {isInviteModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="invite-modal-title"
+        >
           <div
             className="fixed inset-0 bg-inverse-surface/40 backdrop-blur-xs"
             onClick={() => setIsInviteModalOpen(false)}
           />
-          <div className="relative w-full max-w-md bg-surface-container-lowest rounded-2xl p-space-lg shadow-xl z-10 border border-surface-container">
-            <h3 className="text-lg font-bold text-on-surface flex items-center gap-2">
-              <span className="material-symbols-outlined text-primary">person_add</span>
-              Invitar Nuevo Usuario
+          <div className="relative w-full max-w-md bg-surface-container-lowest rounded-2xl p-5 shadow-xl z-10 border border-surface-container">
+            <h3 id="invite-modal-title" className="text-base font-bold text-on-surface">
+              Invitar nuevo usuario
             </h3>
             <p className="text-xs text-on-surface-variant mt-1">
-              Se generará un token criptográfico seguro (SHA-256) válido por 7 días.
+              Genera un token SHA-256 de un solo uso válido por 7 días.
             </p>
 
             {generatedInviteLink ? (
               <div className="mt-4 flex flex-col gap-3">
-                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-800 text-xs dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300">
-                  <span className="font-bold block mb-1">¡Invitación generada con éxito!</span>
-                  Copia el enlace seguro a continuación y compártelo directamente con el usuario:
+                <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-700 dark:text-emerald-300 text-xs">
+                  <p className="font-semibold">Invitación creada</p>
+                  <p className="mt-0.5">
+                    Comparte este enlace directo con el destinatario para que active su cuenta:
+                  </p>
                 </div>
-                <div className="p-2.5 bg-surface-container rounded-lg font-mono text-xs break-all border border-surface-container-highest select-all">
+                <div className="p-3 bg-surface-container rounded-xl font-mono text-xs break-all border border-surface-container-highest select-all">
                   {generatedInviteLink}
                 </div>
                 <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(generatedInviteLink);
-                    showToast('Enlace copiado al portapapeles', 'success');
+                  type="button"
+                  onClick={async () => {
+                    await handleCopyText(generatedInviteLink, 'Enlace de invitación copiado.');
+                    setInviteCopied(true);
                   }}
-                  className="w-full py-2 rounded-lg bg-primary text-on-primary font-medium text-body-sm flex items-center justify-center gap-1.5"
+                  className="min-h-[44px] w-full py-2 px-4 rounded-xl bg-primary text-on-primary font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <span className="material-symbols-outlined text-sm">content_copy</span>
-                  Copiar Enlace al Portapapeles
+                  <span className="material-symbols-outlined text-base">
+                    {inviteCopied ? 'check' : 'content_copy'}
+                  </span>
+                  <span>{inviteCopied ? 'Enlace copiado' : 'Copiar enlace al portapapeles'}</span>
                 </button>
                 <button
+                  type="button"
                   onClick={() => setIsInviteModalOpen(false)}
-                  className="w-full py-2 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface text-body-sm"
+                  className="min-h-[44px] w-full py-2 px-4 rounded-xl bg-surface-container hover:bg-surface-container-high text-on-surface text-xs font-medium cursor-pointer"
                 >
                   Cerrar
                 </button>
               </div>
             ) : (
-              <form onSubmit={handleCreateInvitation} className="mt-4 flex flex-col gap-space-md">
+              <form onSubmit={handleCreateInvitation} className="mt-4 flex flex-col gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-on-surface-variant mb-1">
-                    Correo Electrónico del Destinatario
+                  <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                    Correo electrónico del destinatario
                   </label>
                   <input
                     type="email"
@@ -793,43 +1329,45 @@ export const AdminUsersView: React.FC = () => {
                     placeholder="atleta@vigorcore.com"
                     value={inviteEmail}
                     onChange={e => setInviteEmail(e.target.value)}
-                    className="w-full px-3 py-2 bg-surface-container rounded-lg text-body-sm text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+                    className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-on-surface-variant mb-1">
-                    Rol a Asignar
+                  <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                    Rol a asignar
                   </label>
                   <select
                     value={inviteRole}
-                    onChange={e => setInviteRole(e.target.value as any)}
-                    className="w-full px-3 py-2 bg-surface-container rounded-lg text-body-sm text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+                    onChange={e => setInviteRole(e.target.value as 'athlete' | 'admin')}
+                    className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
                   >
-                    <option value="athlete">Atleta (Acceso ordinario)</option>
-                    {isSuperadmin && <option value="admin">Administrador (Gestión de usuarios)</option>}
+                    <option value="athlete">Atleta (acceso estándar)</option>
+                    {isSuperadmin && (
+                      <option value="admin">Administrador (gestión de usuarios)</option>
+                    )}
                   </select>
                   {!isSuperadmin && (
                     <span className="text-[11px] text-on-surface-variant mt-1 block">
-                      Nota: Solo superadministradores pueden invitar nuevos administradores.
+                      Solo superadministradores pueden invitar otros administradores.
                     </span>
                   )}
                 </div>
 
-                <div className="flex items-center justify-end gap-2 mt-2">
+                <div className="flex items-center justify-end gap-2 mt-1">
                   <button
                     type="button"
                     onClick={() => setIsInviteModalOpen(false)}
-                    className="px-3 py-2 rounded-lg bg-surface-container text-on-surface text-body-sm"
+                    className="min-h-[40px] px-3.5 py-2 rounded-lg bg-surface-container text-on-surface text-xs font-medium cursor-pointer"
                   >
                     Cancelar
                   </button>
                   <button
                     type="submit"
                     disabled={isActionSubmitting}
-                    className="px-4 py-2 rounded-lg bg-primary text-on-primary font-medium text-body-sm disabled:opacity-50 flex items-center gap-1.5"
+                    className="min-h-[40px] px-4 py-2 rounded-lg bg-primary text-on-primary font-semibold text-xs disabled:opacity-50 cursor-pointer"
                   >
-                    {isActionSubmitting ? 'Generando...' : 'Generar Invitación'}
+                    {isActionSubmitting ? 'Generando...' : 'Generar invitación'}
                   </button>
                 </div>
               </form>
@@ -838,55 +1376,64 @@ export const AdminUsersView: React.FC = () => {
         </div>
       )}
 
-      {/* 7. Suspend / Reactivate Modal */}
+      {/* 9. Suspend / Reactivate Modal */}
       {isStatusModalOpen && detailUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="status-modal-title"
+        >
           <div
             className="fixed inset-0 bg-inverse-surface/40 backdrop-blur-xs"
             onClick={() => setIsStatusModalOpen(false)}
           />
-          <div className="relative w-full max-w-md bg-surface-container-lowest rounded-2xl p-space-lg shadow-xl z-10 border border-surface-container">
-            <h3 className="text-lg font-bold text-on-surface flex items-center gap-2">
-              <span className="material-symbols-outlined text-rose-500">warning</span>
-              {detailUser.accountStatus === 'suspended' ? 'Confirmar Reactivación' : 'Confirmar Suspensión'}
+          <div className="relative w-full max-w-md bg-surface-container-lowest rounded-2xl p-5 shadow-xl z-10 border border-surface-container">
+            <h3 id="status-modal-title" className="text-base font-bold text-on-surface">
+              {detailUser.accountStatus === 'suspended'
+                ? 'Confirmar reactivación'
+                : 'Confirmar suspensión'}
             </h3>
             <p className="text-xs text-on-surface-variant mt-1">
               {detailUser.accountStatus === 'suspended'
-                ? `La cuenta de ${detailUser.displayName} será rehabilitada y podrá volver a iniciar sesión.`
-                : `La cuenta de ${detailUser.displayName} será deshabilitada en Firebase Auth, sus sesiones serán revocadas y sus permisos de Firestore quedarán bloqueados inmediatamente.`}
+                ? `La cuenta de ${detailUser.displayName} volverá a quedar habilitada para iniciar sesión.`
+                : `La cuenta de ${detailUser.displayName} quedará bloqueada en PostgreSQL y todas sus sesiones activas serán invalidadas de inmediato.`}
             </p>
 
             <div className="mt-4 flex flex-col gap-3">
               <div>
-                <label className="block text-xs font-semibold text-on-surface-variant mb-1">
-                  Motivo de la acción (requerido para trazabilidad de auditoría)
+                <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                  Motivo administrativo (requerido para auditoría)
                 </label>
                 <textarea
                   rows={3}
                   required
-                  placeholder="Escriba el motivo administrativo..."
+                  placeholder="Describe el motivo de la acción..."
                   value={actionReason}
                   onChange={e => setActionReason(e.target.value)}
-                  className="w-full px-3 py-2 bg-surface-container rounded-lg text-body-sm text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+                  className="w-full px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 mt-2">
+              <div className="flex items-center justify-end gap-2 mt-1">
                 <button
                   type="button"
                   onClick={() => setIsStatusModalOpen(false)}
-                  className="px-3 py-2 rounded-lg bg-surface-container text-on-surface text-body-sm"
+                  className="min-h-[40px] px-3.5 py-2 rounded-lg bg-surface-container text-on-surface text-xs font-medium cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
+                  type="button"
                   onClick={handleToggleAccountStatus}
-                  disabled={isActionSubmitting || !actionReason.trim()}
-                  className={`px-4 py-2 rounded-lg font-medium text-body-sm text-white disabled:opacity-50 ${
-                    detailUser.accountStatus === 'suspended' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'
+                  disabled={isActionSubmitting || !actionReason.trim() || isInspectingSelf}
+                  className={`min-h-[40px] px-4 py-2 rounded-lg font-semibold text-xs text-white disabled:opacity-50 cursor-pointer ${
+                    detailUser.accountStatus === 'suspended'
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-rose-600 hover:bg-rose-700'
                   }`}
                 >
-                  {isActionSubmitting ? 'Procesando...' : 'Confirmar Acción'}
+                  {isActionSubmitting ? 'Procesando...' : 'Confirmar acción'}
                 </button>
               </div>
             </div>
@@ -894,40 +1441,50 @@ export const AdminUsersView: React.FC = () => {
         </div>
       )}
 
-      {/* 8. Change Role Modal (Superadmin Only) */}
+      {/* 10. Change Role Modal (Superadmin Only) */}
       {isRoleModalOpen && detailUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="role-modal-title"
+        >
           <div
             className="fixed inset-0 bg-inverse-surface/40 backdrop-blur-xs"
             onClick={() => setIsRoleModalOpen(false)}
           />
-          <div className="relative w-full max-w-md bg-surface-container-lowest rounded-2xl p-space-lg shadow-xl z-10 border border-surface-container">
-            <h3 className="text-lg font-bold text-on-surface flex items-center gap-2">
-              <span className="material-symbols-outlined text-primary">badge</span>
-              Modificar Rol de Usuario
+          <div className="relative w-full max-w-md bg-surface-container-lowest rounded-2xl p-5 shadow-xl z-10 border border-surface-container">
+            <h3 id="role-modal-title" className="text-base font-bold text-on-surface">
+              Modificar rol RBAC
             </h3>
             <p className="text-xs text-on-surface-variant mt-1">
-              Esta acción actualizará los Custom Claims en Firebase Authentication y se reflejará en la sesión del usuario.
+              El nuevo rol se persistirá en PostgreSQL e incrementará el control de versión del perfil en las próximas validaciones de sesión.
             </p>
 
             <div className="mt-4 flex flex-col gap-3">
               <div>
-                <label className="block text-xs font-semibold text-on-surface-variant mb-1">
-                  Nuevo Rol
+                <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                  Rol asignado
                 </label>
                 <select
                   value={newTargetRole}
+                  disabled={isInspectingSelf}
                   onChange={e => setNewTargetRole(e.target.value as UserRole)}
-                  className="w-full px-3 py-2 bg-surface-container rounded-lg text-body-sm text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+                  className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden disabled:opacity-50"
                 >
-                  <option value="athlete">athlete (Atleta ordinario)</option>
-                  <option value="admin">admin (Personal administrativo)</option>
-                  <option value="superadmin">superadmin (Acceso total)</option>
+                  <option value="athlete">Atleta (acceso estándar)</option>
+                  <option value="admin">Administrador (gestión operativa)</option>
+                  <option value="superadmin">Superadministrador (gobernanza total)</option>
                 </select>
+                {isInspectingSelf && (
+                  <span className="text-[11px] text-error mt-1 block">
+                    Por seguridad, no puedes degradar ni cambiar tu propio rol.
+                  </span>
+                )}
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-on-surface-variant mb-1">
+                <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
                   Justificación administrativa
                 </label>
                 <input
@@ -935,24 +1492,29 @@ export const AdminUsersView: React.FC = () => {
                   placeholder="Motivo del cambio de rol..."
                   value={actionReason}
                   onChange={e => setActionReason(e.target.value)}
-                  className="w-full px-3 py-2 bg-surface-container rounded-lg text-body-sm text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+                  className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 mt-2">
+              <div className="flex items-center justify-end gap-2 mt-1">
                 <button
                   type="button"
                   onClick={() => setIsRoleModalOpen(false)}
-                  className="px-3 py-2 rounded-lg bg-surface-container text-on-surface text-body-sm"
+                  className="min-h-[40px] px-3.5 py-2 rounded-lg bg-surface-container text-on-surface text-xs font-medium cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
+                  type="button"
                   onClick={handleChangeRole}
-                  disabled={isActionSubmitting || newTargetRole === detailUser.role}
-                  className="px-4 py-2 rounded-lg bg-primary text-on-primary font-medium text-body-sm disabled:opacity-50"
+                  disabled={
+                    isActionSubmitting ||
+                    isInspectingSelf ||
+                    newTargetRole === detailUser.role
+                  }
+                  className="min-h-[40px] px-4 py-2 rounded-lg bg-primary text-on-primary font-semibold text-xs disabled:opacity-50 cursor-pointer"
                 >
-                  {isActionSubmitting ? 'Guardando...' : 'Aplicar Rol'}
+                  {isActionSubmitting ? 'Guardando...' : 'Aplicar rol'}
                 </button>
               </div>
             </div>
@@ -960,63 +1522,58 @@ export const AdminUsersView: React.FC = () => {
         </div>
       )}
 
-      {/* 9. Full System Audit Logs Drawer */}
-      {isAuditDrawerOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end">
+      {/* 11. Revoke Invitation Confirmation Modal */}
+      {revokeTargetInv && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="revoke-invite-title"
+        >
           <div
-            className="fixed inset-0 bg-inverse-surface/40 backdrop-blur-xs transition-opacity"
-            onClick={() => setIsAuditDrawerOpen(false)}
+            className="fixed inset-0 bg-inverse-surface/40 backdrop-blur-xs"
+            onClick={() => setRevokeTargetInv(null)}
           />
-          <div className="relative w-full max-w-2xl bg-surface-container-lowest h-full shadow-2xl z-10 flex flex-col overflow-y-auto border-l border-surface-container">
-            <div className="p-space-lg border-b border-surface-container flex items-center justify-between sticky top-0 bg-surface-container-lowest/90 backdrop-blur-sm z-10">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-primary text-xl">history</span>
-                <h2 className="font-headline-sm text-headline-sm font-bold">Registro de Auditoría Append-Only</h2>
+          <div className="relative w-full max-w-md bg-surface-container-lowest rounded-2xl p-5 shadow-xl z-10 border border-surface-container">
+            <h3 id="revoke-invite-title" className="text-base font-bold text-on-surface">
+              Revocar invitación pendiente
+            </h3>
+            <p className="text-xs text-on-surface-variant mt-1">
+              El enlace enviado a{' '}
+              <span className="font-mono text-on-surface">{revokeTargetInv.emailNormalized}</span>{' '}
+              quedará anulado de inmediato.
+            </p>
+
+            <div className="mt-4 flex flex-col gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                  Motivo (opcional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ej. Solicitud cancelada o correo incorrecto..."
+                  value={revokeReason}
+                  onChange={e => setRevokeReason(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+                />
               </div>
-              <button
-                onClick={() => setIsAuditDrawerOpen(false)}
-                className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container"
-              >
-                <span className="material-symbols-outlined">close</span>
-              </button>
-            </div>
 
-            <div className="p-space-lg flex flex-col gap-space-md flex-1">
-              <p className="text-xs text-on-surface-variant">
-                Colección inmutable `adminAuditLogs`. Cada evento administrativo sensible queda sellado con UID del actor, timestamp de servidor y parámetros.
-              </p>
-
-              <div className="flex flex-col gap-2">
-                {auditLogs.length === 0 ? (
-                  <div className="py-12 text-center text-on-surface-variant">
-                    <span className="material-symbols-outlined text-4xl mb-2 text-on-surface-variant/40">
-                      verified_user
-                    </span>
-                    <p className="font-medium">No se registran eventos de auditoría todavía.</p>
-                  </div>
-                ) : (
-                  auditLogs.map(log => (
-                    <div
-                      key={log.eventId}
-                      className="p-space-md bg-surface-container-low rounded-xl border border-surface-container flex flex-col gap-1 text-xs"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-primary uppercase tracking-wider text-[11px]">
-                          {log.action}
-                        </span>
-                        <span className="text-on-surface-variant font-mono">
-                          {new Date(log.timestamp).toLocaleString('es-ES')}
-                        </span>
-                      </div>
-                      {log.reason && <p className="text-on-surface mt-1">{log.reason}</p>}
-                      <div className="mt-1 pt-1 border-t border-surface-container/60 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-on-surface-variant font-mono">
-                        <span>Actor: {log.actorEmail || log.actorUid} ({log.actorRole})</span>
-                        {log.targetEmail && <span>Target: {log.targetEmail}</span>}
-                        {log.targetUid && <span>UID: {log.targetUid}</span>}
-                      </div>
-                    </div>
-                  ))
-                )}
+              <div className="flex items-center justify-end gap-2 mt-1">
+                <button
+                  type="button"
+                  onClick={() => setRevokeTargetInv(null)}
+                  className="min-h-[40px] px-3.5 py-2 rounded-lg bg-surface-container text-on-surface text-xs font-medium cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRevokeInvitationConfirm}
+                  disabled={isActionSubmitting}
+                  className="min-h-[40px] px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs disabled:opacity-50 cursor-pointer"
+                >
+                  {isActionSubmitting ? 'Revocando...' : 'Confirmar revocación'}
+                </button>
               </div>
             </div>
           </div>

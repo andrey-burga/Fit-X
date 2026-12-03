@@ -14,7 +14,9 @@
 import type {
   AccountStatus,
   AdminInvitationModel,
+  AdminPlatformOverviewModel,
   AdminStatsModel,
+  AdminUserEntityCounts,
   AuditLogModel,
   UserAccountModel,
   UserRole,
@@ -88,15 +90,32 @@ export class CatalystHttpAdminRepository implements IAdminGovernanceRepository {
     };
   }
 
+  async getOverview(_actorUid: string): Promise<AdminPlatformOverviewModel> {
+    const res = await this.transport.request<{ overview?: AdminPlatformOverviewModel }>({
+      method: 'GET',
+      path: '/api/v1/admin/overview',
+    });
+    if (!res.data?.overview) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_ADMIN_OVERVIEW_RESPONSE',
+        'GET /api/v1/admin/overview no devolvió métricas válidas.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+    return res.data.overview;
+  }
+
   async getUserDetail(
     _actorUid: string,
     targetUid: string
-  ): Promise<{ user: UserAccountModel; recentLogs: AuditLogModel[] }> {
+  ): Promise<{ user: UserAccountModel; recentLogs: AuditLogModel[]; entityCounts?: AdminUserEntityCounts }> {
     const safeUid = assertSafeIdentifier(targetUid, 'targetUid');
     const res = await this.transport.request<{
       user?: UserAccountModel;
       recentLogs?: AuditLogModel[];
       auditLogs?: AuditLogModel[];
+      entityCounts?: AdminUserEntityCounts;
     }>({
       method: 'GET',
       path: `/api/v1/admin/users/${encodeURIComponent(safeUid)}`,
@@ -112,6 +131,7 @@ export class CatalystHttpAdminRepository implements IAdminGovernanceRepository {
     return {
       user: res.data.user,
       recentLogs: res.data.recentLogs ?? res.data.auditLogs ?? [],
+      entityCounts: res.data.entityCounts,
     };
   }
 

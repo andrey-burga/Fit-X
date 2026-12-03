@@ -509,6 +509,25 @@ export interface AdminStatsModel {
   recentSignups30d?: number;
 }
 
+export interface AdminUserEntityCounts {
+  routines: number;
+  executedWorkouts: number;
+  cardioSessions: number;
+  dailyLogs: number;
+  mealLogs: number;
+  recipes: number;
+  biometricLogs: number;
+}
+
+export interface AdminPlatformOverviewModel extends AdminStatsModel {
+  activeUsers7d: number;
+  totalWorkouts: number;
+  totalCardioSessions: number;
+  totalDailyLogs: number;
+  totalMealLogs: number;
+  totalNutritionLogs: number;
+}
+
 export type ViewId =
   | 'dashboard'
   | 'profile-biometrics'

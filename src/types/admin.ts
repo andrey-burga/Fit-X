@@ -36,6 +36,9 @@ export interface AdminUserSummary {
   suspendedAt?: string;
   suspendedBy?: string;
   suspensionReason?: string;
+  acceptedTermsAt?: string;
+  sessionEpoch?: number;
+  roleVersion?: number;
 }
 
 export interface AdminUserDirectoryFilter {
@@ -67,6 +70,27 @@ export interface AdminPlatformStats {
   pendingVerificationUsers: number;
   pendingInvitations: number;
   recentSignups30d: number;
+}
+
+export interface AdminPlatformOverview extends AdminPlatformStats {
+  activeUsers7d: number;
+  superadmins: number;
+  admins: number;
+  totalWorkouts: number;
+  totalCardioSessions: number;
+  totalDailyLogs: number;
+  totalMealLogs: number;
+  totalNutritionLogs: number;
+}
+
+export interface AdminUserEntityCounts {
+  routines: number;
+  executedWorkouts: number;
+  cardioSessions: number;
+  dailyLogs: number;
+  mealLogs: number;
+  recipes: number;
+  biometricLogs: number;
 }
 
 export interface AdminInvitation {
@@ -132,16 +156,25 @@ export interface AccountAccessRecord {
 }
 
 export type AdminAuditAction =
+  | 'user_login'
+  | 'password_changed'
+  | 'sessions_revoked'
   | 'user_invited'
+  | 'invitation_created'
   | 'invitation_revoked'
   | 'invitation_redeemed'
   | 'role_updated'
+  | 'role_changed'
   | 'account_suspended'
   | 'account_reactivated'
   | 'password_reset_requested'
   | 'superadmin_bootstrapped'
+  | 'superadmin_bootstrapped_offline'
+  | 'superadmin_bootstrap_recovered_offline'
   | 'access_denied'
   | 'directory_synced';
+
+export type AdminAuditQuickFilter = 'all' | 'access' | 'invitations' | 'security';
 
 export interface AdminAuditLog {
   eventId: string;

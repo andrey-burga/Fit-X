@@ -8,6 +8,7 @@
  */
 
 import type {
+  AdminInvitationModel,
   AuditLogModel,
   UserAccountModel,
 } from '../api/contracts/cleanSlateModels.ts';
@@ -16,7 +17,9 @@ import {
   AdminUserSummary,
   AdminUserDirectoryFilter,
   AdminUserDirectoryResult,
+  AdminPlatformOverview,
   AdminPlatformStats,
+  AdminUserEntityCounts,
   AdminAuditLog,
   AdminAuditLogFilter,
   AdminAuditAction,
@@ -93,6 +96,9 @@ function mapAccountToSummary(model: UserAccountModel): AdminUserSummary {
     updatedAt: model.updatedAt,
     suspendedAt: model.suspendedAt,
     suspensionReason: model.suspensionReason,
+    acceptedTermsAt: model.accepted_terms_at,
+    sessionEpoch: model.sessionEpoch,
+    roleVersion: model.roleVersion,
   };
 }
 
@@ -178,7 +184,12 @@ export async function fetchAdminUserDirectory(
  */
 export async function fetchAdminUserDetail(
   targetUid: string
-): Promise<{ user: AdminUserSummary; accessRecord?: AccountAccessRecord; recentLogs: AdminAuditLog[] }> {
+): Promise<{
+  user: AdminUserSummary;
+  accessRecord?: AccountAccessRecord;
+  recentLogs: AdminAuditLog[];
+  entityCounts: AdminUserEntityCounts;
+}> {
   const { actorUid, isDemo } = resolveActorContext();
   if (isDemo || actorUid === 'demo-user') {
     const directory = getSimulatedDirectory({});
@@ -192,6 +203,15 @@ export async function fetchAdminUserDetail(
         updatedAt: found.updatedAt,
       },
       recentLogs: [],
+      entityCounts: {
+        routines: 0,
+        executedWorkouts: 0,
+        cardioSessions: 0,
+        dailyLogs: 0,
+        mealLogs: 0,
+        recipes: 0,
+        biometricLogs: 0,
+      },
     };
   }
 
@@ -206,6 +226,91 @@ export async function fetchAdminUserDetail(
       suspendedAt: summary.suspendedAt,
     },
     recentLogs: detail.recentLogs.map(mapAuditLog),
+    entityCounts: detail.entityCounts ?? {
+      routines: 0,
+      executedWorkouts: 0,
+      cardioSessions: 0,
+      dailyLogs: 0,
+      mealLogs: 0,
+      recipes: 0,
+      biometricLogs: 0,
+    },
+  };
+}
+
+export async function fetchAdminPlatformOverview(): Promise<AdminPlatformOverview> {
+  const { actorUid, isDemo } = resolveActorContext();
+  if (isDemo || actorUid === 'demo-user') {
+    return {
+      totalUsers: 1,
+      activeUsers: 1,
+      activeUsers7d: 1,
+      suspendedUsers: 0,
+      superadmins: 0,
+      admins: 0,
+      pendingVerificationUsers: 0,
+      pendingInvitations: 0,
+      recentSignups30d: 1,
+      totalWorkouts: 0,
+      totalCardioSessions: 0,
+      totalDailyLogs: 0,
+      totalMealLogs: 0,
+      totalNutritionLogs: 0,
+    };
+  }
+
+  const overview = await adminRepo.getOverview(actorUid);
+  return {
+    totalUsers: overview.totalUsers,
+    activeUsers: overview.activeUsers,
+    activeUsers7d: overview.activeUsers7d,
+    suspendedUsers: overview.suspendedUsers,
+    superadmins: overview.superadmins,
+    admins: overview.admins,
+    pendingVerificationUsers: overview.pendingVerificationUsers ?? 0,
+    pendingInvitations: overview.pendingInvitations ?? 0,
+    recentSignups30d: overview.recentSignups30d ?? 0,
+    totalWorkouts: overview.totalWorkouts,
+    totalCardioSessions: overview.totalCardioSessions,
+    totalDailyLogs: overview.totalDailyLogs,
+    totalMealLogs: overview.totalMealLogs,
+    totalNutritionLogs: overview.totalNutritionLogs,
+  };
+}
+
+export async function fetchAdminInvitations(filter: {
+  email?: string;
+  status?: AdminInvitationModel['status'] | 'all';
+  limit?: number;
+} = {}): Promise<AdminInvitationModel[]> {
+  const { actorUid, isDemo } = resolveActorContext();
+  if (isDemo || actorUid === 'demo-user') {
+    return [];
+  }
+  return adminRepo.listInvitations(actorUid, {
+    email: filter.email,
+    status: filter.status ?? 'all',
+    limit: filter.limit ?? 100,
+  });
+}
+
+export async function revokeUserSessions(
+  targetUid: string,
+  reason?: string
+): Promise<{ revokedAll: boolean; targetUid: string; newSessionEpoch: number }> {
+  const { actorUid, isDemo } = resolveActorContext();
+  if (isDemo || actorUid === 'demo-user') {
+    return { revokedAll: true, targetUid, newSessionEpoch: 2 };
+  }
+  const res = await authRepo.revokeSession({
+    scope: 'all',
+    targetUid,
+    reason: reason?.trim() || 'Revocación forzada de sesiones desde Consola Administrativa',
+  });
+  return {
+    revokedAll: Boolean(res.revokedAll ?? true),
+    targetUid: String(res.targetUid ?? targetUid),
+    newSessionEpoch: Number(res.newSessionEpoch ?? 1),
   };
 }
 

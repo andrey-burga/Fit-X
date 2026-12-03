@@ -441,7 +441,8 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
           body.targetUid !== undefined
             ? validateSafeIdentifier(body.targetUid, 'targetUid')
             : actor.catalystUserId;
-        const res = await ctx.authGuard.revokeAllUserSessionsGlobally(actor, targetUid);
+        const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : undefined;
+        const res = await ctx.authGuard.revokeAllUserSessionsGlobally(actor, targetUid, reason);
         return { status: 200, headers: ctx.corsHeaders, body: { success: true, ...res } };
       }
       const rawSid = body.sid !== undefined ? body.sid : actor.sessionId || '';
@@ -893,6 +894,14 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
       const actor = await authenticateForSpec(ctx);
       const stats = await ctx.adminService.getAdminStats(actor);
       return { status: 200, headers: ctx.corsHeaders, body: { success: true, stats } };
+    },
+  },
+  {
+    ...specById('admin.overview.get'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const overview = await ctx.adminService.getPlatformOverview(actor);
+      return { status: 200, headers: ctx.corsHeaders, body: { success: true, overview } };
     },
   },
   {

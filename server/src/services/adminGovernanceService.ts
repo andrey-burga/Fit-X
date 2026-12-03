@@ -44,6 +44,13 @@ import {
   type UpdateItemResult,
 } from '../nosql/cleanSlateEngine.js';
 import { USER_STATUS, type ICatalystAuthRuntime } from '../auth/cleanSlateAuthGuard.js';
+import {
+  createEmptyUserEntityCounts,
+  getAdminPlatformOverviewFromPg,
+  getUserEntityCountsFromPg,
+  type AdminPlatformOverviewStats,
+  type AdminUserEntityCounts,
+} from '../db/adminAnalyticsQueries.js';
 
 export type AdminPermission =
   | 'users:list'
@@ -154,6 +161,17 @@ export class AdminGovernanceService {
       throw new AdminGovernanceError(
         'SELF_SUSPENSION_BLOCKED',
         'Administrators cannot suspend or reactivate their own account.',
+        403
+      );
+    }
+    if (
+      permission === 'users:setRole' &&
+      context?.targetUid === actor.catalystUserId &&
+      context?.targetRole !== actor.role
+    ) {
+      throw new AdminGovernanceError(
+        'SELF_ROLE_CHANGE_BLOCKED',
+        'No puedes degradar ni modificar el rol de tu propia cuenta superadmin.',
         403
       );
     }
@@ -1147,19 +1165,52 @@ export class AdminGovernanceService {
   async getAdminUserDetail(
     actor: AuthoritativeActor,
     targetUid: string
-  ): Promise<{ user: UserAccountItem; recentLogs: AuditLogItem[] }> {
+  ): Promise<{
+    user: UserAccountItem;
+    recentLogs: AuditLogItem[];
+    entityCounts: AdminUserEntityCounts;
+  }> {
     this.assertPermission(actor, 'users:detail', { targetUid });
-    const user = await this.db.fetchItem<UserAccountItem>('Users', { pk: KeyBuilders.userPk(targetUid) }, { consistent_read: true });
+    const user = await this.db.fetchItem<UserAccountItem>(
+      'Users',
+      { pk: KeyBuilders.userPk(targetUid) },
+      { consistent_read: true }
+    );
     if (!user) {
       throw new AdminGovernanceError('USER_NOT_FOUND', 'Target user does not exist.', 404);
     }
-    const logs = await this.db.queryIndex<AuditLogItem>('AuditLogs', {
-      indexName: 'GSI_AuditTarget',
-      partitionKeyValue: targetUid,
-      scanDescending: true,
-      limit: 20,
-    });
-    return { user, recentLogs: logs.items };
+    const [logs, pgEntityCounts] = await Promise.all([
+      this.db.queryIndex<AuditLogItem>('AuditLogs', {
+        indexName: 'GSI_AuditTarget',
+        partitionKeyValue: targetUid,
+        scanDescending: true,
+        limit: 20,
+      }),
+      getUserEntityCountsFromPg(targetUid).catch(() => null),
+    ]);
+    return {
+      user,
+      recentLogs: logs.items,
+      entityCounts: pgEntityCounts ?? createEmptyUserEntityCounts(),
+    };
+  }
+
+  async getPlatformOverview(actor: AuthoritativeActor): Promise<AdminPlatformOverviewStats> {
+    this.assertPermission(actor, 'users:stats');
+    const pgOverview = await getAdminPlatformOverviewFromPg(this.nowMsProvider()).catch(() => null);
+    if (pgOverview) {
+      return pgOverview;
+    }
+    const fallbackStats = await this.getAdminStats(actor);
+    return {
+      ...fallbackStats,
+      activeUsers7d: fallbackStats.activeUsers,
+      totalWorkouts: 0,
+      totalCardioSessions: 0,
+      totalDailyLogs: 0,
+      totalMealLogs: 0,
+      totalNutritionLogs: 0,
+    };
   }
 
   async getAdminStats(actor: AuthoritativeActor): Promise<{

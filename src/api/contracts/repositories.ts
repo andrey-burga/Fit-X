@@ -10,7 +10,9 @@
 import type {
   AccountStatus,
   AdminInvitationModel,
+  AdminPlatformOverviewModel,
   AdminStatsModel,
+  AdminUserEntityCounts,
   AuditLogModel,
   BiometricLogRecord,
   BiometricsPayload,
@@ -271,10 +273,11 @@ export interface AdminDirectoryFilter {
 export interface IAdminGovernanceRepository {
   listUsers(actorUid: string, filter?: AdminDirectoryFilter): Promise<UserAccountModel[]>;
   getStats(actorUid: string): Promise<AdminStatsModel>;
+  getOverview(actorUid: string): Promise<AdminPlatformOverviewModel>;
   getUserDetail(
     actorUid: string,
     targetUid: string
-  ): Promise<{ user: UserAccountModel; recentLogs: AuditLogModel[] }>;
+  ): Promise<{ user: UserAccountModel; recentLogs: AuditLogModel[]; entityCounts?: AdminUserEntityCounts }>;
   listInvitations(
     actorUid: string,
     filter?: { email?: string; status?: AdminInvitationModel['status'] | 'all'; limit?: number; startKey?: string }
