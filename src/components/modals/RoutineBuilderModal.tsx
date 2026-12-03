@@ -433,14 +433,14 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/55 backdrop-blur-xs animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] bg-black/55 backdrop-blur-xs animate-in fade-in duration-150"
       role="dialog"
       aria-modal="true"
       aria-labelledby="routine-builder-title"
     >
       <form
         onSubmit={handleSubmit}
-        className="bg-surface-container-lowest rounded-2xl max-w-6xl w-full max-h-[94vh] shadow-2xl border border-surface-container flex flex-col overflow-hidden"
+        className="bg-surface-container-lowest rounded-2xl max-w-6xl w-full max-h-[calc(100dvh-1rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-h-[92vh] shadow-2xl border border-surface-container flex flex-col overflow-hidden"
       >
         {/* Modal Header */}
         <div className="px-4 sm:px-6 py-4 border-b border-surface-container bg-surface-container-low flex items-center justify-between gap-3 shrink-0">
@@ -1115,7 +1115,7 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
         </div>
 
         {/* Sticky Footer */}
-        <div className="px-4 sm:px-6 py-3.5 border-t border-surface-container bg-surface-container-low flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-6 pt-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] sm:py-3.5 border-t border-surface-container bg-surface-container-low flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
           <span className="text-xs text-on-surface-variant">
             Los cambios se guardan directamente en tu cuenta sin alterar el historial de entrenamientos pasados.
           </span>

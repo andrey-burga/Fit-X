@@ -1955,7 +1955,7 @@ export const DailyLogView: React.FC = () => {
           </div>
 
           {/* Daily Notes */}
-          <div className="bg-surface-container-lowest rounded-xl p-space-lg border border-surface-container/60 shadow-xs flex flex-col gap-space-sm">
+          <div className="bg-surface-container-lowest rounded-xl p-space-lg pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-space-lg border border-surface-container/60 shadow-xs flex flex-col gap-space-sm">
             <div className="flex items-center gap-2 pb-2 border-b border-surface-container/60">
               <span className="material-symbols-outlined text-primary">edit_note</span>
               <h3 className="font-title-sm text-base font-semibold text-on-surface">

@@ -513,12 +513,12 @@ export const FoodSubstitutionModal: React.FC<FoodSubstitutionModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-black/55 backdrop-blur-xs"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-black/55 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="food-substitution-title"
     >
-      <div className="bg-surface-container-lowest w-full max-w-4xl rounded-2xl shadow-2xl border border-surface-container flex flex-col max-h-[92vh] overflow-hidden">
+      <div className="bg-surface-container-lowest w-full max-w-4xl rounded-2xl shadow-2xl border border-surface-container flex flex-col max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-h-[92vh] overflow-hidden">
         {/* Header */}
         <header className="px-5 py-4 border-b border-surface-container flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
@@ -550,7 +550,7 @@ export const FoodSubstitutionModal: React.FC<FoodSubstitutionModalProps> = ({
         </header>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 flex flex-col gap-5">
+        <div className="flex-1 overflow-y-auto p-5 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-5 flex flex-col gap-5">
           {/* Row 1: Source Food + Equivalence Criterion */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
             {/* Base Food Panel */}

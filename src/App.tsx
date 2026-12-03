@@ -192,13 +192,13 @@ const AppContent: React.FC = () => {
           {/* Top Header */}
           <Header onOpenSearch={() => setIsSearchOpen(true)} />
 
-          {/* View Content with padding for top fixed header and mobile bottom nav */}
-          <main className="flex-1 pt-14 md:pt-16 pb-20 md:pb-6">
+          {/* View Content with padding for top fixed header + safe-area and mobile bottom nav */}
+          <main className="flex-1 pt-[calc(3.5rem+env(safe-area-inset-top))] md:pt-[calc(4rem+env(safe-area-inset-top))] pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-8">
             {renderActiveView()}
           </main>
 
           {/* Discreet Legal & Contact Footer */}
-          <LegalLinksFooter className="pb-20 md:pb-5" />
+          <LegalLinksFooter className="pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-5" />
         </div>
 
         {/* Mobile Bottom Navigation (< md) */}

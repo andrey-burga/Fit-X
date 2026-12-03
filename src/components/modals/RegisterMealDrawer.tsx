@@ -143,7 +143,7 @@ export const RegisterMealDrawer: React.FC = () => {
     <div className="fixed inset-0 bg-inverse-surface/40 backdrop-blur-xs z-50 flex justify-end animate-in fade-in duration-200">
       <div className="w-full max-w-lg bg-surface-container-lowest h-full shadow-2xl flex flex-col justify-between overflow-y-auto animate-in slide-in-from-right duration-300">
         {/* Header */}
-        <div className="p-space-lg bg-surface-container-low/50 flex items-start justify-between border-b border-surface-container/50">
+        <div className="p-space-lg pt-[max(1.25rem,env(safe-area-inset-top))] bg-surface-container-low/50 flex items-start justify-between border-b border-surface-container/50">
           <div className="flex flex-col gap-0.5">
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-primary" />
@@ -542,7 +542,7 @@ export const RegisterMealDrawer: React.FC = () => {
           </div>
 
           {/* Footer Actions */}
-          <div className="pt-4 flex items-center justify-end gap-space-sm border-t border-surface-container/50">
+          <div className="pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-0 flex items-center justify-end gap-space-sm border-t border-surface-container/50">
             <button
               type="button"
               onClick={closeMealDrawer}

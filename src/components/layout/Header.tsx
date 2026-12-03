@@ -91,7 +91,8 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSearch }) => {
   };
 
   return (
-    <header className="fixed top-0 left-0 md:left-64 lg:left-72 right-0 h-14 md:h-16 bg-surface-container-lowest/95 backdrop-blur-xl z-40 flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-5 border-b border-surface-container/70">
+    <header className="fixed top-0 left-0 md:left-64 lg:left-72 right-0 pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] min-h-14 md:min-h-16 bg-surface-container-lowest/95 backdrop-blur-xl z-40 border-b border-surface-container/70">
+      <div className="h-14 md:h-16 flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-5">
       {/* Left: Mobile Menu Button + Short View Title */}
       <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
         <button
@@ -232,6 +233,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSearch }) => {
             <span className="material-symbols-outlined text-2xl text-primary">account_circle</span>
           )}
         </button>
+      </div>
       </div>
     </header>
   );

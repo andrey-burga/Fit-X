@@ -258,12 +258,12 @@ export const AiMealParserModal: React.FC<AiMealParserModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ai-meal-modal-title"
     >
-      <div className="w-full max-w-3xl bg-surface-container-lowest border border-surface-container rounded-2xl shadow-xl flex flex-col max-h-[92vh] overflow-hidden">
+      <div className="w-full max-w-3xl bg-surface-container-lowest border border-surface-container rounded-2xl shadow-xl flex flex-col max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-h-[92vh] overflow-hidden">
         {/* Modal Header */}
         <div className="px-5 py-4 border-b border-surface-container flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -523,7 +523,7 @@ export const AiMealParserModal: React.FC<AiMealParserModalProps> = ({
         </div>
 
         {/* Modal Footer */}
-        <div className="px-5 py-3.5 border-t border-surface-container bg-surface-container-low/50 flex flex-wrap items-center justify-between gap-2">
+        <div className="px-5 pt-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] sm:py-3.5 border-t border-surface-container bg-surface-container-low/50 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-on-surface-variant">
             Puedes editar cualquier gramo o macro antes de guardar.
           </span>

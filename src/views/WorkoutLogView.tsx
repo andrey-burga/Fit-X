@@ -951,8 +951,8 @@ export const WorkoutLogView: React.FC = () => {
 
         {/* MODAL DE DETALLE DE SESIÓN HISTÓRICA */}
         {selectedHistoricalWorkout && (
-          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-surface-container-lowest max-w-2xl w-full max-h-[90vh] rounded-2xl shadow-2xl border border-surface-container flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <div className="bg-surface-container-lowest max-w-2xl w-full max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-h-[90vh] rounded-2xl shadow-2xl border border-surface-container flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
               {/* Header */}
               <div className="p-space-lg border-b border-surface-container/60 flex items-start justify-between gap-4">
                 <div className="flex flex-col gap-1">
@@ -1082,7 +1082,7 @@ export const WorkoutLogView: React.FC = () => {
               </div>
 
               {/* Footer */}
-              <div className="p-space-md border-t border-surface-container/60 bg-surface-container-low flex justify-end">
+              <div className="p-space-md pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-space-md border-t border-surface-container/60 bg-surface-container-low flex justify-end">
                 <button
                   type="button"
                   onClick={() => setSelectedHistoricalWorkout(null)}
@@ -1106,7 +1106,7 @@ export const WorkoutLogView: React.FC = () => {
   const estimatedCaloriesBurned = Math.round(sessionTonnage * 0.02 + (sessionSeconds / 60) * 5);
 
   return (
-    <div className="flex flex-col w-full animate-in fade-in duration-150 pb-20">
+    <div className="flex flex-col w-full animate-in fade-in duration-150 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-8">
       {/* Top Gym Session Header */}
       <section className="w-full bg-surface-container-lowest px-4 sm:px-gutter-desktop py-space-lg shadow-xs border-b border-surface-container/40">
         <div className="max-w-[1400px] mx-auto flex flex-col xl:flex-row xl:items-center xl:justify-between gap-space-lg">
@@ -2051,8 +2051,8 @@ export const WorkoutLogView: React.FC = () => {
 
       {/* FINISH WORKOUT SUMMARY MODAL */}
       {isFinishModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface-container-lowest max-w-lg w-full rounded-2xl shadow-xl border border-surface-container p-space-lg flex flex-col gap-space-md animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] overflow-y-auto">
+          <div className="bg-surface-container-lowest max-w-lg w-full max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto rounded-2xl shadow-xl border border-surface-container p-space-lg flex flex-col gap-space-md animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between pb-2 border-b border-surface-container/50">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary text-2xl">check_circle</span>
@@ -2168,7 +2168,7 @@ export const WorkoutLogView: React.FC = () => {
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-space-sm pt-2 flex-wrap">
+            <div className="flex items-center justify-end gap-space-sm pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-0 flex-wrap">
               <button
                 type="button"
                 disabled={isSubmittingSet}
@@ -2201,7 +2201,7 @@ export const WorkoutLogView: React.FC = () => {
 
       {/* ABANDON CONFIRMATION MODAL */}
       {isAbandonModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <div className="bg-surface-container-lowest max-w-md w-full rounded-2xl shadow-xl border border-surface-container p-space-lg flex flex-col gap-space-md animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center gap-2 text-error">
               <span className="material-symbols-outlined text-2xl">warning</span>
@@ -2210,7 +2210,7 @@ export const WorkoutLogView: React.FC = () => {
             <p className="font-body-md text-sm text-secondary">
               Se cancelará la sesión en vivo y las series incompletas no se acumularán en el tonelaje de hoy.
             </p>
-            <div className="flex items-center justify-end gap-space-sm pt-2">
+            <div className="flex items-center justify-end gap-space-sm pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-0">
               <button
                 type="button"
                 onClick={() => setIsAbandonModalOpen(false)}

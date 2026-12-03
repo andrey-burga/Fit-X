@@ -73,7 +73,7 @@ export const NotificationPanel: React.FC = () => {
       {/* Slide-in / Popup container */}
       <div className="relative w-full max-w-md h-full sm:h-auto sm:max-h-[85vh] bg-surface-container-lowest rounded-none sm:rounded-2xl shadow-2xl border border-surface-container z-10 flex flex-col overflow-hidden sm:mt-16 sm:mr-4">
         {/* Header */}
-        <div className="p-space-md border-b border-surface-container/40 flex items-center justify-between bg-surface-container-lowest">
+        <div className="p-space-md pt-[max(0.75rem,env(safe-area-inset-top))] sm:pt-space-md border-b border-surface-container/40 flex items-center justify-between bg-surface-container-lowest">
           <div className="flex items-center gap-space-xs">
             <span className="material-symbols-outlined text-primary text-xl">notifications</span>
             <span className="font-headline-sm text-base font-bold text-on-surface">
@@ -204,7 +204,7 @@ export const NotificationPanel: React.FC = () => {
         </div>
 
         {/* Footer actions */}
-        <div className="p-3 border-t border-surface-container/40 bg-surface-container-low flex items-center justify-between gap-2">
+        <div className="p-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-3 border-t border-surface-container/40 bg-surface-container-low flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={markAllNotificationsAsRead}

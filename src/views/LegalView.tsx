@@ -102,7 +102,7 @@ export const LegalView: React.FC = () => {
   return (
     <div className="min-h-screen bg-background text-on-background font-landing-body flex flex-col">
       {/* Barra superior pública */}
-      <header className="sticky top-0 z-30 bg-background/95 backdrop-blur-sm border-b border-outline-variant/50">
+      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] bg-background/95 backdrop-blur-sm border-b border-outline-variant/50">
         <div className="max-w-[1040px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
           <button
             type="button"

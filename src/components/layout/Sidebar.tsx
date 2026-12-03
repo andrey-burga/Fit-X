@@ -89,7 +89,8 @@ export const Sidebar: React.FC = () => {
     <div className="flex flex-col h-full justify-between">
       <div className="flex flex-col min-h-0 flex-1 overflow-y-auto">
         {/* Brand Header */}
-        <div className="px-4 h-14 md:h-16 flex items-center justify-between border-b border-surface-container/70 shrink-0">
+        <div className="px-4 pt-[env(safe-area-inset-top)] min-h-14 md:min-h-16 border-b border-surface-container/70 shrink-0">
+          <div className="h-14 md:h-16 flex items-center justify-between">
           <button
             type="button"
             onClick={() => handleNavClick('dashboard-nutricional')}
@@ -116,6 +117,7 @@ export const Sidebar: React.FC = () => {
           >
             <span className="material-symbols-outlined">close</span>
           </button>
+          </div>
         </div>
 
         {/* Clean Grouped Navigation */}
@@ -132,7 +134,7 @@ export const Sidebar: React.FC = () => {
       </div>
 
       {/* Clean Footer: Athlete Profile + Logout */}
-      <div className="p-3 border-t border-surface-container/70 bg-surface-container-lowest shrink-0 flex flex-col gap-1.5">
+      <div className="p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-surface-container/70 bg-surface-container-lowest shrink-0 flex flex-col gap-1.5">
         <button
           type="button"
           onClick={() => {

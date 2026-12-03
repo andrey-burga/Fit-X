@@ -121,8 +121,8 @@ export const InstallPwaBanner: React.FC<InstallPwaBannerProps> = ({
   };
 
   const bottomPositionClass = hasBottomNav
-    ? 'bottom-[calc(4.25rem+env(safe-area-inset-bottom))] md:bottom-5'
-    : 'bottom-[calc(1rem+env(safe-area-inset-bottom))] md:bottom-5';
+    ? 'bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-4'
+    : 'bottom-[max(1rem,env(safe-area-inset-bottom))] md:bottom-4';
 
   return (
     <aside

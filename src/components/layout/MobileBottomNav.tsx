@@ -39,7 +39,7 @@ export const MobileBottomNav: React.FC = () => {
   return (
     <nav
       aria-label="Navegación rápida móvil"
-      className="fixed bottom-0 inset-x-0 z-40 md:hidden bg-surface-container-lowest/95 backdrop-blur-xl border-t border-surface-container/80 pb-[env(safe-area-inset-bottom)]"
+      className="fixed bottom-0 inset-x-0 z-40 md:hidden bg-surface-container-lowest/95 backdrop-blur-xl border-t border-surface-container/80 pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
     >
       <div className="grid grid-cols-5 items-stretch h-14">
         {PRIMARY_SHORTCUTS.map(item => {
