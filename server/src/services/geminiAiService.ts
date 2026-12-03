@@ -2,7 +2,7 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * VigorCore — Server-Only Gemini 2.5 Flash AI Service
+ * VigorCore — Server-Only Gemini AI Service
  *
  * Security Guarantees:
  * - Reads `process.env.GEMINI_API_KEY` exclusively on the Node.js server.
@@ -11,7 +11,7 @@
  * - Redacts secrets from upstream error messages before returning safe JSON responses.
  */
 
-import { GoogleGenAI, Type, type Schema } from '@google/genai';
+import { GoogleGenAI, Type, type GenerateContentParameters, type Schema } from '@google/genai';
 import {
   get14DayAthleteTelemetryFromPg,
   summarize14DayTelemetryFromEntities,
@@ -22,10 +22,92 @@ import { redactSecretsFromString } from '../sdk/catalystSdkBridge.js';
 import type { AthleteDataService } from './athleteDataService.js';
 import type { AuthoritativeActor } from '../types/cleanSlate.js';
 
-export const GEMINI_MODEL_NAME = 'gemini-2.5-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+export const GEMINI_MODEL_FALLBACKS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-2.5-flash-lite',
+] as const;
 export const AI_RATE_LIMIT_MAX_REQUESTS = 25;
 export const AI_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000; // 1 hour
 const MISSING_KEY_MESSAGE = 'Configura GEMINI_API_KEY en Render para activar el asistente IA';
+
+export function resolveGeminiModelCandidates(): string[] {
+  const envModel = (process.env.GEMINI_MODEL || '').trim();
+  const primary = envModel || DEFAULT_GEMINI_MODEL;
+  const seen = new Set<string>();
+  const candidates: string[] = [];
+  for (const model of [primary, ...GEMINI_MODEL_FALLBACKS]) {
+    if (model && !seen.has(model)) {
+      seen.add(model);
+      candidates.push(model);
+    }
+  }
+  return candidates;
+}
+
+function isGeminiModelNotFoundError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') {
+    return typeof err === 'string' && /\b404\b|NOT_FOUND|no longer available/i.test(err);
+  }
+  const obj = err as Record<string, any>;
+  if (
+    obj.status === 404 ||
+    obj.statusCode === 404 ||
+    obj.code === 404 ||
+    obj.error?.code === 404 ||
+    obj.error?.status === 'NOT_FOUND'
+  ) {
+    return true;
+  }
+  const msg = typeof obj.message === 'string' ? obj.message : '';
+  return /\b404\b|NOT_FOUND|is no longer available|not found for API version|not supported for generateContent/i.test(
+    msg
+  );
+}
+
+async function generateContentWithModelFallback(
+  ai: GoogleGenAI,
+  params: Omit<GenerateContentParameters, 'model'>,
+  contextLabel: string
+): Promise<{ text: string; modelUsed: string }> {
+  const candidates = resolveGeminiModelCandidates();
+  let lastError: unknown;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const model = candidates[i];
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        ...params,
+      });
+      return { text: response.text ?? '', modelUsed: model };
+    } catch (err) {
+      lastError = err;
+      const hasNext = i < candidates.length - 1;
+      if (hasNext && isGeminiModelNotFoundError(err)) {
+        console.warn(
+          JSON.stringify({
+            event: 'VIGORCORE_GEMINI_MODEL_FALLBACK',
+            failedModel: model,
+            nextModel: candidates[i + 1],
+          })
+        );
+        continue;
+      }
+      break;
+    }
+  }
+
+  const safeMsg = redactSecretsFromString(
+    lastError instanceof Error ? lastError.message : 'Error al consultar Gemini.'
+  );
+  throw new GeminiAiError(
+    502,
+    'GEMINI_UPSTREAM_ERROR',
+    `${contextLabel}: ${safeMsg.slice(0, 180)}`
+  );
+}
 
 export type ValidMealMoment = 'desayuno' | 'almuerzo' | 'merienda' | 'cena' | 'snack';
 
@@ -268,10 +350,9 @@ export async function parseMealWithGemini(
     `Descripción del atleta: "${description}"`,
   ].join('\n');
 
-  let rawText: string | undefined;
-  try {
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL_NAME,
+  const { text: rawText } = await generateContentWithModelFallback(
+    ai,
+    {
       contents: userPrompt,
       config: {
         systemInstruction,
@@ -279,16 +360,9 @@ export async function parseMealWithGemini(
         responseSchema: PARSE_MEAL_SCHEMA,
         temperature: 0.2,
       },
-    });
-    rawText = response.text;
-  } catch (err) {
-    const safeMsg = redactSecretsFromString(err instanceof Error ? err.message : 'Error al consultar Gemini.');
-    throw new GeminiAiError(
-      502,
-      'GEMINI_UPSTREAM_ERROR',
-      `No se pudo analizar la comida con Gemini: ${safeMsg.slice(0, 180)}`
-    );
-  }
+    },
+    'No se pudo analizar la comida con Gemini'
+  );
 
   if (!rawText || !rawText.trim()) {
     throw new GeminiAiError(502, 'GEMINI_EMPTY_RESPONSE', 'Gemini devolvió una respuesta vacía.');
@@ -409,10 +483,9 @@ export async function generateWeeklyCoachWithGemini(
 
   const userPrompt = `Resumen real de los últimos 14 días (${telemetry.windowStartDate} a ${telemetry.windowEndDate}):\n${JSON.stringify(telemetry, null, 2)}`;
 
-  let rawText: string | undefined;
-  try {
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL_NAME,
+  const { text: rawText } = await generateContentWithModelFallback(
+    ai,
+    {
       contents: userPrompt,
       config: {
         systemInstruction,
@@ -420,16 +493,9 @@ export async function generateWeeklyCoachWithGemini(
         responseSchema: WEEKLY_COACH_SCHEMA,
         temperature: 0.3,
       },
-    });
-    rawText = response.text;
-  } catch (err) {
-    const safeMsg = redactSecretsFromString(err instanceof Error ? err.message : 'Error al consultar Gemini.');
-    throw new GeminiAiError(
-      502,
-      'GEMINI_UPSTREAM_ERROR',
-      `No se pudo generar el análisis semanal con Gemini: ${safeMsg.slice(0, 180)}`
-    );
-  }
+    },
+    'No se pudo generar el análisis semanal con Gemini'
+  );
 
   if (!rawText || !rawText.trim()) {
     throw new GeminiAiError(502, 'GEMINI_EMPTY_RESPONSE', 'Gemini devolvió una respuesta vacía.');
