@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#0b1c30"/>
+  <rect x="28" y="28" width="456" height="456" rx="92" fill="none" stroke="#1e3a5f" stroke-width="4"/>
+  <!-- Geometric VigorCore athletic 'V' + upward kinetic chevron -->
+  <path d="M116 144 L182 144 L256 312 L330 144 L396 144 L288 384 L224 384 Z" fill="#68dba9"/>
+  <!-- Precision biometric core bar / pulse accent -->
+  <path d="M188 144 L256 292 L324 144 L286 144 L256 212 L226 144 Z" fill="#00855d"/>
+  <rect x="218" y="96" width="76" height="22" rx="11" fill="#68dba9"/>
+</svg>

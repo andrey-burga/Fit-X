@@ -39,6 +39,7 @@ import { NotificationPreferencesModal } from './components/modals/NotificationPr
 import { GlobalSearchModal } from './components/modals/GlobalSearchModal';
 import { RecipeModal } from './components/modals/RecipeModal';
 import { AssignRecipeModal } from './components/modals/AssignRecipeModal';
+import { InstallPwaBanner } from './components/modals/InstallPwaBanner';
 
 const AppContent: React.FC = () => {
   const { currentPath, authStatus, isAuthenticated, currentUser, currentUserRole } = useApp();
@@ -95,6 +96,7 @@ const AppContent: React.FC = () => {
     return (
       <>
         <LandingView />
+        <InstallPwaBanner />
         <ToastNotification />
       </>
     );
@@ -120,6 +122,7 @@ const AppContent: React.FC = () => {
     return (
       <div className="min-h-screen bg-surface text-on-surface antialiased font-body-md selection:bg-primary-fixed selection:text-on-primary-fixed">
         <LoginView />
+        <InstallPwaBanner />
         <ToastNotification />
       </div>
     );
@@ -209,6 +212,7 @@ const AppContent: React.FC = () => {
         <GlobalSearchModal isOpen={isSearchOpen} onClose={() => setIsSearchOpen(false)} />
         <RecipeModal />
         <AssignRecipeModal />
+        <InstallPwaBanner hasBottomNav />
         <ToastNotification />
       </div>
     </ProtectedRoute>
