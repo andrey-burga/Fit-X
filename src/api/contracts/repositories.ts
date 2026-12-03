@@ -262,6 +262,8 @@ export interface IAthleteWorkspaceRepository {
 
   parseMealWithAi(description: string, mealMoment?: string): Promise<AiParseMealResult>;
   generateWeeklyCoachWithAi(): Promise<AiWeeklyCoachResult>;
+  generateRoutineWithAi(input: AiGenerateRoutineInput): Promise<AiGeneratedRoutineDraft>;
+  analyzeRoutineCoachWithAi(): Promise<AiRoutineCoachResult>;
 }
 
 export interface AiParsedMealItem {
@@ -309,6 +311,88 @@ export interface AiWeeklyCoachResult {
     bodyWeight?: {
       latestWeightKg: number | null;
       delta14dKg: number | null;
+    };
+  };
+}
+
+export interface AiGenerateRoutineInput {
+  goal: 'hipertrofia' | 'fuerza' | 'recomposicion' | 'resistencia';
+  daysPerWeek: number;
+  experienceLevel: 'principiante' | 'intermedio' | 'avanzado';
+  focusNotes?: string;
+}
+
+export interface AiGeneratedRoutineExerciseDraft {
+  name: string;
+  muscleGroup:
+    | 'pecho'
+    | 'espalda'
+    | 'hombros'
+    | 'biceps'
+    | 'triceps'
+    | 'cuadriceps'
+    | 'isquios'
+    | 'gluteos'
+    | 'gemelos'
+    | 'core'
+    | 'cuerpo_completo';
+  sets: number;
+  repRange: string;
+  targetRir: number;
+  restSeconds: number;
+  notes: string;
+}
+
+export interface AiGeneratedRoutineDayDraft {
+  dayNumber: number;
+  name: string;
+  isRestDay: boolean;
+  focusDescription: string;
+  exercises: AiGeneratedRoutineExerciseDraft[];
+}
+
+export interface AiGeneratedRoutineDraft {
+  name: string;
+  goal: 'hipertrofia' | 'fuerza' | 'recomposicion' | 'resistencia';
+  frequencyDays: number;
+  description: string;
+  days: AiGeneratedRoutineDayDraft[];
+}
+
+export interface AiRoutineCoachResult {
+  deloadRecommended: boolean;
+  fatigueLevel: 'bajo' | 'moderado' | 'alto';
+  headline: string;
+  progressionInsights: string[];
+  deloadProtocol: {
+    reason: string;
+    volumeReductionPercent: number;
+    intensityNote: string;
+    durationDays: number;
+  };
+  generatedAt: string;
+  windowStartDate: string;
+  windowEndDate: string;
+  metricsSnapshot?: {
+    activeRoutine?: {
+      id: string;
+      name: string;
+      goal: string;
+      frequencyDays: number;
+      totalPlannedWeeklySets: number;
+    } | null;
+    strength28d?: {
+      completedWorkouts: number;
+      totalEffectiveSets: number;
+      totalTonnageKg: number;
+      avgEffectiveRir: number | null;
+      avgSessionRpe: number | null;
+    };
+    runningAndCardio28d?: {
+      runningSessions: number;
+      totalRunningKm: number;
+      avgRunningPaceFormatted: string;
+      totalCardioMinutes: number;
     };
   };
 }

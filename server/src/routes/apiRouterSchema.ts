@@ -31,6 +31,8 @@ import { redactSecretsFromString } from '../sdk/catalystSdkBridge.js';
 import type { AthleteDataService } from '../services/athleteDataService.js';
 import {
   GeminiAiError,
+  generateRoutineCoachWithGemini,
+  generateRoutineWithGemini,
   generateWeeklyCoachWithGemini,
   parseMealWithGemini,
 } from '../services/geminiAiService.js';
@@ -1736,6 +1738,42 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
     handler: async ctx => {
       const actor = await authenticateForSpec(ctx);
       const result = await generateWeeklyCoachWithGemini(actor, ctx.athleteService);
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          ...result,
+        },
+      };
+    },
+  },
+  {
+    ...specById('ai.generateRoutine'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const result = await generateRoutineWithGemini(actor.catalystUserId, {
+        goal: body.goal,
+        daysPerWeek: body.daysPerWeek,
+        experienceLevel: body.experienceLevel,
+        focusNotes: body.focusNotes,
+      });
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          ...result,
+        },
+      };
+    },
+  },
+  {
+    ...specById('ai.routineCoach'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const result = await generateRoutineCoachWithGemini(actor, ctx.athleteService);
       return {
         status: 200,
         headers: ctx.corsHeaders,

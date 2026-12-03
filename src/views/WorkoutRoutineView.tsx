@@ -20,6 +20,7 @@ import {
   ExerciseRecommendation,
   DeloadProposal,
 } from '../services/workoutAutoregulationService';
+import { athleteRepo, type AiRoutineCoachResult } from '../services/catalystClient';
 
 export const WorkoutRoutineView: React.FC = () => {
   const {
@@ -69,6 +70,12 @@ export const WorkoutRoutineView: React.FC = () => {
   const [isDeloadModalOpen, setIsDeloadModalOpen] = useState(false);
   const [selectedRecommendation, setSelectedRecommendation] = useState<ExerciseRecommendation | null>(null);
   const [isSuggestionModalOpen, setIsSuggestionModalOpen] = useState(false);
+
+  // AI Progression & Deload Coach state
+  const [aiRoutineCoachResult, setAiRoutineCoachResult] = useState<AiRoutineCoachResult | null>(null);
+  const [isAnalyzingRoutineCoach, setIsAnalyzingRoutineCoach] = useState(false);
+  const [aiRoutineCoachError, setAiRoutineCoachError] = useState<string | null>(null);
+  const [isCloningAiDeload, setIsCloningAiDeload] = useState(false);
 
   // Fallback to first day if current day is not in active routine
   const currentDay = useMemo<RoutineDay | null>(() => {
@@ -168,6 +175,82 @@ export const WorkoutRoutineView: React.FC = () => {
       isDefault: true,
     });
     setActiveRoutineId(newId);
+  };
+
+  const handleAnalyzeRoutineCoach = async () => {
+    setAiRoutineCoachError(null);
+    if (isDemoMode) {
+      setAiRoutineCoachError(
+        'Inicia sesión con tu cuenta para analizar tus últimas 4 semanas de entrenamiento y fatiga.'
+      );
+      return;
+    }
+    setIsAnalyzingRoutineCoach(true);
+    try {
+      const result = await athleteRepo.analyzeRoutineCoachWithAi();
+      setAiRoutineCoachResult(result);
+    } catch (err: unknown) {
+      setAiRoutineCoachError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo completar el análisis de fatiga y progresión con IA.'
+      );
+    } finally {
+      setIsAnalyzingRoutineCoach(false);
+    }
+  };
+
+  const handleCloneAiDeloadRoutine = async () => {
+    if (!activeRoutine || !aiRoutineCoachResult || isCloningAiDeload) return;
+    setIsCloningAiDeload(true);
+    try {
+      const pct = Math.max(20, Math.min(60, Math.round(aiRoutineCoachResult.deloadProtocol.volumeReductionPercent || 35)));
+      const factor = 1 - pct / 100;
+      const baseName = activeRoutine.name.replace(/\s*\(Descarga.*\)$/i, '').trim();
+      const deloadName = `${baseName} (Descarga -${pct}%)`.slice(0, 180);
+
+      const deloadDays: RoutineDay[] = activeRoutine.days.map((day, idx) => {
+        if (day.isRestDay) {
+          return { ...day, id: `${day.id}_deload_${idx + 1}` };
+        }
+        return {
+          ...day,
+          id: `${day.id}_deload_${idx + 1}`,
+          name: day.name.includes('Descarga') ? day.name : `${day.name} • Descarga`,
+          focusDescription: `Semana de Descarga (-${pct}% volumen)`,
+          exercises: day.exercises.map(ex => {
+            const reducedSets = Math.max(1, Math.round(ex.sets * factor));
+            const preservedRir = Math.min(4, Math.max(ex.targetRir ?? 2, 3));
+            return {
+              ...ex,
+              id: `${ex.id}_dl_${Math.random().toString(36).slice(2, 6)}`,
+              sets: reducedSets,
+              targetRir: preservedRir,
+              notes: `[Descarga -${pct}% series] ${aiRoutineCoachResult.deloadProtocol.intensityNote}`.slice(0, 300),
+            };
+          }),
+        };
+      });
+
+      const newId = await createCustomRoutine({
+        name: deloadName,
+        description: `Microciclo de descarga (${aiRoutineCoachResult.deloadProtocol.durationDays} días · -${pct}% series): ${aiRoutineCoachResult.deloadProtocol.reason}`.slice(0, 2000),
+        goal: activeRoutine.goal,
+        frequencyDays: activeRoutine.frequencyDays,
+        days: deloadDays,
+        isActive: true,
+        isDefault: true,
+      });
+      setActiveRoutineId(newId);
+      showToast(`Copia "${deloadName}" creada y activada sin alterar tu rutina original`, 'success');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'No se pudo crear la copia de semana de descarga',
+        'warning'
+      );
+    } finally {
+      setIsCloningAiDeload(false);
+    }
   };
 
   const handleCloneTemplate = async (templateId: string) => {
@@ -1130,6 +1213,164 @@ export const WorkoutRoutineView: React.FC = () => {
               </span>
               <span>{isStartingWorkout ? 'Iniciando...' : `Comenzar Sesión ${currentDay?.shortName || ''}`}</span>
             </button>
+          </div>
+
+          {/* AI Progression & Deload Coach Card */}
+          <div className="bg-surface-container-lowest rounded-2xl p-space-lg shadow-xs border border-surface-container/60 flex flex-col gap-space-md">
+            <div className="flex items-start justify-between gap-2 pb-2 border-b border-surface-container/40">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-lg">auto_awesome</span>
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-headline-sm text-sm sm:text-base text-on-surface font-bold truncate">
+                    Coach de Progresión &amp; Descarga (IA)
+                  </h3>
+                  <p className="text-[11px] text-on-surface-variant">
+                    Evalúa tus últimas 4 semanas de fuerza, RIR y running
+                  </p>
+                </div>
+              </div>
+
+              {aiRoutineCoachResult && (
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wide shrink-0 ${
+                    aiRoutineCoachResult.fatigueLevel === 'alto'
+                      ? 'bg-error-container text-on-error-container'
+                      : aiRoutineCoachResult.fatigueLevel === 'moderado'
+                        ? 'bg-amber-100 text-amber-900'
+                        : 'bg-primary/10 text-primary'
+                  }`}
+                >
+                  Fatiga: {aiRoutineCoachResult.fatigueLevel}
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleAnalyzeRoutineCoach}
+              disabled={isAnalyzingRoutineCoach}
+              className="w-full min-h-[42px] py-2.5 px-4 rounded-xl bg-surface-container-low hover:bg-surface-container border border-primary/30 text-primary font-bold text-xs sm:text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <span className={`material-symbols-outlined text-base ${isAnalyzingRoutineCoach ? 'animate-spin' : ''}`}>
+                {isAnalyzingRoutineCoach ? 'progress_activity' : 'psychology_alt'}
+              </span>
+              <span>
+                {isAnalyzingRoutineCoach
+                  ? 'Analizando 28 días en Neon DB...'
+                  : aiRoutineCoachResult
+                    ? 'Volver a analizar fatiga y progresión'
+                    : 'Analizar fatiga y progresión'}
+              </span>
+            </button>
+
+            {aiRoutineCoachError && (
+              <div className="p-3 rounded-xl bg-error-container text-on-error-container border border-error/30 text-xs flex items-start gap-2">
+                <span className="material-symbols-outlined text-base shrink-0 mt-0.5">warning</span>
+                <span>{aiRoutineCoachError}</span>
+              </div>
+            )}
+
+            {aiRoutineCoachResult && (
+              <div className="flex flex-col gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-1.5">
+                  <div className="font-bold text-on-surface text-sm leading-snug">
+                    {aiRoutineCoachResult.headline}
+                  </div>
+                  {aiRoutineCoachResult.metricsSnapshot && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-on-surface-variant font-code-data tabular-nums">
+                      <span>
+                        {aiRoutineCoachResult.metricsSnapshot.strength28d?.completedWorkouts ?? 0} sesiones fuerza
+                      </span>
+                      <span>•</span>
+                      <span>
+                        {(aiRoutineCoachResult.metricsSnapshot.strength28d?.totalTonnageKg ?? 0).toLocaleString('es-ES')} kg
+                      </span>
+                      {aiRoutineCoachResult.metricsSnapshot.strength28d?.avgEffectiveRir !== null &&
+                        aiRoutineCoachResult.metricsSnapshot.strength28d?.avgEffectiveRir !== undefined && (
+                          <>
+                            <span>•</span>
+                            <span>
+                              RIR medio {aiRoutineCoachResult.metricsSnapshot.strength28d.avgEffectiveRir}
+                            </span>
+                          </>
+                        )}
+                      <span>•</span>
+                      <span>
+                        {aiRoutineCoachResult.metricsSnapshot.runningAndCardio28d?.totalRunningKm ?? 0} km run
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <span className="font-label-sm text-[11px] uppercase tracking-wider text-on-surface-variant font-semibold">
+                    Ajustes de Progresión Recomendados
+                  </span>
+                  <ul className="flex flex-col gap-1.5">
+                    {aiRoutineCoachResult.progressionInsights.map((insight, idx) => (
+                      <li
+                        key={idx}
+                        className="flex items-start gap-2 p-2.5 rounded-xl bg-surface-container-low/70 border border-surface-container/60 text-on-surface leading-relaxed"
+                      >
+                        <span className="material-symbols-outlined text-sm text-primary shrink-0 mt-0.5">
+                          trending_up
+                        </span>
+                        <span>{insight}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div
+                  className={`p-3.5 rounded-xl border flex flex-col gap-2.5 ${
+                    aiRoutineCoachResult.deloadRecommended
+                      ? 'bg-amber-50/90 border-amber-300 text-amber-950'
+                      : 'bg-surface-container-low border-surface-container text-on-surface'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-xs flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-base">
+                        {aiRoutineCoachResult.deloadRecommended ? 'battery_alert' : 'battery_charging_full'}
+                      </span>
+                      <span>
+                        {aiRoutineCoachResult.deloadRecommended
+                          ? `Descarga recomendada (-${aiRoutineCoachResult.deloadProtocol.volumeReductionPercent}% series · ${aiRoutineCoachResult.deloadProtocol.durationDays}d)`
+                          : `Protocolo de descarga opcional (-${aiRoutineCoachResult.deloadProtocol.volumeReductionPercent}% series · ${aiRoutineCoachResult.deloadProtocol.durationDays}d)`}
+                      </span>
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed opacity-90">
+                    {aiRoutineCoachResult.deloadProtocol.reason}
+                  </p>
+                  <p className="text-[11px] font-medium opacity-90">
+                    <strong>Intensidad:</strong> {aiRoutineCoachResult.deloadProtocol.intensityNote}
+                  </p>
+
+                  <button
+                    type="button"
+                    onClick={handleCloneAiDeloadRoutine}
+                    disabled={isCloningAiDeload}
+                    className={`w-full min-h-[42px] px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors ${
+                      aiRoutineCoachResult.deloadRecommended
+                        ? 'bg-primary hover:bg-primary-container text-on-primary shadow-xs'
+                        : 'bg-surface-container-lowest hover:bg-surface-container text-primary border border-primary/30'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-base">
+                      {isCloningAiDeload ? 'sync' : 'content_copy'}
+                    </span>
+                    <span>
+                      {isCloningAiDeload
+                        ? 'Clonando rutina de descarga...'
+                        : 'Crear copia de Semana de Descarga'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Muscle Volume Breakdown (Derived Dynamically) */}

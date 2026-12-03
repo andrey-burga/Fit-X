@@ -14,8 +14,11 @@
 import { GoogleGenAI, Type, type GenerateContentParameters, type Schema } from '@google/genai';
 import {
   get14DayAthleteTelemetryFromPg,
+  get28DayRoutineCoachContextFromPg,
   summarize14DayTelemetryFromEntities,
+  summarize28DayRoutineCoachContextFromEntities,
   type Athlete14DayTelemetry,
+  type Athlete28DayRoutineCoachContext,
   type TelemetryRawEntity,
 } from '../db/athleteAiTelemetryQueries.js';
 import { redactSecretsFromString } from '../sdk/catalystSdkBridge.js';
@@ -538,5 +541,560 @@ export async function generateWeeklyCoachWithGemini(
     windowStartDate: telemetry.windowStartDate,
     windowEndDate: telemetry.windowEndDate,
     metricsSnapshot: telemetry,
+  };
+}
+
+// ============================================================================
+// AI Programming & Progression Coach:
+//  1) generateRoutineWithGemini (POST /api/v1/ai/generate-routine)
+//  2) generateRoutineCoachWithGemini (POST /api/v1/ai/routine-coach)
+// ============================================================================
+
+export type ValidRoutineGoal = 'hipertrofia' | 'fuerza' | 'recomposicion' | 'resistencia';
+export type ValidExperienceLevel = 'principiante' | 'intermedio' | 'avanzado';
+export type ValidMuscleGroup =
+  | 'pecho'
+  | 'espalda'
+  | 'hombros'
+  | 'biceps'
+  | 'triceps'
+  | 'cuadriceps'
+  | 'isquios'
+  | 'gluteos'
+  | 'gemelos'
+  | 'core'
+  | 'cuerpo_completo';
+
+const VALID_MUSCLE_GROUPS = new Set<ValidMuscleGroup>([
+  'pecho',
+  'espalda',
+  'hombros',
+  'biceps',
+  'triceps',
+  'cuadriceps',
+  'isquios',
+  'gluteos',
+  'gemelos',
+  'core',
+  'cuerpo_completo',
+]);
+
+export interface AiGeneratedRoutineExerciseDraft {
+  name: string;
+  muscleGroup: ValidMuscleGroup;
+  sets: number;
+  repRange: string;
+  targetRir: number;
+  restSeconds: number;
+  notes: string;
+}
+
+export interface AiGeneratedRoutineDayDraft {
+  dayNumber: number;
+  name: string;
+  isRestDay: boolean;
+  focusDescription: string;
+  exercises: AiGeneratedRoutineExerciseDraft[];
+}
+
+export interface AiGeneratedRoutineDraft {
+  name: string;
+  goal: ValidRoutineGoal;
+  frequencyDays: number;
+  description: string;
+  days: AiGeneratedRoutineDayDraft[];
+}
+
+export interface AiRoutineCoachResponse {
+  deloadRecommended: boolean;
+  fatigueLevel: 'bajo' | 'moderado' | 'alto';
+  headline: string;
+  progressionInsights: string[];
+  deloadProtocol: {
+    reason: string;
+    volumeReductionPercent: number;
+    intensityNote: string;
+    durationDays: number;
+  };
+  generatedAt: string;
+  windowStartDate: string;
+  windowEndDate: string;
+  metricsSnapshot: Athlete28DayRoutineCoachContext;
+}
+
+const GENERATE_ROUTINE_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    name: {
+      type: Type.STRING,
+      description: 'Nombre claro y profesional del programa semanal en español.',
+    },
+    goal: {
+      type: Type.STRING,
+      description: 'Uno de: hipertrofia, fuerza, recomposicion, resistencia.',
+    },
+    frequencyDays: {
+      type: Type.NUMBER,
+      description: 'Número de días efectivos de entrenamiento de fuerza a la semana (1-7).',
+    },
+    description: {
+      type: Type.STRING,
+      description: 'Resumen metodológico del microciclo (1-2 frases).',
+    },
+    days: {
+      type: Type.ARRAY,
+      description: 'Lista ordenada de los días del microciclo semanal.',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          dayNumber: {
+            type: Type.NUMBER,
+            description: 'Número correlativo del día (1, 2, 3...).',
+          },
+          name: {
+            type: Type.STRING,
+            description: 'Nombre corto de la sesión (ej. "Empuje (Pecho, Hombro, Tríceps)" o "Descanso / Fondo Running").',
+          },
+          isRestDay: {
+            type: Type.BOOLEAN,
+            description: 'true solo si el día no incluye trabajo de fuerza.',
+          },
+          focusDescription: {
+            type: Type.STRING,
+            description: 'Foco neuromuscular o de recuperación del día.',
+          },
+          exercises: {
+            type: Type.ARRAY,
+            description: 'Ejercicios prescritos en orden lógico (compuestos primero, accesorios después). Vacío si isRestDay es true.',
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                name: {
+                  type: Type.STRING,
+                  description: 'Nombre canónico en español del ejercicio (ej. "Press de Banca Plano con Barra").',
+                },
+                muscleGroup: {
+                  type: Type.STRING,
+                  description: 'Uno exacto de: pecho, espalda, hombros, biceps, triceps, cuadriceps, isquios, gluteos, gemelos, core, cuerpo_completo.',
+                },
+                sets: {
+                  type: Type.NUMBER,
+                  description: 'Número de series efectivas (entre 2 y 6).',
+                },
+                repRange: {
+                  type: Type.STRING,
+                  description: 'Rango de repeticiones en formato "min-max", por ejemplo "6-8" o "10-12".',
+                },
+                targetRir: {
+                  type: Type.NUMBER,
+                  description: 'Repeticiones en recámara objetivo (0 a 4).',
+                },
+                restSeconds: {
+                  type: Type.NUMBER,
+                  description: 'Descanso entre series en segundos (60 a 240).',
+                },
+                notes: {
+                  type: Type.STRING,
+                  description: 'Indicaciones técnicas breves de ejecución o progresión.',
+                },
+              },
+              required: ['name', 'muscleGroup', 'sets', 'repRange', 'targetRir', 'restSeconds', 'notes'],
+            },
+          },
+        },
+        required: ['dayNumber', 'name', 'isRestDay', 'focusDescription', 'exercises'],
+      },
+    },
+  },
+  required: ['name', 'goal', 'frequencyDays', 'description', 'days'],
+};
+
+const ROUTINE_COACH_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    deloadRecommended: {
+      type: Type.BOOLEAN,
+      description: 'true si los últimos 28 días muestran fatiga acumulada, caída de RIR hacia 0, estancamiento sostenido o sobrecarga concurrente con running; false si puede seguir progresando.',
+    },
+    fatigueLevel: {
+      type: Type.STRING,
+      description: 'Nivel de fatiga estimada: exactamente "bajo", "moderado" o "alto".',
+    },
+    headline: {
+      type: Type.STRING,
+      description: 'Diagnóstico titular directo en español (máximo 20 palabras) citando la tendencia real.',
+    },
+    progressionInsights: {
+      type: Type.ARRAY,
+      description: 'De 3 a 5 recomendaciones concretas de progresión de carga, ajustes de RIR, o redistribución de volumen por grupo muscular.',
+      items: { type: Type.STRING },
+    },
+    deloadProtocol: {
+      type: Type.OBJECT,
+      description: 'Protocolo práctico para una semana de descarga ejecutable sobre la rutina activa.',
+      properties: {
+        reason: {
+          type: Type.STRING,
+          description: 'Motivo fisiológico o de carga de trabajo que justifica el protocolo.',
+        },
+        volumeReductionPercent: {
+          type: Type.NUMBER,
+          description: 'Porcentaje recomendado de reducción de series efectivas (entre 30 y 50, típicamente 35 o 40).',
+        },
+        intensityNote: {
+          type: Type.STRING,
+          description: 'Pauta de intensidad/RIR durante la descarga (ej. mantener cargas base con RIR 3-4 sin llegar al fallo).',
+        },
+        durationDays: {
+          type: Type.NUMBER,
+          description: 'Duración recomendada del microciclo de descarga en días (típicamente 7).',
+        },
+      },
+      required: ['reason', 'volumeReductionPercent', 'intensityNote', 'durationDays'],
+    },
+  },
+  required: ['deloadRecommended', 'fatigueLevel', 'headline', 'progressionInsights', 'deloadProtocol'],
+};
+
+function normalizeRoutineGoal(rawGoal: unknown): ValidRoutineGoal {
+  const s = typeof rawGoal === 'string' ? rawGoal.trim().toLowerCase() : '';
+  if (s.includes('fuerz') || s === 'strength') return 'fuerza';
+  if (s.includes('recomp') || s.includes('hibrid') || s.includes('híbrid')) return 'recomposicion';
+  if (s.includes('resist') || s.includes('defin') || s.includes('endur')) return 'resistencia';
+  return 'hipertrofia';
+}
+
+function normalizeExperienceLevel(rawLevel: unknown): ValidExperienceLevel {
+  const s = typeof rawLevel === 'string' ? rawLevel.trim().toLowerCase() : '';
+  if (s.includes('avanz') || s === 'advanced') return 'avanzado';
+  if (s.includes('princ') || s.includes('begin') || s.includes('novat')) return 'principiante';
+  return 'intermedio';
+}
+
+function normalizeMuscleGroup(rawMg: unknown): ValidMuscleGroup {
+  const s = typeof rawMg === 'string' ? rawMg.trim().toLowerCase() : '';
+  if (VALID_MUSCLE_GROUPS.has(s as ValidMuscleGroup)) {
+    return s as ValidMuscleGroup;
+  }
+  if (s.includes('pech') || s.includes('pector')) return 'pecho';
+  if (s.includes('espald') || s.includes('dorsal')) return 'espalda';
+  if (s.includes('hombr') || s.includes('deltoid')) return 'hombros';
+  if (s.includes('bicep') || s.includes('bícep')) return 'biceps';
+  if (s.includes('tricep') || s.includes('trícep')) return 'triceps';
+  if (s.includes('cuad')) return 'cuadriceps';
+  if (s.includes('isqui') || s.includes('femoral')) return 'isquios';
+  if (s.includes('glut')) return 'gluteos';
+  if (s.includes('gemel') || s.includes('pantorr')) return 'gemelos';
+  if (s.includes('core') || s.includes('abdom')) return 'core';
+  return 'cuerpo_completo';
+}
+
+function normalizeRepRange(rawRange: unknown): string {
+  if (typeof rawRange === 'string') {
+    const nums = rawRange.match(/\d+/g);
+    if (nums && nums.length >= 2) {
+      const min = Math.max(1, Math.min(50, Number(nums[0])));
+      const max = Math.max(min, Math.min(60, Number(nums[1])));
+      return `${min}-${max}`;
+    }
+    if (nums && nums.length === 1) {
+      const val = Math.max(1, Math.min(50, Number(nums[0])));
+      return `${val}-${val}`;
+    }
+  }
+  return '8-12';
+}
+
+export async function generateRoutineWithGemini(
+  uid: string,
+  input: {
+    goal?: unknown;
+    daysPerWeek?: unknown;
+    experienceLevel?: unknown;
+    focusNotes?: unknown;
+  }
+): Promise<AiGeneratedRoutineDraft> {
+  const goal = normalizeRoutineGoal(input.goal);
+  const experienceLevel = normalizeExperienceLevel(input.experienceLevel);
+  const rawDays =
+    typeof input.daysPerWeek === 'number'
+      ? input.daysPerWeek
+      : typeof input.daysPerWeek === 'string' && input.daysPerWeek.trim() !== ''
+        ? Number(input.daysPerWeek)
+        : 4;
+  if (!Number.isFinite(rawDays) || rawDays < 1 || rawDays > 7) {
+    throw new GeminiAiError(
+      400,
+      'INVALID_DAYS_PER_WEEK',
+      'Los días por semana deben estar entre 1 y 7.'
+    );
+  }
+  const daysPerWeek = Math.round(rawDays);
+
+  const focusNotes =
+    typeof input.focusNotes === 'string' ? input.focusNotes.trim().slice(0, 1000) : '';
+
+  const ai = getConfiguredGeminiClient();
+  aiRateLimiter.consume(uid);
+
+  const systemInstruction = [
+    'Eres un Arquitecto de Programación Deportiva y Ciencia del Entrenamiento (NSCA / hipertrofia basada en evidencia y entrenamiento híbrido con running).',
+    'Diseña una rutina semanal realista, equilibrada en volumen por grupo muscular y lista para ejecutar en gimnasio.',
+    'Reglas estrictas:',
+    '- Usa nombres de ejercicios estándar y claros en español (ej. "Press de Banca Plano con Barra", "Press Inclinado con Mancuernas (30°)", "Remo en Polea Baja con Agarre Neutro", "Jalón al Pecho en Polea Alta", "Sentadilla Trasera con Barra", "Peso Muerto Rumano con Barra", "Prensa de Piernas Inclinada 45°", "Curl Femoral Sentado en Máquina", "Elevaciones Laterales con Mancuernas", "Press Militar con Mancuernas", "Curl de Bíceps con Barra Z", "Extensión de Tríceps en Polea con Cuerda", "Elevación de Talones de Pie en Máquina", "Plancha Abdominal con Lastre").',
+    '- Ordena cada sesión empezando por movimientos multiarticulares pesados (RIR 1-2, 120-180s descanso) seguidos de accesorios/aislamiento (RIR 1-2, 60-90s descanso).',
+    '- Si el atleta menciona running o fondos (ej. sábado), distribuye la fatiga de piernas lejos del día de fondo largo o incluye el día correspondiente según corresponda.',
+    '- Respeta exactamente el número de días de entrenamiento solicitados (puedes incluir días de descanso si la estructura semanal lo requiere, marcando isRestDay=true y exercises=[]).',
+    '- Responde exclusivamente en español siguiendo el esquema JSON solicitado.',
+  ].join('\n');
+
+  const userPrompt = [
+    `Objetivo principal: ${goal}`,
+    `Días de entrenamiento por semana: ${daysPerWeek}`,
+    `Nivel de experiencia: ${experienceLevel}`,
+    `Preferencias y notas del atleta: ${focusNotes || 'Sin restricciones adicionales; equilibrar empuje, tracción y pierna.'}`,
+  ].join('\n');
+
+  const { text: rawText } = await generateContentWithModelFallback(
+    ai,
+    {
+      contents: userPrompt,
+      config: {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema: GENERATE_ROUTINE_SCHEMA,
+        temperature: 0.35,
+      },
+    },
+    'No se pudo generar el borrador de rutina con Gemini'
+  );
+
+  if (!rawText || !rawText.trim()) {
+    throw new GeminiAiError(502, 'GEMINI_EMPTY_RESPONSE', 'Gemini devolvió una respuesta vacía.');
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new GeminiAiError(502, 'GEMINI_INVALID_JSON', 'La rutina generada no es JSON válido.');
+  }
+
+  const obj = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  const rawDayList = Array.isArray(obj.days) ? obj.days : [];
+
+  const days: AiGeneratedRoutineDayDraft[] = rawDayList
+    .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object'))
+    .slice(0, 7)
+    .map((d, idx) => {
+      const isRestDay = Boolean(d.isRestDay);
+      const rawExercises = !isRestDay && Array.isArray(d.exercises) ? d.exercises : [];
+      const exercises: AiGeneratedRoutineExerciseDraft[] = rawExercises
+        .filter((ex): ex is Record<string, unknown> => Boolean(ex && typeof ex === 'object'))
+        .slice(0, 12)
+        .map(ex => {
+          const exName =
+            typeof ex.name === 'string' && ex.name.trim()
+              ? ex.name.trim().slice(0, 120)
+              : 'Ejercicio Principal';
+          return {
+            name: exName,
+            muscleGroup: normalizeMuscleGroup(ex.muscleGroup),
+            sets: Math.round(clampRound(ex.sets, 1, 10, 0)),
+            repRange: normalizeRepRange(ex.repRange),
+            targetRir: clampRound(ex.targetRir, 0, 5, 1),
+            restSeconds: Math.round(clampRound(ex.restSeconds, 30, 300, 0)),
+            notes:
+              typeof ex.notes === 'string' && ex.notes.trim()
+                ? ex.notes.trim().slice(0, 260)
+                : 'Ejecución controlada manteniendo técnica estricta.',
+          };
+        });
+
+      const resolvedIsRest = isRestDay || exercises.length === 0;
+      const dayNumber = Math.round(clampRound(d.dayNumber ?? idx + 1, 1, 14, 0));
+      const dayName =
+        typeof d.name === 'string' && d.name.trim()
+          ? d.name.trim().slice(0, 120)
+          : resolvedIsRest
+            ? 'Descanso Activo'
+            : `Sesión ${idx + 1}`;
+      const focusDescription =
+        typeof d.focusDescription === 'string' && d.focusDescription.trim()
+          ? d.focusDescription.trim().slice(0, 180)
+          : resolvedIsRest
+            ? 'Recuperación activa y movilidad'
+            : 'Fuerza e Hipertrofia';
+
+      return {
+        dayNumber,
+        name: dayName,
+        isRestDay: resolvedIsRest,
+        focusDescription,
+        exercises: resolvedIsRest ? [] : exercises,
+      };
+    });
+
+  const trainingDaysCount = days.filter(d => !d.isRestDay && d.exercises.length > 0).length;
+  if (days.length === 0 || trainingDaysCount === 0) {
+    throw new GeminiAiError(
+      502,
+      'INVALID_GENERATED_ROUTINE',
+      'El asistente IA no generó días de entrenamiento válidos. Intenta precisar tu solicitud.'
+    );
+  }
+
+  return {
+    name:
+      typeof obj.name === 'string' && obj.name.trim()
+        ? obj.name.trim().slice(0, 180)
+        : `Programa ${goal.charAt(0).toUpperCase() + goal.slice(1)} (${trainingDaysCount} días)`,
+    goal: normalizeRoutineGoal(obj.goal || goal),
+    frequencyDays: Math.max(1, Math.min(7, trainingDaysCount || daysPerWeek)),
+    description:
+      typeof obj.description === 'string' && obj.description.trim()
+        ? obj.description.trim().slice(0, 500)
+        : `Rutina estructurada de ${trainingDaysCount} días enfocada en ${goal} para nivel ${experienceLevel}.`,
+    days,
+  };
+}
+
+async function resolveAthlete28DayRoutineCoachContext(
+  actor: AuthoritativeActor,
+  athleteService: AthleteDataService
+): Promise<Athlete28DayRoutineCoachContext> {
+  const pgContext = await get28DayRoutineCoachContextFromPg(actor.catalystUserId);
+  if (pgContext) {
+    return pgContext;
+  }
+
+  const snapshot = await athleteService.hydrateAthleteWorkspace(actor, { maxPages: 5 });
+  const entities: TelemetryRawEntity[] = [];
+  const pushItems = (items: typeof snapshot.workoutRoutines) => {
+    for (const item of items) {
+      entities.push({
+        entityType: item.entityType,
+        entityDate: item.entityDateKey || '',
+        createdAt: item.createdAt,
+        payload: item.payload,
+      });
+    }
+  };
+  pushItems(snapshot.workoutRoutines);
+  pushItems(snapshot.executedWorkouts);
+  pushItems(snapshot.workoutSets);
+  pushItems(snapshot.cardioSessions);
+
+  return summarize28DayRoutineCoachContextFromEntities(entities);
+}
+
+export async function generateRoutineCoachWithGemini(
+  actor: AuthoritativeActor,
+  athleteService: AthleteDataService
+): Promise<AiRoutineCoachResponse> {
+  const ai = getConfiguredGeminiClient();
+  aiRateLimiter.consume(actor.catalystUserId);
+
+  const context = await resolveAthlete28DayRoutineCoachContext(actor, athleteService);
+
+  const systemInstruction = [
+    'Eres el Head Coach de Programación, Sobrecarga Progresiva y Fatiga de VigorCore.',
+    'Analiza las últimas 4 semanas (28 días) de rutina activa, tonelaje semanal, RIR/RPE medio, progresión por ejercicio y volumen de running/cardio.',
+    'Criterios científicos para evaluar fatiga y recomendar descarga (Deload):',
+    '- Recomienda deloadRecommended=true cuando: (a) el RIR efectivo cayó cerca de 0-0.5 o RPE > 8.8 de forma sostenida, (b) hay múltiples ejercicios estancados/regresando en 1RM estimado pese a volumen alto, (c) hay un pico abrupto de tonelaje + alto kilometraje de running concurrente, o (d) lleva 4 semanas completas de alta densidad.',
+    '- Si el atleta tiene pocas sesiones registradas en 28 días o muestra RIR saludable (1.5-3) con progresión positiva, recomienda deloadRecommended=false (fatigueLevel="bajo" o "moderado"), pero entrega igualmente un deloadProtocol coherente por si el atleta decide ejecutar una descarga preventiva.',
+    '- En progressionInsights cita ejercicios, kg, % de cambio, series o km reales de los datos sin inventar cifras.',
+    '- Responde exclusivamente en español siguiendo el esquema JSON solicitado.',
+  ].join('\n');
+
+  const userPrompt = `Contexto real de los últimos 28 días (${context.windowStartDate} a ${context.windowEndDate}):\n${JSON.stringify(context, null, 2)}`;
+
+  const { text: rawText } = await generateContentWithModelFallback(
+    ai,
+    {
+      contents: userPrompt,
+      config: {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema: ROUTINE_COACH_SCHEMA,
+        temperature: 0.25,
+      },
+    },
+    'No se pudo analizar la progresión y fatiga con Gemini'
+  );
+
+  if (!rawText || !rawText.trim()) {
+    throw new GeminiAiError(502, 'GEMINI_EMPTY_RESPONSE', 'Gemini devolvió una respuesta vacía.');
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new GeminiAiError(502, 'GEMINI_INVALID_JSON', 'La respuesta del Coach de Progresión no es JSON válido.');
+  }
+
+  const obj = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  const rawFatigue = typeof obj.fatigueLevel === 'string' ? obj.fatigueLevel.trim().toLowerCase() : '';
+  const fatigueLevel: 'bajo' | 'moderado' | 'alto' =
+    rawFatigue === 'alto' || rawFatigue === 'high'
+      ? 'alto'
+      : rawFatigue === 'bajo' || rawFatigue === 'low'
+        ? 'bajo'
+        : 'moderado';
+
+  const deloadRecommended = Boolean(obj.deloadRecommended);
+
+  const rawInsights = Array.isArray(obj.progressionInsights) ? obj.progressionInsights : [];
+  const cleanedInsights = rawInsights
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .map(v => v.trim().slice(0, 340))
+    .slice(0, 6);
+
+  const progressionInsights =
+    cleanedInsights.length > 0
+      ? cleanedInsights
+      : [
+          'Registra RIR y cargas efectivas en tus sesiones principales para calibrar la sobrecarga doble con mayor precisión.',
+        ];
+
+  const rawProtocol =
+    obj.deloadProtocol && typeof obj.deloadProtocol === 'object'
+      ? (obj.deloadProtocol as Record<string, unknown>)
+      : {};
+
+  const volumeReductionPercent = Math.round(
+    clampRound(rawProtocol.volumeReductionPercent ?? 35, 20, 60, 0)
+  );
+  const durationDays = Math.round(clampRound(rawProtocol.durationDays ?? 7, 5, 14, 0));
+
+  const deloadProtocol = {
+    reason:
+      typeof rawProtocol.reason === 'string' && rawProtocol.reason.trim()
+        ? rawProtocol.reason.trim().slice(0, 360)
+        : deloadRecommended
+          ? 'Reducción temporal de volumen para disipar fatiga neuromuscular y articular acumulada.'
+          : 'Protocolo preventivo disponible si percibes fatiga articular o pérdida de rendimiento.',
+    volumeReductionPercent,
+    intensityNote:
+      typeof rawProtocol.intensityNote === 'string' && rawProtocol.intensityNote.trim()
+        ? rawProtocol.intensityNote.trim().slice(0, 320)
+        : 'Mantén las cargas principales habituales reduciendo series efectivas y trabajando a RIR 3-4.',
+    durationDays,
+  };
+
+  return {
+    deloadRecommended,
+    fatigueLevel,
+    headline:
+      typeof obj.headline === 'string' && obj.headline.trim()
+        ? obj.headline.trim().slice(0, 220)
+        : 'Diagnóstico de Progresión y Fatiga (Últimos 28 días)',
+    progressionInsights,
+    deloadProtocol,
+    generatedAt: new Date().toISOString(),
+    windowStartDate: context.windowStartDate,
+    windowEndDate: context.windowEndDate,
+    metricsSnapshot: context,
   };
 }

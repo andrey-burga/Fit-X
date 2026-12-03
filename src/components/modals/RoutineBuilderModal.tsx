@@ -16,6 +16,8 @@ import {
   MUSCLE_GROUP_LABELS,
   resolvePlannedExerciseDisplay,
 } from '../../utils/workoutHistoryHelpers';
+import { useApp } from '../../context/AppContext';
+import { athleteRepo, type AiGenerateRoutineInput } from '../../services/catalystClient';
 
 interface RoutineBuilderModalProps {
   isOpen: boolean;
@@ -112,6 +114,106 @@ function buildDefaultPlannedConfig(exercise: ExerciseItem, orderIndex: number): 
   };
 }
 
+function normalizeMatchText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function inferEquipmentFromExerciseName(rawName: string): EquipmentRequired {
+  const n = normalizeMatchText(rawName);
+  if (n.includes('mancuerna')) return 'mancuerna';
+  if (n.includes('polea') || n.includes('jalon') || n.includes('cuerda') || n.includes('cable')) return 'polea';
+  if (n.includes('maquina') || n.includes('prensa') || n.includes('multipower') || n.includes('hack') || n.includes('extension de cuadriceps') || n.includes('curl femoral') || n.includes('pec deck')) return 'maquina';
+  if (n.includes('kettlebell') || n.includes('pesa rusa')) return 'kettlebell';
+  if (n.includes('banda')) return 'bandas';
+  if (n.includes('dominada') || n.includes('fondo') || n.includes('flexion') || n.includes('plancha') || n.includes('peso corporal') || n.includes('calistenia')) return 'peso_corporal';
+  return 'barra';
+}
+
+function parseRepRangeString(repRange: string): { repsMin: number; repsMax: number } {
+  const nums = repRange.match(/\d+/g);
+  if (nums && nums.length >= 2) {
+    const min = Math.max(1, Math.min(200, Number(nums[0])));
+    const max = Math.max(min, Math.min(200, Number(nums[1])));
+    return { repsMin: min, repsMax: max };
+  }
+  if (nums && nums.length === 1) {
+    const v = Math.max(1, Math.min(200, Number(nums[0])));
+    return { repsMin: v, repsMax: v };
+  }
+  return { repsMin: 8, repsMax: 12 };
+}
+
+function resolveCatalogOrCreateCustomExercise(
+  rawName: string,
+  muscleGroup: MuscleGroup
+): { exercise: ExerciseItem; createdCustom: boolean } {
+  const catalog = getAllExercises();
+  const targetNorm = normalizeMatchText(rawName);
+
+  // 1. Exact normalized match
+  const exact = catalog.find(item => normalizeMatchText(item.name) === targetNorm);
+  if (exact) {
+    return { exercise: exact, createdCustom: false };
+  }
+
+  // 2. Significant token overlap match (Spanish stopwords removed)
+  const stopWords = new Set(['de', 'con', 'en', 'el', 'la', 'los', 'las', 'al', 'a', 'y', 'por']);
+  const targetTokens = targetNorm
+    .split(' ')
+    .filter(t => t.length > 2 && !stopWords.has(t));
+
+  let bestMatch: ExerciseItem | null = null;
+  let bestScore = 0;
+
+  if (targetTokens.length > 0) {
+    for (const candidate of catalog) {
+      const candNorm = normalizeMatchText(candidate.name);
+      if (candNorm.includes(targetNorm) || targetNorm.includes(candNorm)) {
+        const sameMuscleBoost = candidate.muscleGroup === muscleGroup ? 0.15 : 0;
+        const score = 0.85 + sameMuscleBoost;
+        if (score > bestScore) {
+          bestScore = score;
+          bestMatch = candidate;
+        }
+        continue;
+      }
+
+      const candTokens = candNorm
+        .split(' ')
+        .filter(t => t.length > 2 && !stopWords.has(t));
+      if (candTokens.length === 0) continue;
+
+      const overlapCount = targetTokens.filter(t => candTokens.includes(t)).length;
+      const denominator = Math.max(targetTokens.length, candTokens.length);
+      const jaccardish = overlapCount / denominator;
+      const score = candidate.muscleGroup === muscleGroup ? jaccardish + 0.12 : jaccardish;
+      if (overlapCount >= 2 && jaccardish >= 0.6 && score > bestScore) {
+        bestScore = score;
+        bestMatch = candidate;
+      }
+    }
+  }
+
+  if (bestMatch && bestScore >= 0.72) {
+    return { exercise: bestMatch, createdCustom: false };
+  }
+
+  // 3. Create clean custom catalog item so it persists across sessions & live logs
+  const created = createCustomCatalogExercise({
+    name: rawName,
+    muscleGroup,
+    equipment: inferEquipmentFromExerciseName(rawName),
+  });
+  return { exercise: created, createdCustom: true };
+}
+
 export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
   isOpen,
   onClose,
@@ -141,12 +243,28 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
   const [customMuscle, setCustomMuscle] = useState<MuscleGroup>('pecho');
   const [customEquipment, setCustomEquipment] = useState<EquipmentRequired>('maquina');
 
+  const { isDemoMode } = useApp();
+
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Collapsible AI Routine Generator state
+  const [isAiPanelOpen, setIsAiPanelOpen] = useState<boolean>(mode === 'create');
+  const [aiGoal, setAiGoal] = useState<AiGenerateRoutineInput['goal']>('hipertrofia');
+  const [aiDaysPerWeek, setAiDaysPerWeek] = useState<number>(4);
+  const [aiExperienceLevel, setAiExperienceLevel] =
+    useState<AiGenerateRoutineInput['experienceLevel']>('intermedio');
+  const [aiFocusNotes, setAiFocusNotes] = useState<string>('');
+  const [isGeneratingAi, setIsGeneratingAi] = useState<boolean>(false);
+  const [aiStatusNotice, setAiStatusNotice] = useState<string | null>(null);
+  const [aiErrorMessage, setAiErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setErrorMessage(null);
+    setAiErrorMessage(null);
+    setAiStatusNotice(null);
+    setIsAiPanelOpen(mode === 'create');
     setIsPickerOpen(false);
     setShowCustomForm(false);
     setExerciseSearch('');
@@ -182,6 +300,95 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
       setSelectedDayIndex(0);
     }
   }, [isOpen, mode, initialRoutine]);
+
+  const handleGenerateAiRoutineDraft = async () => {
+    setAiErrorMessage(null);
+    setAiStatusNotice(null);
+    if (isDemoMode) {
+      setAiErrorMessage('Inicia sesión con tu cuenta para generar borradores de rutina con IA.');
+      return;
+    }
+
+    setIsGeneratingAi(true);
+    try {
+      const draft = await athleteRepo.generateRoutineWithAi({
+        goal: aiGoal,
+        daysPerWeek: aiDaysPerWeek,
+        experienceLevel: aiExperienceLevel,
+        focusNotes: aiFocusNotes,
+      });
+
+      let matchedCatalogCount = 0;
+      let createdCustomCount = 0;
+
+      const mappedDays: RoutineDay[] = draft.days.map((d, idx) => {
+        const dayIndex = Math.max(0, (d.dayNumber || idx + 1) - 1);
+        const weekday = WEEKDAY_OPTIONS[dayIndex % 7] || 'Flexible';
+        const suffix = `${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 5)}`;
+
+        const mappedExercises: PlannedExerciseConfig[] = (d.exercises || []).map((ex, exIdx) => {
+          const resolved = resolveCatalogOrCreateCustomExercise(ex.name, ex.muscleGroup);
+          if (resolved.createdCustom) createdCustomCount++;
+          else matchedCatalogCount++;
+
+          const { repsMin, repsMax } = parseRepRangeString(ex.repRange);
+          return {
+            id: `cfg_ai_${Date.now().toString(36)}_${idx}_${exIdx}_${Math.random().toString(36).slice(2, 5)}`,
+            exerciseId: resolved.exercise.id,
+            exerciseName: resolved.exercise.name,
+            muscleGroup: resolved.exercise.muscleGroup,
+            equipment: resolved.exercise.equipment,
+            orderIndex: exIdx + 1,
+            sets: Math.max(1, Math.min(10, Math.round(ex.sets || 3))),
+            repsMin,
+            repsMax,
+            targetRir: Math.max(0, Math.min(5, Number(ex.targetRir ?? 2))),
+            targetWeightKg: undefined,
+            restSeconds: Math.max(30, Math.min(300, Math.round(ex.restSeconds || 90))),
+            tempo: '2-0-1-0',
+            notes: ex.notes || '',
+          };
+        });
+
+        const shortName = d.name.slice(0, 100);
+        return {
+          id: `day_ai_${idx + 1}_${suffix}`,
+          name: `Día ${idx + 1} • ${weekday}: ${shortName}`,
+          shortName,
+          dayOfWeek: weekday,
+          focusDescription: d.focusDescription || (d.isRestDay ? 'Recuperación' : 'Fuerza e Hipertrofia'),
+          isRestDay: Boolean(d.isRestDay || mappedExercises.length === 0),
+          exercises: d.isRestDay ? [] : mappedExercises,
+        };
+      });
+
+      if (createdCustomCount > 0) {
+        setCatalogRevision(r => r + 1);
+      }
+
+      setName(draft.name);
+      setGoal(draft.goal);
+      setFrequencyDays(draft.frequencyDays);
+      setDescription(draft.description);
+      setDays(mappedDays);
+      setSelectedDayIndex(0);
+      setIsPickerOpen(false);
+      setErrorMessage(null);
+      setAiStatusNotice(
+        `Borrador cargado (${mappedDays.length} días, ${matchedCatalogCount} del catálogo${
+          createdCustomCount > 0 ? ` y ${createdCustomCount} personalizados` : ''
+        }). Ajusta lo que necesites antes de guardar.`
+      );
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'No se pudo generar el borrador con Gemini en este momento.';
+      setAiErrorMessage(msg);
+    } finally {
+      setIsGeneratingAi(false);
+    }
+  };
 
   const filteredCatalog = useMemo(() => {
     void catalogRevision;
@@ -478,6 +685,134 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
               <span>{errorMessage}</span>
             </div>
           )}
+
+          {/* Collapsible AI Routine Generator Block */}
+          <section className="rounded-2xl border border-primary/25 bg-primary/[0.04] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setIsAiPanelOpen(prev => !prev)}
+              aria-expanded={isAiPanelOpen}
+              className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-primary/[0.04] transition-colors min-h-[48px]"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-primary/12 text-primary flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-lg">auto_awesome</span>
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs sm:text-sm font-bold text-on-surface truncate">
+                    Asistente IA: Generar borrador de rutina
+                  </div>
+                  <div className="text-[11px] text-on-surface-variant truncate">
+                    Define tus objetivos y disponibilidad para pre-llenar días, ejercicios, series y RIR.
+                  </div>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-primary shrink-0">
+                <span>{isAiPanelOpen ? 'Ocultar' : 'Configurar'}</span>
+                <span className="material-symbols-outlined text-base">
+                  {isAiPanelOpen ? 'expand_less' : 'expand_more'}
+                </span>
+              </span>
+            </button>
+
+            {isAiPanelOpen && (
+              <div className="px-4 pb-4 pt-2 border-t border-primary/15 flex flex-col gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label-sm text-[11px] uppercase tracking-wider text-on-surface-variant font-semibold">
+                      Objetivo IA
+                    </label>
+                    <select
+                      value={aiGoal}
+                      onChange={e => setAiGoal(e.target.value as AiGenerateRoutineInput['goal'])}
+                      className="min-h-[40px] px-3 py-2 rounded-xl bg-surface-container-lowest border border-surface-container text-xs sm:text-sm font-semibold text-on-surface focus:outline-hidden focus:border-primary"
+                    >
+                      {GOAL_OPTIONS.map(opt => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label-sm text-[11px] uppercase tracking-wider text-on-surface-variant font-semibold">
+                      Días / semana
+                    </label>
+                    <select
+                      value={aiDaysPerWeek}
+                      onChange={e => setAiDaysPerWeek(Number(e.target.value))}
+                      className="min-h-[40px] px-3 py-2 rounded-xl bg-surface-container-lowest border border-surface-container text-xs sm:text-sm font-semibold text-on-surface focus:outline-hidden focus:border-primary"
+                    >
+                      {[2, 3, 4, 5, 6, 7].map(n => (
+                        <option key={n} value={n}>
+                          {n} días por semana
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label className="font-label-sm text-[11px] uppercase tracking-wider text-on-surface-variant font-semibold">
+                      Nivel
+                    </label>
+                    <select
+                      value={aiExperienceLevel}
+                      onChange={e =>
+                        setAiExperienceLevel(e.target.value as AiGenerateRoutineInput['experienceLevel'])
+                      }
+                      className="min-h-[40px] px-3 py-2 rounded-xl bg-surface-container-lowest border border-surface-container text-xs sm:text-sm font-semibold text-on-surface focus:outline-hidden focus:border-primary"
+                    >
+                      <option value="principiante">Principiante</option>
+                      <option value="intermedio">Intermedio</option>
+                      <option value="avanzado">Avanzado</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-end gap-2.5">
+                  <div className="flex-1 flex flex-col gap-1">
+                    <label className="font-label-sm text-[11px] uppercase tracking-wider text-on-surface-variant font-semibold">
+                      Preferencias, énfasis o compatibilidad con running
+                    </label>
+                    <input
+                      type="text"
+                      value={aiFocusNotes}
+                      onChange={e => setAiFocusNotes(e.target.value)}
+                      maxLength={1000}
+                      placeholder='Ej. "5 días hipertrofia, compatibilizar con fondo de running el sábado"'
+                      className="min-h-[42px] px-3 py-2 rounded-xl bg-surface-container-lowest border border-surface-container text-xs sm:text-sm text-on-surface focus:outline-hidden focus:border-primary"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleGenerateAiRoutineDraft}
+                    disabled={isGeneratingAi}
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer disabled:opacity-50 transition-colors"
+                  >
+                    <span className={`material-symbols-outlined text-base ${isGeneratingAi ? 'animate-spin' : ''}`}>
+                      {isGeneratingAi ? 'progress_activity' : 'auto_awesome'}
+                    </span>
+                    <span>{isGeneratingAi ? 'Generando...' : 'Generar borrador'}</span>
+                  </button>
+                </div>
+
+                {aiErrorMessage && (
+                  <div className="p-2.5 rounded-xl bg-error-container text-on-error-container border border-error/30 text-xs flex items-center gap-2">
+                    <span className="material-symbols-outlined text-base shrink-0">warning</span>
+                    <span>{aiErrorMessage}</span>
+                  </div>
+                )}
+
+                {aiStatusNotice && (
+                  <div className="p-2.5 rounded-xl bg-primary/10 text-primary border border-primary/25 text-xs font-medium flex items-center gap-2">
+                    <span className="material-symbols-outlined text-base shrink-0">check_circle</span>
+                    <span>{aiStatusNotice}</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
 
           {/* Section 1: Metadata */}
           <section className="bg-surface-container-low rounded-2xl p-4 border border-surface-container grid grid-cols-1 md:grid-cols-12 gap-3">

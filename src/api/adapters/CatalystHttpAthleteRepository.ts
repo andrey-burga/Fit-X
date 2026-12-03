@@ -32,7 +32,10 @@ import {
 import {
   CleanSlateRepositoryError,
   PartialBatchSyncError,
+  type AiGeneratedRoutineDraft,
+  type AiGenerateRoutineInput,
   type AiParseMealResult,
+  type AiRoutineCoachResult,
   type AiWeeklyCoachResult,
   type CleanSlateWorkspaceSnapshot,
   type IAthleteWorkspaceRepository,
@@ -1168,6 +1171,77 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
       strengths: res.data.strengths,
       adjustments: Array.isArray(res.data.adjustments) ? res.data.adjustments : [],
       nextWeekFocus: Array.isArray(res.data.nextWeekFocus) ? res.data.nextWeekFocus : [],
+      generatedAt: res.data.generatedAt ?? new Date().toISOString(),
+      windowStartDate: res.data.windowStartDate ?? '',
+      windowEndDate: res.data.windowEndDate ?? '',
+      metricsSnapshot: res.data.metricsSnapshot,
+    };
+  }
+
+  async generateRoutineWithAi(input: AiGenerateRoutineInput): Promise<AiGeneratedRoutineDraft> {
+    const daysPerWeek = Math.round(Number(input.daysPerWeek));
+    if (!Number.isFinite(daysPerWeek) || daysPerWeek < 1 || daysPerWeek > 7) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_DAYS_PER_WEEK',
+        'Elige entre 1 y 7 días de entrenamiento por semana.',
+        400,
+        { origin: 'client_synthetic' }
+      );
+    }
+
+    const res = await this.transport.request<Partial<AiGeneratedRoutineDraft>>({
+      method: 'POST',
+      path: '/api/v1/ai/generate-routine',
+      body: {
+        goal: input.goal,
+        daysPerWeek,
+        experienceLevel: input.experienceLevel,
+        focusNotes: (input.focusNotes || '').trim().slice(0, 1000),
+      },
+      maxRetries: 0,
+    });
+
+    if (!res.data?.name || !Array.isArray(res.data?.days) || res.data.days.length === 0) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_AI_ROUTINE_RESPONSE',
+        'El asistente IA no devolvió una rutina estructurada válida.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+
+    return {
+      name: res.data.name,
+      goal: res.data.goal ?? input.goal,
+      frequencyDays: res.data.frequencyDays ?? daysPerWeek,
+      description: res.data.description ?? '',
+      days: res.data.days,
+    };
+  }
+
+  async analyzeRoutineCoachWithAi(): Promise<AiRoutineCoachResult> {
+    const res = await this.transport.request<Partial<AiRoutineCoachResult>>({
+      method: 'POST',
+      path: '/api/v1/ai/routine-coach',
+      body: {},
+      maxRetries: 0,
+    });
+
+    if (!res.data?.headline || !res.data?.deloadProtocol || !Array.isArray(res.data?.progressionInsights)) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_AI_ROUTINE_COACH_RESPONSE',
+        'El asistente IA no devolvió un análisis de progresión válido.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+
+    return {
+      deloadRecommended: Boolean(res.data.deloadRecommended),
+      fatigueLevel: res.data.fatigueLevel ?? 'moderado',
+      headline: res.data.headline,
+      progressionInsights: res.data.progressionInsights,
+      deloadProtocol: res.data.deloadProtocol,
       generatedAt: res.data.generatedAt ?? new Date().toISOString(),
       windowStartDate: res.data.windowStartDate ?? '',
       windowEndDate: res.data.windowEndDate ?? '',
