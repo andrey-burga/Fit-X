@@ -355,3 +355,48 @@ export function validateNotificationInput(payload: Record<string, unknown>): voi
     throw new CleanSlateRepositoryError('INVALID_NOTIFICATION', 'Título y mensaje son obligatorios.', 400);
   }
 }
+
+const VALID_HYBRID_FOOD_CATEGORIES = new Set([
+  'Proteínas',
+  'Carbohidratos',
+  'Grasas',
+  'Frutas y Verduras',
+  'Lácteos',
+  'Otros',
+]);
+
+export function validateHybridFoodInput(payload: Record<string, unknown>): void {
+  if (!isNonEmptyString(payload.name, 160) || String(payload.name).trim().length < 2) {
+    throw new CleanSlateRepositoryError(
+      'INVALID_FOOD_ITEM',
+      'El nombre del alimento debe tener entre 2 y 160 caracteres.',
+      400
+    );
+  }
+  const cat = typeof payload.category === 'string' ? payload.category.trim() : '';
+  if (!VALID_HYBRID_FOOD_CATEGORIES.has(cat)) {
+    throw new CleanSlateRepositoryError(
+      'INVALID_FOOD_CATEGORY',
+      'Selecciona una categoría nutricional válida.',
+      400
+    );
+  }
+  if (!isFiniteNumber(payload.caloriesPer100g, 0, 1200)) {
+    throw new CleanSlateRepositoryError(
+      'INVALID_FOOD_MACROS',
+      'Las calorías por 100g deben estar entre 0 y 1,200 kcal.',
+      400
+    );
+  }
+  if (
+    !isFiniteNumber(payload.proteinPer100g, 0, 100) ||
+    !isFiniteNumber(payload.carbsPer100g, 0, 100) ||
+    !isFiniteNumber(payload.fatsPer100g, 0, 100)
+  ) {
+    throw new CleanSlateRepositoryError(
+      'INVALID_FOOD_MACROS',
+      'Proteína, carbohidratos y grasas por 100g deben estar entre 0 y 100 g.',
+      400
+    );
+  }
+}

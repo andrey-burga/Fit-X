@@ -1,9 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { MealLogItem, MealMoment } from '../types';
-import { FoodCategory, FoodItem } from '../types/nutrition';
-import { NUTRITION_CATALOG } from '../data/nutritionCatalog';
-import { calculateNutrients, getFoodById, roundNutrients, searchFoods } from '../services/nutritionMath';
+import { FoodItem, HYBRID_FOOD_CATEGORIES, HybridFoodCategory } from '../types/nutrition';
+import {
+  calculateNutrients,
+  getFoodById,
+  getHybridCategoryForFood,
+  roundNutrients,
+  searchFoods,
+} from '../services/nutritionMath';
 import {
   formatTimeOnly,
   getLocalDateString,
@@ -18,6 +23,7 @@ import {
   SubstitutionSourceItem,
 } from '../components/modals/FoodSubstitutionModal';
 import { AiMealParserModal } from '../components/modals/AiMealParserModal';
+import { QuickCreateFoodModal } from '../components/modals/QuickCreateFoodModal';
 
 const MEAL_MOMENTS: Array<{
   id: MealMoment;
@@ -32,17 +38,9 @@ const MEAL_MOMENTS: Array<{
   { id: 'snack', label: 'Snacks', defaultTime: '11:00', icon: 'cookie' },
 ];
 
-const CATEGORY_OPTIONS: Array<{ id: FoodCategory | 'all'; label: string }> = [
-  { id: 'all', label: 'Todos' },
-  { id: 'carnes_aves', label: 'Carnes y Aves' },
-  { id: 'pescados_mariscos', label: 'Pescados' },
-  { id: 'huevos', label: 'Huevos' },
-  { id: 'lacteos', label: 'Lácteos' },
-  { id: 'cereales_granos', label: 'Cereales' },
-  { id: 'tuberculos_raices', label: 'Tubérculos' },
-  { id: 'frutas', label: 'Frutas' },
-  { id: 'verduras_hortalizas', label: 'Verduras' },
-  { id: 'grasas_aceites', label: 'Grasas' },
+const CATEGORY_OPTIONS: Array<{ id: HybridFoodCategory | 'all'; label: string }> = [
+  { id: 'all', label: 'Todas las categorías' },
+  ...HYBRID_FOOD_CATEGORIES.map(cat => ({ id: cat, label: cat })),
 ];
 
 type ComposerTab = 'catalog' | 'recipes' | 'custom';
@@ -94,6 +92,8 @@ export const DailyLogView: React.FC = () => {
     adjustWaterLiters,
     updateDailyLogMeta,
     showToast,
+    hybridFoods,
+    deletePersonalFood,
   } = useApp();
 
   // Quick-add composer state
@@ -104,9 +104,10 @@ export const DailyLogView: React.FC = () => {
 
   // Catalog tab state
   const [foodQuery, setFoodQuery] = useState('');
-  const [foodCategory, setFoodCategory] = useState<FoodCategory | 'all'>('all');
-  const [selectedFood, setSelectedFood] = useState<FoodItem>(() => NUTRITION_CATALOG[0]);
+  const [foodCategory, setFoodCategory] = useState<HybridFoodCategory | 'all'>('all');
+  const [selectedFood, setSelectedFood] = useState<FoodItem | null>(() => hybridFoods[0] ?? null);
   const [catalogGrams, setCatalogGrams] = useState<string>('150');
+  const [isQuickCreateOpen, setIsQuickCreateOpen] = useState(false);
 
   // Recipes tab state
   const [recipeQuery, setRecipeQuery] = useState('');
@@ -171,6 +172,12 @@ export const DailyLogView: React.FC = () => {
     setEditingMeal(null);
     setConfirmDeleteId(null);
   }, [selectedDate, dailyLogsByDate]);
+
+  useEffect(() => {
+    if (!selectedFood && hybridFoods.length > 0) {
+      setSelectedFood(hybridFoods[0]);
+    }
+  }, [hybridFoods, selectedFood]);
 
   // Targets synchronized directly with Protocolo Nutricional (biometrics + athletePreferences)
   const targets = useMemo(() => {
@@ -253,10 +260,10 @@ export const DailyLogView: React.FC = () => {
   // Catalog search results & calculated macros
   const catalogResults = useMemo(() => {
     return searchFoods(foodQuery, {
-      category: foodCategory === 'all' ? undefined : foodCategory,
-      limit: 10,
+      hybridCategory: foodCategory === 'all' ? undefined : foodCategory,
+      limit: 25,
     });
-  }, [foodQuery, foodCategory]);
+  }, [foodQuery, foodCategory, hybridFoods]);
 
   const catalogPreviewMacros = useMemo(() => {
     const gramsNum = Number(catalogGrams);
@@ -333,7 +340,7 @@ export const DailyLogView: React.FC = () => {
         source: 'Manual',
         verified: true,
         foodId: selectedFood.id,
-        foodFdcId: selectedFood.source.fdcId,
+        foodFdcId: selectedFood.source.fdcId && selectedFood.source.fdcId > 0 ? selectedFood.source.fdcId : undefined,
         grams: gramsNum,
       });
       if (created) {
@@ -1174,7 +1181,7 @@ export const DailyLogView: React.FC = () => {
                       : 'text-on-surface-variant hover:text-on-surface'
                   }`}
                 >
-                  Catálogo USDA
+                  Catálogo ({hybridFoods.length})
                 </button>
                 <button
                   type="button"
@@ -1221,7 +1228,7 @@ export const DailyLogView: React.FC = () => {
               </div>
             </div>
 
-            {/* Tab 1: Catálogo USDA */}
+            {/* Tab 1: Catálogo Híbrido */}
             {composerTab === 'catalog' && (
               <form onSubmit={handleAddCatalogFood} className="grid grid-cols-1 lg:grid-cols-12 gap-space-md">
                 <div className="lg:col-span-7 flex flex-col gap-2">
@@ -1235,13 +1242,13 @@ export const DailyLogView: React.FC = () => {
                         value={foodQuery}
                         onChange={e => setFoodQuery(e.target.value)}
                         placeholder="Buscar alimento (pollo, arroz, huevo, avena, salmón...)"
-                        className="w-full pl-9 pr-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-body-md text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/25"
+                        className="w-full pl-9 pr-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-body-md text-on-surface focus:outline-hidden focus:ring-2 focus:ring-primary/25"
                       />
                     </div>
                     <select
                       value={foodCategory}
-                      onChange={e => setFoodCategory(e.target.value as FoodCategory | 'all')}
-                      className="px-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-body-md text-on-surface focus:outline-none"
+                      onChange={e => setFoodCategory(e.target.value as HybridFoodCategory | 'all')}
+                      className="px-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-body-md text-on-surface focus:outline-hidden"
                     >
                       {CATEGORY_OPTIONS.map(cat => (
                         <option key={cat.id} value={cat.id}>
@@ -1249,36 +1256,84 @@ export const DailyLogView: React.FC = () => {
                         </option>
                       ))}
                     </select>
+                    <button
+                      type="button"
+                      onClick={() => setIsQuickCreateOpen(true)}
+                      className="min-h-[40px] px-3 py-2 rounded-lg border border-primary/30 bg-primary/10 hover:bg-primary/20 text-primary text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <span className="material-symbols-outlined text-base">add</span>
+                      <span>Nuevo ingrediente</span>
+                    </button>
                   </div>
 
                   <div className="max-h-56 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-1">
-                    {catalogResults.map(food => {
-                      const active = selectedFood?.id === food.id;
-                      return (
+                    {catalogResults.length === 0 ? (
+                      <div className="sm:col-span-2 p-4 text-center rounded-lg bg-surface-container-low border border-surface-container text-xs text-on-surface-variant flex flex-col items-center gap-2">
+                        <span>No se encontraron alimentos para &quot;{foodQuery}&quot;.</span>
                         <button
-                          key={food.id}
                           type="button"
-                          onClick={() => {
-                            setSelectedFood(food);
-                            if (food.commonPortions && food.commonPortions.length > 0) {
-                              setCatalogGrams(String(food.commonPortions[0].grams));
-                            }
-                          }}
-                          className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
-                            active
-                              ? 'bg-primary/10 border-primary'
-                              : 'bg-surface-container-low/60 border-surface-container hover:bg-surface-container-low'
-                          }`}
+                          onClick={() => setIsQuickCreateOpen(true)}
+                          className="min-h-[40px] px-3 py-1.5 rounded-lg bg-primary/10 text-primary font-semibold hover:bg-primary/20 transition-colors cursor-pointer"
                         >
-                          <div className="font-label-md text-sm font-semibold text-on-surface truncate">
-                            {food.name}
-                          </div>
-                          <div className="font-label-sm text-xs text-on-surface-variant tabular-nums">
-                            {food.caloriesPer100g} kcal · P {food.proteinPer100g}g · C {food.carbsPer100g}g · G {food.fatsPer100g}g / 100g
-                          </div>
+                          + Crear ingrediente personal
                         </button>
-                      );
-                    })}
+                      </div>
+                    ) : (
+                      catalogResults.map(food => {
+                        const active = selectedFood?.id === food.id;
+                        const isPersonal = food.origin === 'personal';
+                        return (
+                          <div
+                            key={food.id}
+                            className={`rounded-lg border transition-all flex items-stretch ${
+                              active
+                                ? 'bg-primary/10 border-primary'
+                                : 'bg-surface-container-low/60 border-surface-container hover:bg-surface-container-low'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedFood(food);
+                                if (food.commonPortions && food.commonPortions.length > 0) {
+                                  setCatalogGrams(String(food.commonPortions[0].grams));
+                                }
+                              }}
+                              className="flex-1 min-w-0 p-2.5 text-left cursor-pointer"
+                            >
+                              <div className="font-label-md text-sm font-semibold text-on-surface truncate">
+                                {food.name}
+                              </div>
+                              <div className="font-label-sm text-[11px] text-on-surface-variant truncate">
+                                {isPersonal ? 'Personal' : food.sourceLabel || 'Base Verificada'} ·{' '}
+                                {getHybridCategoryForFood(food)}
+                              </div>
+                              <div className="font-label-sm text-xs text-on-surface-variant tabular-nums mt-0.5">
+                                {food.caloriesPer100g} kcal · P {food.proteinPer100g}g · C{' '}
+                                {food.carbsPer100g}g · G {food.fatsPer100g}g / 100g
+                              </div>
+                            </button>
+                            {isPersonal && (
+                              <button
+                                type="button"
+                                onClick={async e => {
+                                  e.stopPropagation();
+                                  await deletePersonalFood(food.id);
+                                  if (selectedFood?.id === food.id) {
+                                    setSelectedFood(hybridFoods.find(f => f.id !== food.id) ?? null);
+                                  }
+                                }}
+                                title="Eliminar ingrediente personal"
+                                aria-label={`Eliminar ${food.name}`}
+                                className="px-2 flex items-center justify-center text-on-surface-variant hover:text-error transition-colors cursor-pointer shrink-0"
+                              >
+                                <span className="material-symbols-outlined text-base">delete</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
 
@@ -1288,7 +1343,7 @@ export const DailyLogView: React.FC = () => {
                       Alimento seleccionado
                     </p>
                     <h3 className="font-title-sm text-base font-semibold text-on-surface mt-0.5">
-                      {selectedFood?.name}
+                      {selectedFood?.name || 'Selecciona un alimento'}
                     </h3>
 
                     <div className="mt-3 flex items-center gap-2">
@@ -2004,6 +2059,16 @@ export const DailyLogView: React.FC = () => {
         onClose={() => setIsAiMealModalOpen(false)}
         selectedDate={selectedDate}
         defaultMoment={composerMoment}
+      />
+
+      <QuickCreateFoodModal
+        isOpen={isQuickCreateOpen}
+        onClose={() => setIsQuickCreateOpen(false)}
+        initialName={foodQuery}
+        onCreated={food => {
+          setSelectedFood(food);
+          setCatalogGrams('100');
+        }}
       />
     </div>
   );

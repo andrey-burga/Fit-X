@@ -1,20 +1,22 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { NUTRITION_CATALOG } from '../../data/nutritionCatalog';
 import {
   calculateNutrients,
   getFoodById,
+  getHybridCategoryForFood,
   roundNutrients,
 } from '../../services/nutritionMath';
 import { getTodayLocalDateString } from '../../services/dateUtils';
 import { MealMoment } from '../../types';
 import {
-  FoodCategory,
   FoodItem,
   FoodPreparationState,
+  HYBRID_FOOD_CATEGORIES,
+  HybridFoodCategory,
   NutritionalBreakdown,
 } from '../../types/nutrition';
 import { normalizeDecimalDraft, parseLocaleNumber } from '../../utils/numberInput';
+import { QuickCreateFoodModal } from './QuickCreateFoodModal';
 
 export type EquivalenceMode = 'isoproteico' | 'isocalorico' | 'isoglucido';
 
@@ -62,36 +64,27 @@ const MEAL_MOMENTS: Array<{ id: MealMoment; label: string; defaultTime: string }
   { id: 'snack', label: 'Snacks', defaultTime: '11:00' },
 ];
 
-const PRACTICAL_PRESET_IDS: Array<{ id: string; shortLabel: string }> = [
-  { id: 'usda-171477-pechuga-pollo-asada', shortLabel: 'Pechuga de pollo' },
-  { id: 'usda-171811-lomo-res-magro-asado', shortLabel: 'Carne magra' },
-  { id: 'usda-173424-huevo-entero-cocido', shortLabel: 'Huevo entero' },
-  { id: 'usda-2707169-clara-de-huevo-cocida', shortLabel: 'Claras de huevo' },
-  { id: 'usda-175177-tilapia-filete-cocido', shortLabel: 'Pescado blanco' },
-  { id: 'usda-175168-salmon-atlantico-horneado', shortLabel: 'Salmón' },
-  { id: 'usda-171986-atun-en-agua-escurrido', shortLabel: 'Atún en agua' },
-  { id: 'usda-168878-arroz-blanco-cocido', shortLabel: 'Arroz cocido' },
-  { id: 'usda-170520-papa-hervida-sin-piel', shortLabel: 'Papa cocida' },
-  { id: 'usda-173944-banano-maduro-crudo', shortLabel: 'Plátano / Banano' },
-  { id: 'usda-169705-avena-hojuelas-cruda', shortLabel: 'Avena en hojuelas' },
-  { id: 'usda-170903-yogur-griego-natural-bajo-en-grasa', shortLabel: 'Yogur griego' },
-  { id: 'usda-171706-aguacate-hass-crudo', shortLabel: 'Aguacate Hass' },
+const PRACTICAL_PRESETS: Array<{ id: string; fallbackMatch: string; shortLabel: string }> = [
+  { id: 'gf_pechuga_pollo', fallbackMatch: 'pechuga de pollo', shortLabel: 'Pechuga de pollo' },
+  { id: 'gf_carne_molida_magra', fallbackMatch: 'lomo de res', shortLabel: 'Carne magra' },
+  { id: 'gf_huevo_entero', fallbackMatch: 'huevo entero', shortLabel: 'Huevo entero' },
+  { id: 'gf_claras_huevo', fallbackMatch: 'clara', shortLabel: 'Claras de huevo' },
+  { id: 'gf_tilapia', fallbackMatch: 'tilapia', shortLabel: 'Pescado blanco' },
+  { id: 'gf_salmon', fallbackMatch: 'salmón', shortLabel: 'Salmón' },
+  { id: 'gf_atun_agua', fallbackMatch: 'atún', shortLabel: 'Atún en agua' },
+  { id: 'gf_arroz_blanco_cocido', fallbackMatch: 'arroz blanco', shortLabel: 'Arroz cocido' },
+  { id: 'gf_papa_cocida', fallbackMatch: 'papa', shortLabel: 'Papa cocida' },
+  { id: 'gf_banano', fallbackMatch: 'banano', shortLabel: 'Plátano / Banano' },
+  { id: 'gf_avena_hojuelas', fallbackMatch: 'avena', shortLabel: 'Avena en hojuelas' },
+  { id: 'gf_yogur_griego', fallbackMatch: 'yogur griego', shortLabel: 'Yogur griego' },
+  { id: 'gf_aguacate_hass', fallbackMatch: 'aguacate', shortLabel: 'Aguacate Hass' },
 ];
 
-const PRACTICAL_ID_SET = new Set(PRACTICAL_PRESET_IDS.map(p => p.id));
+const PRACTICAL_ID_SET = new Set(PRACTICAL_PRESETS.map(p => p.id));
 
-const CATEGORY_FILTER_OPTIONS: Array<{ id: FoodCategory | 'all'; label: string }> = [
+const CATEGORY_FILTER_OPTIONS: Array<{ id: HybridFoodCategory | 'all'; label: string }> = [
   { id: 'all', label: 'Todas las categorías' },
-  { id: 'carnes_aves', label: 'Carnes y Aves' },
-  { id: 'pescados_mariscos', label: 'Pescados' },
-  { id: 'huevos', label: 'Huevos' },
-  { id: 'lacteos', label: 'Lácteos' },
-  { id: 'cereales_granos', label: 'Cereales y Granos' },
-  { id: 'tuberculos_raices', label: 'Tubérculos y Plátano' },
-  { id: 'legumbres', label: 'Legumbres' },
-  { id: 'frutas', label: 'Frutas' },
-  { id: 'grasas_aceites', label: 'Grasas y Aceites' },
-  { id: 'frutos_secos_semillas', label: 'Frutos Secos' },
+  ...HYBRID_FOOD_CATEGORIES.map(c => ({ id: c, label: c })),
 ];
 
 function detectSmartMode(calories: number, protein: number, carbs: number): EquivalenceMode {
@@ -141,23 +134,31 @@ export const FoodSubstitutionModal: React.FC<FoodSubstitutionModalProps> = ({
   onCustomApply,
   customApplyLabel,
 }) => {
-  const { addMealLog, updateMealLog, selectedDate, showToast } = useApp();
+  const { addMealLog, updateMealLog, selectedDate, showToast, hybridFoods } = useApp();
 
   const [equivalenceMode, setEquivalenceMode] = useState<EquivalenceMode>('isoproteico');
-  const [sourceCatalogId, setSourceCatalogId] = useState<string>(
-    'usda-171477-pechuga-pollo-asada'
-  );
+  const [sourceCatalogId, setSourceCatalogId] = useState<string>('gf_pechuga_pollo');
   const [usingCustomInitialSource, setUsingCustomInitialSource] = useState(false);
   const [showSourcePicker, setShowSourcePicker] = useState(false);
   const [sourceSearch, setSourceSearch] = useState('');
   const [sourceGramsDraft, setSourceGramsDraft] = useState<string>('150');
 
   const [targetSearch, setTargetSearch] = useState('');
-  const [targetCategory, setTargetCategory] = useState<FoodCategory | 'all'>('all');
+  const [targetCategory, setTargetCategory] = useState<HybridFoodCategory | 'all'>('all');
   const [selectedTargetFoodId, setSelectedTargetFoodId] = useState<string>('');
   const [customTargetGramsDraft, setCustomTargetGramsDraft] = useState<string>('');
   const [targetMoment, setTargetMoment] = useState<MealMoment>(defaultMoment);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isQuickCreateOpen, setIsQuickCreateOpen] = useState(false);
+
+  const resolvedPresets = useMemo(() => {
+    return PRACTICAL_PRESETS.map(preset => {
+      const matched =
+        hybridFoods.find(f => f.id === preset.id) ??
+        hybridFoods.find(f => f.name.toLowerCase().includes(preset.fallbackMatch));
+      return matched ? { id: matched.id, shortLabel: preset.shortLabel } : null;
+    }).filter((item): item is { id: string; shortLabel: string } => item !== null);
+  }, [hybridFoods]);
 
   // Sync modal state on open / initialSource change
   useEffect(() => {
@@ -173,9 +174,11 @@ export const FoodSubstitutionModal: React.FC<FoodSubstitutionModalProps> = ({
     setTargetMoment(initialSource?.moment || defaultMoment || 'almuerzo');
 
     if (initialSource) {
-      const matchedById = initialSource.foodId ? getFoodById(initialSource.foodId) : undefined;
+      const matchedById = initialSource.foodId
+        ? hybridFoods.find(f => f.id === initialSource.foodId) ?? getFoodById(initialSource.foodId)
+        : undefined;
       const matchedByName = !matchedById
-        ? NUTRITION_CATALOG.find(
+        ? hybridFoods.find(
             f => f.name.toLowerCase() === initialSource.name.trim().toLowerCase()
           )
         : undefined;
@@ -200,23 +203,27 @@ export const FoodSubstitutionModal: React.FC<FoodSubstitutionModalProps> = ({
       );
     } else {
       const defaultFood =
-        getFoodById('usda-171477-pechuga-pollo-asada') || NUTRITION_CATALOG[0];
-      setSourceCatalogId(defaultFood.id);
+        hybridFoods.find(f => f.id === 'gf_pechuga_pollo') ||
+        getFoodById('usda-171477-pechuga-pollo-asada') ||
+        hybridFoods[0];
+      if (defaultFood) {
+        setSourceCatalogId(defaultFood.id);
+      }
       setUsingCustomInitialSource(false);
       setSourceGramsDraft('150');
       setEquivalenceMode('isoproteico');
     }
-  }, [isOpen, initialSource, defaultMoment]);
+  }, [isOpen, initialSource, defaultMoment, hybridFoods]);
 
   // Escape closes modal
   useEffect(() => {
     if (!isOpen) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !isQuickCreateOpen) onClose();
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, onClose]);
+  }, [isOpen, isQuickCreateOpen, onClose]);
 
   const parsedSourceGrams = useMemo(() => {
     const val = parseLocaleNumber(sourceGramsDraft);
@@ -226,8 +233,8 @@ export const FoodSubstitutionModal: React.FC<FoodSubstitutionModalProps> = ({
 
   const sourceFoodObj = useMemo(() => {
     if (usingCustomInitialSource) return undefined;
-    return getFoodById(sourceCatalogId) || NUTRITION_CATALOG[0];
-  }, [sourceCatalogId, usingCustomInitialSource]);
+    return hybridFoods.find(f => f.id === sourceCatalogId) || getFoodById(sourceCatalogId) || hybridFoods[0];
+  }, [sourceCatalogId, usingCustomInitialSource, hybridFoods]);
 
   const sourceSummary = useMemo(() => {
     if (usingCustomInitialSource && initialSource) {
@@ -235,7 +242,7 @@ export const FoodSubstitutionModal: React.FC<FoodSubstitutionModalProps> = ({
       const scale = parsedSourceGrams / baseGrams;
       return {
         name: initialSource.name,
-        category: undefined as FoodCategory | undefined,
+        hybridCategory: undefined as HybridFoodCategory | undefined,
         grams: parsedSourceGrams,
         nutrients: roundNutrients(
           {
@@ -250,35 +257,44 @@ export const FoodSubstitutionModal: React.FC<FoodSubstitutionModalProps> = ({
       };
     }
 
-    const food = sourceFoodObj || NUTRITION_CATALOG[0];
+    const food = sourceFoodObj || hybridFoods[0];
+    if (!food) {
+      return {
+        name: 'Alimento',
+        hybridCategory: undefined as HybridFoodCategory | undefined,
+        grams: parsedSourceGrams,
+        nutrients: { calories: 0, protein: 0, carbs: 0, fats: 0, fiber: 0 },
+      };
+    }
     return {
       name: food.name,
-      category: food.category as FoodCategory | undefined,
+      hybridCategory: getHybridCategoryForFood(food),
       grams: parsedSourceGrams,
       nutrients: roundNutrients(calculateNutrients(food, parsedSourceGrams), 1),
     };
-  }, [usingCustomInitialSource, initialSource, sourceFoodObj, parsedSourceGrams]);
+  }, [usingCustomInitialSource, initialSource, sourceFoodObj, parsedSourceGrams, hybridFoods]);
 
   const filteredSourceCatalog = useMemo(() => {
     const q = sourceSearch.toLowerCase().trim();
-    return NUTRITION_CATALOG.filter(f => {
+    return hybridFoods.filter(f => {
       if (!q) return true;
       return (
         f.name.toLowerCase().includes(q) ||
         f.tags.some(t => t.toLowerCase().includes(q))
       );
     }).slice(0, 24);
-  }, [sourceSearch]);
+  }, [sourceSearch, hybridFoods]);
 
   const computedSubstitutes = useMemo((): ComputedSubstitute[] => {
     const q = targetSearch.toLowerCase().trim();
     const results: ComputedSubstitute[] = [];
 
-    for (const food of NUTRITION_CATALOG) {
+    for (const food of hybridFoods) {
       if (!usingCustomInitialSource && sourceFoodObj && food.id === sourceFoodObj.id) {
         continue;
       }
-      if (targetCategory !== 'all' && food.category !== targetCategory) {
+      const hybridCat = getHybridCategoryForFood(food);
+      if (targetCategory !== 'all' && hybridCat !== targetCategory) {
         continue;
       }
       if (q) {
@@ -342,8 +358,14 @@ export const FoodSubstitutionModal: React.FC<FoodSubstitutionModalProps> = ({
 
     // Prioritize same-category / practical options and closest caloric balance
     results.sort((a, b) => {
-      const aSameCat = sourceSummary.category && a.food.category === sourceSummary.category ? 0 : 1;
-      const bSameCat = sourceSummary.category && b.food.category === sourceSummary.category ? 0 : 1;
+      const aSameCat =
+        sourceSummary.hybridCategory && getHybridCategoryForFood(a.food) === sourceSummary.hybridCategory
+          ? 0
+          : 1;
+      const bSameCat =
+        sourceSummary.hybridCategory && getHybridCategoryForFood(b.food) === sourceSummary.hybridCategory
+          ? 0
+          : 1;
       if (aSameCat !== bSameCat) return aSameCat - bSameCat;
 
       const aPreset = a.isPracticalPreset ? 0 : 1;
@@ -355,6 +377,7 @@ export const FoodSubstitutionModal: React.FC<FoodSubstitutionModalProps> = ({
 
     return results;
   }, [
+    hybridFoods,
     targetSearch,
     targetCategory,
     equivalenceMode,
@@ -536,7 +559,7 @@ export const FoodSubstitutionModal: React.FC<FoodSubstitutionModalProps> = ({
               </span>
             </h2>
             <p className="text-xs text-on-surface-variant mt-0.5">
-              Calcula los gramos exactos del alimento sustituto con datos USDA para conservar tu objetivo diario.
+              Calcula los gramos exactos del alimento sustituto con tu catálogo global y personal para conservar tu objetivo diario.
             </p>
           </div>
           <button
@@ -596,9 +619,9 @@ export const FoodSubstitutionModal: React.FC<FoodSubstitutionModalProps> = ({
               </div>
 
               {/* Practical presets row */}
-              {!initialSource && (
+              {!initialSource && resolvedPresets.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
-                  {PRACTICAL_PRESET_IDS.slice(0, 8).map(preset => {
+                  {resolvedPresets.slice(0, 8).map(preset => {
                     const active = !usingCustomInitialSource && sourceCatalogId === preset.id;
                     return (
                       <button
@@ -740,8 +763,8 @@ export const FoodSubstitutionModal: React.FC<FoodSubstitutionModalProps> = ({
               </div>
               <select
                 value={targetCategory}
-                onChange={e => setTargetCategory(e.target.value as FoodCategory | 'all')}
-                className="px-3 py-2 rounded-xl bg-surface-container-low border border-surface-container text-sm text-on-surface focus:outline-none"
+                onChange={e => setTargetCategory(e.target.value as HybridFoodCategory | 'all')}
+                className="px-3 py-2 rounded-xl bg-surface-container-low border border-surface-container text-sm text-on-surface focus:outline-hidden"
                 aria-label="Filtrar categoría de sustituto"
               >
                 {CATEGORY_FILTER_OPTIONS.map(cat => (
@@ -750,6 +773,14 @@ export const FoodSubstitutionModal: React.FC<FoodSubstitutionModalProps> = ({
                   </option>
                 ))}
               </select>
+              <button
+                type="button"
+                onClick={() => setIsQuickCreateOpen(true)}
+                className="min-h-[40px] px-3 py-2 rounded-xl border border-primary/30 bg-primary/10 hover:bg-primary/20 text-primary text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span className="material-symbols-outlined text-base">add</span>
+                <span>Nuevo ingrediente</span>
+              </button>
             </div>
 
             {/* Equivalent Options Grid */}
@@ -862,6 +893,14 @@ export const FoodSubstitutionModal: React.FC<FoodSubstitutionModalProps> = ({
           )}
         </div>
       </div>
+      <QuickCreateFoodModal
+        isOpen={isQuickCreateOpen}
+        onClose={() => setIsQuickCreateOpen(false)}
+        initialName={targetSearch}
+        onCreated={food => {
+          setSelectedTargetFoodId(food.id);
+        }}
+      />
     </div>
   );
 };

@@ -38,10 +38,38 @@ export interface FoodDataSource {
   version: string;
 }
 
+export const HYBRID_FOOD_CATEGORIES = [
+  'Proteínas',
+  'Carbohidratos',
+  'Grasas',
+  'Frutas y Verduras',
+  'Lácteos',
+  'Otros',
+] as const;
+
+export type HybridFoodCategory = (typeof HYBRID_FOOD_CATEGORIES)[number];
+export type FoodOrigin = 'global' | 'personal';
+
+export interface HybridFoodRecord {
+  id: string;
+  name: string;
+  category: HybridFoodCategory;
+  caloriesPer100g: number;
+  proteinPer100g: number;
+  carbsPer100g: number;
+  fatsPer100g: number;
+  sourceLabel: string;
+  origin: FoodOrigin;
+  createdAt?: string;
+}
+
 export interface FoodItem {
   id: string;
   name: string;
   category: FoodCategory;
+  hybridCategory?: HybridFoodCategory;
+  origin?: FoodOrigin;
+  sourceLabel?: string;
   state: FoodPreparationState;
   servingUnit: 'g';
   referenceGrams: 100;

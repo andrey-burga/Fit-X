@@ -20,6 +20,7 @@ import {
   type DailyLogRecord,
   type ExecutedWorkoutRecord,
   type GroceryItemRecord,
+  type HybridFoodRecord,
   type MealLogRecord,
   type MealPlanRecord,
   type NotificationRecord,
@@ -32,12 +33,14 @@ import {
 import {
   CleanSlateRepositoryError,
   PartialBatchSyncError,
+  type AiEstimateFoodResult,
   type AiGeneratedRoutineDraft,
   type AiGenerateRoutineInput,
   type AiParseMealResult,
   type AiRoutineCoachResult,
   type AiWeeklyCoachResult,
   type CleanSlateWorkspaceSnapshot,
+  type HybridFoodInput,
   type IAthleteWorkspaceRepository,
   type OnboardingCompletionInput,
 } from '../contracts/repositories';
@@ -47,6 +50,7 @@ import {
   validateCardioInput,
   validateDailyLogInput,
   validateGroceryInput,
+  validateHybridFoodInput,
   validateMealLogInput,
   validateMealPlanInput,
   validateNotificationInput,
@@ -1246,6 +1250,101 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
       windowStartDate: res.data.windowStartDate ?? '',
       windowEndDate: res.data.windowEndDate ?? '',
       metricsSnapshot: res.data.metricsSnapshot,
+    };
+  }
+
+  async listHybridFoods(): Promise<{
+    globalFoods: HybridFoodRecord[];
+    personalFoods: HybridFoodRecord[];
+    foods: HybridFoodRecord[];
+  }> {
+    const res = await this.transport.request<{
+      globalFoods?: HybridFoodRecord[];
+      personalFoods?: HybridFoodRecord[];
+      foods?: HybridFoodRecord[];
+    }>({
+      method: 'GET',
+      path: '/api/v1/foods',
+    });
+
+    const globalFoods = Array.isArray(res.data?.globalFoods) ? res.data.globalFoods : [];
+    const personalFoods = Array.isArray(res.data?.personalFoods) ? res.data.personalFoods : [];
+    const foods = Array.isArray(res.data?.foods)
+      ? res.data.foods
+      : [...personalFoods, ...globalFoods];
+
+    return { globalFoods, personalFoods, foods };
+  }
+
+  async createPersonalFood(input: HybridFoodInput): Promise<HybridFoodRecord> {
+    validateHybridFoodInput(input as unknown as Record<string, unknown>);
+    if (input.id !== undefined) {
+      assertSafeIdentifier(input.id, 'food.id');
+    }
+    const res = await this.transport.request<{ food?: HybridFoodRecord; item?: unknown }>({
+      method: 'POST',
+      path: '/api/v1/athlete/foods',
+      body: input,
+    });
+    const unwrapped = res.data?.food ?? unwrapSinglePayload<HybridFoodRecord>(res.data?.item);
+    if (!unwrapped) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_FOOD_RESPONSE',
+        'POST /api/v1/athlete/foods no devolvió el ingrediente creado.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+    return {
+      ...unwrapped,
+      origin: 'personal',
+      sourceLabel: unwrapped.sourceLabel || 'Personal',
+    };
+  }
+
+  async deletePersonalFood(foodId: string): Promise<void> {
+    const safeId = assertSafeIdentifier(foodId, 'foodId');
+    await this.transport.request<{ deleted?: boolean }>({
+      method: 'DELETE',
+      path: `/api/v1/athlete/foods/${encodeURIComponent(safeId)}`,
+    });
+  }
+
+  async estimateFoodWithAi(name: string): Promise<AiEstimateFoodResult> {
+    const cleanName = name.trim();
+    if (cleanName.length < 2 || cleanName.length > 160) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_FOOD_NAME',
+        'Escribe el nombre del alimento usando entre 2 y 160 caracteres.',
+        400,
+        { origin: 'client_synthetic' }
+      );
+    }
+    const res = await this.transport.request<Partial<AiEstimateFoodResult>>({
+      method: 'POST',
+      path: '/api/v1/ai/estimate-food',
+      body: { name: cleanName },
+      maxRetries: 0,
+    });
+    if (
+      !res.data?.name ||
+      !res.data?.category ||
+      typeof res.data.caloriesPer100g !== 'number'
+    ) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_AI_FOOD_RESPONSE',
+        'El asistente IA no devolvió valores nutricionales válidos.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+    return {
+      name: res.data.name,
+      category: res.data.category,
+      caloriesPer100g: res.data.caloriesPer100g,
+      proteinPer100g: Number(res.data.proteinPer100g ?? 0),
+      carbsPer100g: Number(res.data.carbsPer100g ?? 0),
+      fatsPer100g: Number(res.data.fatsPer100g ?? 0),
     };
   }
 }

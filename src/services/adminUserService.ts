@@ -10,9 +10,11 @@
 import type {
   AdminInvitationModel,
   AuditLogModel,
+  HybridFoodRecord,
   UserAccountModel,
 } from '../api/contracts/cleanSlateModels.ts';
-import { adminRepo, authRepo } from './catalystClient';
+import type { AiEstimateFoodResult, HybridFoodInput } from '../api/contracts/repositories.ts';
+import { adminRepo, athleteRepo, authRepo } from './catalystClient';
 import {
   AdminUserSummary,
   AdminUserDirectoryFilter,
@@ -529,4 +531,44 @@ function getSimulatedDirectory(_filter: AdminUserDirectoryFilter): AdminUserDire
       recentSignups30d: 1,
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Global Verified Food Catalog Management (Admin / Superadmin)
+// ---------------------------------------------------------------------------
+
+export async function fetchGlobalFoodsCatalog(): Promise<HybridFoodRecord[]> {
+  const { actorUid, isDemo } = resolveActorContext();
+  if (isDemo || actorUid === 'demo-user') {
+    return [];
+  }
+  const res = await athleteRepo.listHybridFoods();
+  return res.globalFoods;
+}
+
+export async function createAdminGlobalFood(input: HybridFoodInput): Promise<HybridFoodRecord> {
+  return adminRepo.createGlobalFood(input);
+}
+
+export async function updateAdminGlobalFood(
+  foodId: string,
+  input: HybridFoodInput
+): Promise<HybridFoodRecord> {
+  return adminRepo.updateGlobalFood(foodId, input);
+}
+
+export async function deleteAdminGlobalFood(foodId: string): Promise<void> {
+  await adminRepo.deleteGlobalFood(foodId);
+}
+
+export async function importAdminGlobalFoods(
+  items: HybridFoodInput[]
+): Promise<{ insertedCount: number; updatedCount: number; items: HybridFoodRecord[] }> {
+  return adminRepo.bulkImportGlobalFoods(items);
+}
+
+export async function estimateAdminFoodMacrosWithAi(
+  name: string
+): Promise<AiEstimateFoodResult> {
+  return athleteRepo.estimateFoodWithAi(name);
 }

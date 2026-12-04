@@ -1,29 +1,25 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { MealMoment } from '../../types';
-import { FoodCategory, FoodItem } from '../../types/nutrition';
-import { NUTRITION_CATALOG } from '../../data/nutritionCatalog';
-import { calculateNutrients, roundNutrients, searchFoods } from '../../services/nutritionMath';
-
-const CATEGORY_LABELS: Record<FoodCategory, string> = {
-  carnes_aves: 'Carnes y Aves',
-  pescados_mariscos: 'Pescados y Mariscos',
-  huevos: 'Huevos',
-  lacteos: 'Lácteos',
-  cereales_granos: 'Cereales y Granos',
-  tuberculos_raices: 'Tubérculos y Raíces',
-  legumbres: 'Legumbres',
-  frutas: 'Frutas',
-  verduras_hortalizas: 'Verduras y Hortalizas',
-  grasas_aceites: 'Grasas y Aceites',
-  frutos_secos_semillas: 'Frutos Secos y Semillas',
-  suplementos: 'Suplementos',
-  bebidas: 'Bebidas',
-  condimentos: 'Condimentos',
-};
+import { FoodItem, HYBRID_FOOD_CATEGORIES, HybridFoodCategory } from '../../types/nutrition';
+import {
+  calculateNutrients,
+  getFoodById,
+  getHybridCategoryForFood,
+  roundNutrients,
+  searchFoods,
+} from '../../services/nutritionMath';
+import { QuickCreateFoodModal } from './QuickCreateFoodModal';
 
 export const RegisterMealDrawer: React.FC = () => {
-  const { isMealDrawerOpen, closeMealDrawer, addMealLog, mealDrawerMoment, selectedDate } = useApp();
+  const {
+    isMealDrawerOpen,
+    closeMealDrawer,
+    addMealLog,
+    mealDrawerMoment,
+    selectedDate,
+    hybridFoods,
+  } = useApp();
 
   // Current ISO date-time formatted for datetime-local input based on selectedDate
   const defaultDateTime = useMemo(() => {
@@ -36,10 +32,11 @@ export const RegisterMealDrawer: React.FC = () => {
 
   const [dateTime, setDateTime] = useState(defaultDateTime);
   const [moment, setMoment] = useState<MealMoment>(mealDrawerMoment || 'almuerzo');
-  const [selectedFoodId, setSelectedFoodId] = useState<string>('usda-171477-pechuga-pollo-asada');
+  const [selectedFoodId, setSelectedFoodId] = useState<string>('gf_pechuga_pollo');
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<FoodCategory | 'all'>('all');
+  const [selectedCategory, setSelectedCategory] = useState<HybridFoodCategory | 'all'>('all');
   const [isSearching, setIsSearching] = useState(false);
+  const [isQuickCreateOpen, setIsQuickCreateOpen] = useState(false);
   const [customFoodTitle, setCustomFoodTitle] = useState('');
   const [quantity, setQuantity] = useState<number>(200);
   const [unit, setUnit] = useState('g');
@@ -60,18 +57,22 @@ export const RegisterMealDrawer: React.FC = () => {
     }
   }, [isMealDrawerOpen, mealDrawerMoment, selectedDate]);
 
-  // Active food item resolved from the verified immutable catalog
+  // Active food item resolved from the hybrid food catalog (global + personal)
   const selectedFood = useMemo(() => {
-    return NUTRITION_CATALOG.find(f => f.id === selectedFoodId);
-  }, [selectedFoodId]);
+    return (
+      hybridFoods.find(f => f.id === selectedFoodId) ??
+      getFoodById(selectedFoodId) ??
+      hybridFoods[0]
+    );
+  }, [hybridFoods, selectedFoodId]);
 
-  // Real-time catalog search filtered by query and category
+  // Real-time catalog search filtered by query and hybrid category
   const searchResults = useMemo(() => {
     return searchFoods(searchQuery, {
-      category: selectedCategory !== 'all' ? selectedCategory : undefined,
-      limit: 12,
+      hybridCategory: selectedCategory !== 'all' ? selectedCategory : undefined,
+      limit: 24,
     });
-  }, [searchQuery, selectedCategory]);
+  }, [searchQuery, selectedCategory, hybridFoods]);
 
   // Pure, non-heuristic mathematical macro calculation
   const macros = useMemo(() => {
@@ -109,9 +110,14 @@ export const RegisterMealDrawer: React.FC = () => {
     setIsSaving(true);
 
     const title = selectedFood ? selectedFood.name : customFoodTitle.trim() || 'Alimento';
-    const stateLabel = selectedFood ? ` (${selectedFood.state.replace('_', ' ')})` : '';
-    const fdcMeta = selectedFood ? ` [USDA FDC ${selectedFood.source.fdcId}]` : '';
-    const description = `${quantity}${unit} - ${title}${stateLabel}${fdcMeta}`;
+    const originMeta = selectedFood
+      ? selectedFood.origin === 'personal'
+        ? 'Personal'
+        : selectedFood.sourceLabel || 'Base Verificada'
+      : '';
+    const fdcMeta =
+      selectedFood && selectedFood.source.fdcId > 0 ? ` [USDA FDC ${selectedFood.source.fdcId}]` : '';
+    const description = `${quantity}${unit} - ${title}${originMeta ? ` (${originMeta})` : ''}${fdcMeta}`;
 
     try {
       const created = await addMealLog({
@@ -127,7 +133,7 @@ export const RegisterMealDrawer: React.FC = () => {
         source: verified ? 'Manual' : 'Plantilla',
         verified,
         foodId: selectedFood?.id,
-        foodFdcId: selectedFood?.source.fdcId,
+        foodFdcId: selectedFood?.source.fdcId && selectedFood.source.fdcId > 0 ? selectedFood.source.fdcId : undefined,
         grams: unit === 'g' ? quantity : undefined,
         fiber: macros.fiber,
       });
@@ -152,7 +158,7 @@ export const RegisterMealDrawer: React.FC = () => {
               </h2>
             </div>
             <p className="font-label-md text-label-md text-on-surface-variant flex items-center gap-1.5">
-              <span>Catálogo USDA FoodData Central &amp; Motor Matemático VigorCore</span>
+              <span>Catálogo Híbrido Global y Personal · Motor Matemático VigorCore</span>
             </p>
           </div>
           <button
@@ -204,58 +210,57 @@ export const RegisterMealDrawer: React.FC = () => {
             </div>
           </div>
 
-          {/* Selector de Alimentos del Catálogo Oficial */}
+          {/* Selector de Alimentos del Catálogo Híbrido */}
           <div className="flex flex-col gap-space-xs">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <label className="font-label-sm text-label-sm font-semibold uppercase tracking-wider text-on-surface-variant">
-                Alimento Verificado (Catálogo USDA)
+                Alimento del Catálogo
               </label>
-              {selectedFood && !isSearching && (
+              <div className="flex items-center gap-3 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setIsSearching(true)}
-                  className="text-primary hover:underline font-label-sm text-label-sm font-medium flex items-center gap-1 cursor-pointer"
+                  onClick={() => setIsQuickCreateOpen(true)}
+                  className="text-primary hover:underline font-label-sm text-label-sm font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
-                  <span className="material-symbols-outlined text-sm">search</span>
-                  Cambiar alimento
+                  <span className="material-symbols-outlined text-sm">add</span>
+                  Nuevo ingrediente
                 </button>
-              )}
+                {selectedFood && !isSearching && (
+                  <button
+                    type="button"
+                    onClick={() => setIsSearching(true)}
+                    className="text-primary hover:underline font-label-sm text-label-sm font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <span className="material-symbols-outlined text-sm">search</span>
+                    Cambiar alimento
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Selected Food Card or Search View */}
             {selectedFood && !isSearching ? (
               <div className="p-3 bg-surface-container-low rounded-xl border border-surface-container flex flex-col gap-2">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex flex-col">
-                    <span className="font-title-sm text-on-surface font-semibold leading-tight">
+                  <div className="flex flex-col min-w-0">
+                    <span className="font-title-sm text-on-surface font-semibold leading-tight truncate">
                       {selectedFood.name}
                     </span>
-                    <span className="font-label-sm text-label-sm text-on-surface-variant">
-                      {CATEGORY_LABELS[selectedFood.category] || selectedFood.category}
+                    <span className="font-label-sm text-label-sm text-on-surface-variant mt-0.5">
+                      {getHybridCategoryForFood(selectedFood)} ·{' '}
+                      {selectedFood.origin === 'personal'
+                        ? 'Personal'
+                        : selectedFood.sourceLabel || 'Base Verificada'}
                     </span>
                   </div>
-                  <span className="shrink-0 px-2 py-0.5 rounded-full text-xs font-medium bg-primary/10 text-primary border border-primary/20 capitalize">
-                    {selectedFood.state.replace('_', ' ')}
-                  </span>
-                </div>
-
-                {/* Badges de Trazabilidad */}
-                <div className="flex items-center gap-2 flex-wrap pt-1 border-t border-surface-container/60 text-[11px] text-on-surface-variant">
-                  <span className="inline-flex items-center gap-1 font-code-data bg-surface-container px-2 py-0.5 rounded">
-                    <span className="material-symbols-outlined text-[12px] text-secondary">verified</span>
-                    FDC ID: {selectedFood.source.fdcId}
-                  </span>
-                  <span className="bg-surface-container px-2 py-0.5 rounded">
-                    {selectedFood.source.dataset}
-                  </span>
-                  <span className="text-on-surface-variant/70 italic truncate max-w-[200px]" title={selectedFood.source.foodDescriptionEn}>
-                    {selectedFood.source.foodDescriptionEn}
-                  </span>
                 </div>
 
                 {/* Per 100g Reference values */}
-                <div className="text-[11px] font-code-data text-on-surface-variant/80 bg-surface-container-lowest/60 p-2 rounded-lg">
-                  Ref. 100g: <strong>{selectedFood.caloriesPer100g} kcal</strong> • P: {selectedFood.proteinPer100g}g • C: {selectedFood.carbsPer100g}g • G: {selectedFood.fatsPer100g}g • Fibra: {selectedFood.fiberPer100g}g
+                <div className="text-[11px] font-code-data text-on-surface-variant bg-surface-container-lowest/70 p-2 rounded-lg tabular-nums">
+                  Ref. 100g: <strong>{selectedFood.caloriesPer100g} kcal</strong> · P:{' '}
+                  {selectedFood.proteinPer100g}g · C: {selectedFood.carbsPer100g}g · G:{' '}
+                  {selectedFood.fatsPer100g}g
+                  {selectedFood.fiberPer100g > 0 ? ` · Fibra: ${selectedFood.fiberPer100g}g` : ''}
                 </div>
               </div>
             ) : (
@@ -267,7 +272,7 @@ export const RegisterMealDrawer: React.FC = () => {
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
                     placeholder="Buscar alimento (ej. pechuga, huevo, arroz, avena, papa...)"
-                    className="w-full pl-9 pr-8 py-2 bg-surface-container-lowest rounded-lg text-body-md font-body-md text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all border border-surface-container"
+                    className="w-full pl-9 pr-8 py-2 bg-surface-container-lowest rounded-lg text-body-md font-body-md text-on-surface focus:outline-hidden focus:ring-2 focus:ring-primary/20 transition-all border border-surface-container"
                     autoFocus
                   />
                   <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-primary text-lg">
@@ -284,81 +289,47 @@ export const RegisterMealDrawer: React.FC = () => {
                   )}
                 </div>
 
-                {/* Quick Category Filters */}
+                {/* Quick Hybrid Category Filters */}
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs no-scrollbar">
                   <button
                     type="button"
                     onClick={() => setSelectedCategory('all')}
-                    className={`px-2.5 py-1 rounded-full whitespace-nowrap transition-colors cursor-pointer ${
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                       selectedCategory === 'all'
                         ? 'bg-primary text-on-primary font-semibold'
                         : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
                     }`}
                   >
-                    Todos ({NUTRITION_CATALOG.length})
+                    Todos ({hybridFoods.length})
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCategory('carnes_aves')}
-                    className={`px-2.5 py-1 rounded-full whitespace-nowrap transition-colors cursor-pointer ${
-                      selectedCategory === 'carnes_aves'
-                        ? 'bg-primary text-on-primary font-semibold'
-                        : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
-                    }`}
-                  >
-                    Carnes &amp; Aves
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCategory('huevos')}
-                    className={`px-2.5 py-1 rounded-full whitespace-nowrap transition-colors cursor-pointer ${
-                      selectedCategory === 'huevos'
-                        ? 'bg-primary text-on-primary font-semibold'
-                        : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
-                    }`}
-                  >
-                    Huevos
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCategory('cereales_granos')}
-                    className={`px-2.5 py-1 rounded-full whitespace-nowrap transition-colors cursor-pointer ${
-                      selectedCategory === 'cereales_granos'
-                        ? 'bg-primary text-on-primary font-semibold'
-                        : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
-                    }`}
-                  >
-                    Cereales
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCategory('tuberculos_raices')}
-                    className={`px-2.5 py-1 rounded-full whitespace-nowrap transition-colors cursor-pointer ${
-                      selectedCategory === 'tuberculos_raices'
-                        ? 'bg-primary text-on-primary font-semibold'
-                        : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
-                    }`}
-                  >
-                    Tubérculos
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCategory('verduras_hortalizas')}
-                    className={`px-2.5 py-1 rounded-full whitespace-nowrap transition-colors cursor-pointer ${
-                      selectedCategory === 'verduras_hortalizas'
-                        ? 'bg-primary text-on-primary font-semibold'
-                        : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
-                    }`}
-                  >
-                    Verduras
-                  </button>
+                  {HYBRID_FOOD_CATEGORIES.map(cat => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setSelectedCategory(cat)}
+                      className={`min-h-[34px] px-2.5 py-1 rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        selectedCategory === cat
+                          ? 'bg-primary text-on-primary font-semibold'
+                          : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
                 </div>
 
                 {/* Search Results List */}
                 <div className="max-h-60 overflow-y-auto flex flex-col gap-1.5 pr-1">
                   {searchResults.length === 0 ? (
-                    <div className="p-4 text-center text-on-surface-variant font-label-md">
-                      No se encontraron alimentos en el catálogo oficial para &quot;{searchQuery}&quot;.
+                    <div className="p-4 text-center text-on-surface-variant font-label-md flex flex-col items-center gap-2">
+                      <span>No se encontraron alimentos para &quot;{searchQuery}&quot;.</span>
+                      <button
+                        type="button"
+                        onClick={() => setIsQuickCreateOpen(true)}
+                        className="min-h-[40px] px-3 py-1.5 rounded-lg bg-primary/10 text-primary font-semibold text-xs hover:bg-primary/20 transition-colors cursor-pointer"
+                      >
+                        + Crear &quot;{searchQuery || 'nuevo ingrediente'}&quot;
+                      </button>
                     </div>
                   ) : (
                     searchResults.map(food => (
@@ -373,18 +344,21 @@ export const RegisterMealDrawer: React.FC = () => {
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-label-md text-label-md font-semibold text-on-surface">
+                          <span className="font-label-md text-label-md font-semibold text-on-surface truncate">
                             {food.name}
                           </span>
-                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-surface-container text-on-surface-variant capitalize shrink-0">
-                            {food.state.replace('_', ' ')}
+                          <span className="text-[11px] text-on-surface-variant shrink-0">
+                            {food.origin === 'personal'
+                              ? 'Personal'
+                              : food.sourceLabel || 'Base Verificada'}
                           </span>
                         </div>
-                        <div className="flex items-center justify-between text-[11px] font-code-data text-on-surface-variant">
+                        <div className="flex items-center justify-between text-[11px] font-code-data text-on-surface-variant tabular-nums">
                           <span>
-                            {food.caloriesPer100g} kcal • {food.proteinPer100g}g P • {food.carbsPer100g}g C • {food.fatsPer100g}g G / 100g
+                            {food.caloriesPer100g} kcal · {food.proteinPer100g}g P ·{' '}
+                            {food.carbsPer100g}g C · {food.fatsPer100g}g G / 100g
                           </span>
-                          <span className="text-secondary font-medium">FDC #{food.source.fdcId}</span>
+                          <span>{getHybridCategoryForFood(food)}</span>
                         </div>
                       </button>
                     ))
@@ -537,7 +511,7 @@ export const RegisterMealDrawer: React.FC = () => {
           <div className="p-3 bg-surface-container-high/60 rounded-lg flex items-start gap-2.5">
             <span className="material-symbols-outlined text-primary text-lg shrink-0 mt-0.5">info</span>
             <p className="font-label-sm text-label-sm text-on-surface-variant">
-              Los macronutrientes se calculan directamente a partir de las especificaciones analíticas de USDA FoodData Central y se sincronizan en tu historial diario.
+              Los macronutrientes se calculan automáticamente según los datos por cada 100 g del catálogo global o tus alimentos personales.
             </p>
           </div>
 
@@ -570,6 +544,14 @@ export const RegisterMealDrawer: React.FC = () => {
           </div>
         </form>
       </div>
+      <QuickCreateFoodModal
+        isOpen={isQuickCreateOpen}
+        onClose={() => setIsQuickCreateOpen(false)}
+        initialName={searchQuery}
+        onCreated={food => {
+          handleSelectFood(food);
+        }}
+      />
     </div>
   );
 };

@@ -20,6 +20,8 @@ import type {
   DailyLogRecord,
   ExecutedWorkoutRecord,
   GroceryItemRecord,
+  HybridFoodCategory,
+  HybridFoodRecord,
   MealLogRecord,
   MealPlanRecord,
   NotificationRecord,
@@ -264,6 +266,35 @@ export interface IAthleteWorkspaceRepository {
   generateWeeklyCoachWithAi(): Promise<AiWeeklyCoachResult>;
   generateRoutineWithAi(input: AiGenerateRoutineInput): Promise<AiGeneratedRoutineDraft>;
   analyzeRoutineCoachWithAi(): Promise<AiRoutineCoachResult>;
+
+  listHybridFoods(): Promise<{
+    globalFoods: HybridFoodRecord[];
+    personalFoods: HybridFoodRecord[];
+    foods: HybridFoodRecord[];
+  }>;
+  createPersonalFood(input: HybridFoodInput): Promise<HybridFoodRecord>;
+  deletePersonalFood(foodId: string): Promise<void>;
+  estimateFoodWithAi(name: string): Promise<AiEstimateFoodResult>;
+}
+
+export interface HybridFoodInput {
+  id?: string;
+  name: string;
+  category: HybridFoodCategory;
+  caloriesPer100g: number;
+  proteinPer100g: number;
+  carbsPer100g: number;
+  fatsPer100g: number;
+  sourceLabel?: string;
+}
+
+export interface AiEstimateFoodResult {
+  name: string;
+  category: HybridFoodCategory;
+  caloriesPer100g: number;
+  proteinPer100g: number;
+  carbsPer100g: number;
+  fatsPer100g: number;
 }
 
 export interface AiParsedMealItem {
@@ -446,4 +477,11 @@ export interface IAdminGovernanceRepository {
     actorUid: string,
     filter?: { action?: string; targetUid?: string; month?: string }
   ): Promise<AuditLogModel[]>;
+
+  createGlobalFood(input: HybridFoodInput): Promise<HybridFoodRecord>;
+  updateGlobalFood(foodId: string, input: HybridFoodInput): Promise<HybridFoodRecord>;
+  deleteGlobalFood(foodId: string): Promise<void>;
+  bulkImportGlobalFoods(
+    items: HybridFoodInput[]
+  ): Promise<{ insertedCount: number; updatedCount: number; items: HybridFoodRecord[] }>;
 }

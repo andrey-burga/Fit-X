@@ -14,6 +14,10 @@ export type UserRole = 'athlete' | 'admin' | 'superadmin';
 export type AccountStatus = 'active' | 'suspended';
 export type InviteStatus = 'pending' | 'redeeming' | 'redeemed' | 'revoked' | 'expired';
 
+import type { FoodOrigin, HybridFoodCategory, HybridFoodRecord } from '../../types/nutrition';
+
+export type { FoodOrigin, HybridFoodCategory, HybridFoodRecord };
+
 export type UserDataEntityType =
   | 'BIOMETRICS'
   | 'PREFERENCES'
@@ -28,7 +32,8 @@ export type UserDataEntityType =
   | 'CARDIO_SESSION'
   | 'NOTIFICATION'
   | 'DAILY_LOG'
-  | 'biometric_log';
+  | 'biometric_log'
+  | 'CUSTOM_FOOD';
 
 export const CATALYST_BUDGET_LIMITS = {
   MAX_ITEM_BYTES: 400 * 1024,

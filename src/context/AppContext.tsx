@@ -19,11 +19,22 @@ import {
   MealMoment,
 } from '../types';
 import {
+  FoodItem,
   Recipe,
   WeeklyMealPlan,
   PlannedMealSlot,
   DayMealPlan,
 } from '../types/nutrition';
+import { NUTRITION_CATALOG } from '../data/nutritionCatalog';
+import {
+  mapFoodCategoryToHybridCategory,
+  setRuntimeFoodsCatalog,
+  toFoodItemFromHybridRecord,
+} from '../services/nutritionMath';
+import type {
+  AiEstimateFoodResult,
+  HybridFoodInput,
+} from '../api/contracts/repositories';
 import {
   TEMPLATE_RECIPES,
   createDefaultWeeklyPlan,
@@ -373,6 +384,16 @@ interface AppContextType {
   assignModalSlot: { date: string; moment: MealMoment; currentRecipeId?: string } | null;
   openAssignModal: (date: string, moment: MealMoment, currentRecipeId?: string) => void;
   closeAssignModal: () => void;
+
+  // Hybrid Food Catalog (Global Verified PostgreSQL + Personal Athlete Foods)
+  hybridFoods: FoodItem[];
+  globalFoods: FoodItem[];
+  personalFoods: FoodItem[];
+  foodsCatalogLoading: boolean;
+  refreshFoodsCatalog: () => Promise<FoodItem[]>;
+  createPersonalFood: (input: HybridFoodInput) => Promise<FoodItem>;
+  deletePersonalFood: (foodId: string) => Promise<void>;
+  estimateFoodWithAi: (name: string) => Promise<AiEstimateFoodResult>;
 }
 
 const defaultUser: UserProfile = {
@@ -384,6 +405,29 @@ const defaultUser: UserProfile = {
   location: 'Bogotá (UTC-5)',
   joinedDate: 'Octubre 2024',
 };
+
+const DEMO_PERSONAL_FOODS_KEY = 'vigor_personal_foods_demo';
+
+function buildStaticFallbackGlobalFoods(): FoodItem[] {
+  return NUTRITION_CATALOG.map(item => ({
+    ...item,
+    hybridCategory: item.hybridCategory ?? mapFoodCategoryToHybridCategory(item.category),
+    origin: 'global',
+    sourceLabel: item.sourceLabel ?? 'Base Verificada',
+  }));
+}
+
+function loadDemoPersonalFoods(): FoodItem[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(DEMO_PERSONAL_FOODS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as FoodItem[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 const templateNotifications: AppNotification[] = [
   {
@@ -1210,6 +1254,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
   });
 
+  // Hybrid Food Catalog State
+  const [globalFoods, setGlobalFoods] = useState<FoodItem[]>(() => buildStaticFallbackGlobalFoods());
+  const [personalFoods, setPersonalFoods] = useState<FoodItem[]>(() => {
+    const isDemo = localStorage.getItem('vigor_is_demo') === 'true';
+    return isDemo ? loadDemoPersonalFoods() : [];
+  });
+  const [foodsCatalogLoading, setFoodsCatalogLoading] = useState(false);
+
+  const hybridFoods = useMemo(
+    () => [...personalFoods, ...globalFoods],
+    [personalFoods, globalFoods]
+  );
+
   // Modals
   const [isRecipeModalOpen, setIsRecipeModalOpen] = useState(false);
   const [recipeModalData, setRecipeModalData] = useState<{
@@ -1559,6 +1616,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setCardioSessions(snap.cardioSessions.map(fromCleanCardioSession));
 
     setNotifications(snap.notifications.map(fromCleanNotification));
+
+    try {
+      const catalogRes = await athleteRepo.listHybridFoods();
+      const mappedGlobal = catalogRes.globalFoods.map(toFoodItemFromHybridRecord);
+      const mappedPersonal = catalogRes.personalFoods.map(toFoodItemFromHybridRecord);
+      const nextGlobal = mappedGlobal.length > 0 ? mappedGlobal : buildStaticFallbackGlobalFoods();
+      setGlobalFoods(nextGlobal);
+      setPersonalFoods(mappedPersonal);
+      setRuntimeFoodsCatalog([...mappedPersonal, ...nextGlobal]);
+    } catch {
+      const fallbackGlobal = buildStaticFallbackGlobalFoods();
+      setGlobalFoods(fallbackGlobal);
+      setPersonalFoods([]);
+      setRuntimeFoodsCatalog(fallbackGlobal);
+    }
+
     setAuthStatus('authenticated');
     setAuthError(null);
     return mappedProfile;
@@ -2277,6 +2350,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     localStorage.setItem('vigor_demo_user', JSON.stringify(demoProfile));
+    const demoGlobal = buildStaticFallbackGlobalFoods();
+    const demoPersonal = loadDemoPersonalFoods();
+    setGlobalFoods(demoGlobal);
+    setPersonalFoods(demoPersonal);
+    setRuntimeFoodsCatalog([...demoPersonal, ...demoGlobal]);
     setAuthStatus('authenticated');
     setAuthError(null);
 
@@ -2332,6 +2410,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setNotifications([]);
       setBiometricLogs([]);
       setHasBiometricsConfigured(false);
+      const fallbackGlobal = buildStaticFallbackGlobalFoods();
+      setGlobalFoods(fallbackGlobal);
+      setPersonalFoods([]);
+      setRuntimeFoodsCatalog(fallbackGlobal);
 
       setRedirectPath(null);
       syncToRootWithHash('login');
@@ -2347,6 +2429,119 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setIsLoggingOut(false);
     }
   };
+
+  // Sync active hybrid catalog into runtime nutritionMath lookup
+  useEffect(() => {
+    setRuntimeFoodsCatalog(hybridFoods);
+  }, [hybridFoods]);
+
+  const refreshFoodsCatalog = useCallback(async (): Promise<FoodItem[]> => {
+    if (isDemoMode || !sessionUid) {
+      const demoGlobal = buildStaticFallbackGlobalFoods();
+      const demoPersonal = loadDemoPersonalFoods();
+      setGlobalFoods(demoGlobal);
+      setPersonalFoods(demoPersonal);
+      const combined = [...demoPersonal, ...demoGlobal];
+      setRuntimeFoodsCatalog(combined);
+      return combined;
+    }
+
+    setFoodsCatalogLoading(true);
+    try {
+      const res = await athleteRepo.listHybridFoods();
+      const mappedGlobal = res.globalFoods.map(toFoodItemFromHybridRecord);
+      const mappedPersonal = res.personalFoods.map(toFoodItemFromHybridRecord);
+      const nextGlobal = mappedGlobal.length > 0 ? mappedGlobal : buildStaticFallbackGlobalFoods();
+      setGlobalFoods(nextGlobal);
+      setPersonalFoods(mappedPersonal);
+      const combined = [...mappedPersonal, ...nextGlobal];
+      setRuntimeFoodsCatalog(combined);
+      return combined;
+    } catch (err: any) {
+      showToast(err?.message || 'No se pudo actualizar el catálogo de alimentos.', 'warning');
+      return hybridFoods;
+    } finally {
+      setFoodsCatalogLoading(false);
+    }
+  }, [hybridFoods, isDemoMode, sessionUid, showToast]);
+
+  const createPersonalFood = useCallback(
+    async (input: HybridFoodInput): Promise<FoodItem> => {
+      if (isDemoMode || !sessionUid) {
+        const created = toFoodItemFromHybridRecord({
+          id: input.id || `food_demo_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`,
+          name: input.name.trim(),
+          category: input.category,
+          caloriesPer100g: input.caloriesPer100g,
+          proteinPer100g: input.proteinPer100g,
+          carbsPer100g: input.carbsPer100g,
+          fatsPer100g: input.fatsPer100g,
+          sourceLabel: 'Personal',
+          origin: 'personal',
+          createdAt: new Date().toISOString(),
+        });
+        setPersonalFoods(prev => {
+          const next = [created, ...prev.filter(f => f.id !== created.id)];
+          try {
+            localStorage.setItem(DEMO_PERSONAL_FOODS_KEY, JSON.stringify(next));
+          } catch {}
+          setRuntimeFoodsCatalog([...next, ...globalFoods]);
+          return next;
+        });
+        showToast('Ingrediente guardado en Mis Alimentos', 'success');
+        return created;
+      }
+
+      const record = await athleteRepo.createPersonalFood(input);
+      const created = toFoodItemFromHybridRecord(record);
+      setPersonalFoods(prev => {
+        const next = [created, ...prev.filter(f => f.id !== created.id)];
+        setRuntimeFoodsCatalog([...next, ...globalFoods]);
+        return next;
+      });
+      showToast('Ingrediente guardado en Mis Alimentos', 'success');
+      return created;
+    },
+    [globalFoods, isDemoMode, sessionUid, showToast]
+  );
+
+  const deletePersonalFood = useCallback(
+    async (foodId: string): Promise<void> => {
+      if (isDemoMode || !sessionUid) {
+        setPersonalFoods(prev => {
+          const next = prev.filter(f => f.id !== foodId);
+          try {
+            localStorage.setItem(DEMO_PERSONAL_FOODS_KEY, JSON.stringify(next));
+          } catch {}
+          setRuntimeFoodsCatalog([...next, ...globalFoods]);
+          return next;
+        });
+        showToast('Ingrediente eliminado de Mis Alimentos', 'info');
+        return;
+      }
+
+      await athleteRepo.deletePersonalFood(foodId);
+      setPersonalFoods(prev => {
+        const next = prev.filter(f => f.id !== foodId);
+        setRuntimeFoodsCatalog([...next, ...globalFoods]);
+        return next;
+      });
+      showToast('Ingrediente eliminado de Mis Alimentos', 'info');
+    },
+    [globalFoods, isDemoMode, sessionUid, showToast]
+  );
+
+  const estimateFoodWithAi = useCallback(
+    async (name: string): Promise<AiEstimateFoodResult> => {
+      if (isDemoMode || !sessionUid) {
+        throw new Error(
+          'Inicia sesión con tu cuenta verificada para usar la estimación nutricional con Gemini IA.'
+        );
+      }
+      return athleteRepo.estimateFoodWithAi(name);
+    },
+    [isDemoMode, sessionUid]
+  );
 
   // Notifications Operations
   const unreadNotificationCount = notifications.filter(n => !n.read).length;
@@ -5627,6 +5822,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         assignModalSlot,
         openAssignModal,
         closeAssignModal,
+
+        hybridFoods,
+        globalFoods,
+        personalFoods,
+        foodsCatalogLoading,
+        refreshFoodsCatalog,
+        createPersonalFood,
+        deletePersonalFood,
+        estimateFoodWithAi,
       }}
     >
       {children}

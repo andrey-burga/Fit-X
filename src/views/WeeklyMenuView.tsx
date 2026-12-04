@@ -2,7 +2,6 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { MealMoment } from '../types';
 import { PlannedMealSlot, Recipe } from '../types/nutrition';
-import { NUTRITION_CATALOG } from '../data/nutritionCatalog';
 import {
   getWeekDays,
   getWeekStartEnd,
@@ -59,6 +58,7 @@ export const WeeklyMenuView: React.FC = () => {
     hasBiometricsConfigured,
     mealLogs,
     setSelectedDate,
+    hybridFoods,
   } = useApp();
 
   const [isSubstitutionModalOpen, setIsSubstitutionModalOpen] = useState(false);
@@ -1350,7 +1350,7 @@ export const WeeklyMenuView: React.FC = () => {
                   Equivalencias Isocalóricas
                 </h4>
                 <span className="font-label-sm text-label-sm text-on-surface-variant tabular-nums">
-                  {NUTRITION_CATALOG.length} alimentos verificados USDA
+                  {hybridFoods.length} alimentos disponibles
                 </span>
               </div>
             </div>

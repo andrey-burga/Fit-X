@@ -24,6 +24,10 @@ import {
 import { redactSecretsFromString } from '../sdk/catalystSdkBridge.js';
 import type { AthleteDataService } from './athleteDataService.js';
 import type { AuthoritativeActor } from '../types/cleanSlate.js';
+import {
+  VALID_HYBRID_FOOD_CATEGORIES,
+  type HybridFoodCategory,
+} from '../db/foodCatalogQueries.js';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 export const GEMINI_MODEL_FALLBACKS = [
@@ -1096,5 +1100,156 @@ export async function generateRoutineCoachWithGemini(
     windowStartDate: context.windowStartDate,
     windowEndDate: context.windowEndDate,
     metricsSnapshot: context,
+  };
+}
+
+export interface EstimatedFoodResponse {
+  name: string;
+  category: HybridFoodCategory;
+  caloriesPer100g: number;
+  proteinPer100g: number;
+  carbsPer100g: number;
+  fatsPer100g: number;
+}
+
+const FOOD_ESTIMATE_SCHEMA: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    name: {
+      type: Type.STRING,
+      description: 'Nombre limpio y estandarizado en español del alimento.',
+    },
+    category: {
+      type: Type.STRING,
+      description:
+        "Categoría nutricional exacta: 'Proteínas', 'Carbohidratos', 'Grasas', 'Frutas y Verduras', 'Lácteos' u 'Otros'.",
+    },
+    caloriesPer100g: {
+      type: Type.NUMBER,
+      description: 'Calorías estimadas (kcal) por cada 100 gramos netos.',
+    },
+    proteinPer100g: {
+      type: Type.NUMBER,
+      description: 'Gramos de proteína por cada 100 gramos.',
+    },
+    carbsPer100g: {
+      type: Type.NUMBER,
+      description: 'Gramos de carbohidratos totales por cada 100 gramos.',
+    },
+    fatsPer100g: {
+      type: Type.NUMBER,
+      description: 'Gramos de grasa por cada 100 gramos.',
+    },
+  },
+  required: [
+    'name',
+    'category',
+    'caloriesPer100g',
+    'proteinPer100g',
+    'carbsPer100g',
+    'fatsPer100g',
+  ],
+};
+
+function normalizeEstimatedFoodCategory(raw: unknown): HybridFoodCategory {
+  if (typeof raw !== 'string') return 'Otros';
+  const trimmed = raw.trim();
+  const exact = VALID_HYBRID_FOOD_CATEGORIES.find(
+    c => c.toLowerCase() === trimmed.toLowerCase()
+  );
+  if (exact) return exact;
+
+  const lower = trimmed.toLowerCase();
+  if (lower.includes('prote')) return 'Proteínas';
+  if (lower.includes('carbo') || lower.includes('cereal') || lower.includes('legum') || lower.includes('tuber')) {
+    return 'Carbohidratos';
+  }
+  if (lower.includes('gras') || lower.includes('aceit') || lower.includes('fruto')) return 'Grasas';
+  if (lower.includes('frut') || lower.includes('verdur') || lower.includes('hortal')) {
+    return 'Frutas y Verduras';
+  }
+  if (lower.includes('lact') || lower.includes('láct') || lower.includes('queso') || lower.includes('leche')) {
+    return 'Lácteos';
+  }
+  return 'Otros';
+}
+
+export async function estimateFoodWithGemini(
+  uid: string,
+  input: { name: unknown }
+): Promise<EstimatedFoodResponse> {
+  if (typeof input.name !== 'string') {
+    throw new GeminiAiError(400, 'INVALID_FOOD_NAME', 'El nombre del alimento debe ser texto.');
+  }
+
+  const rawName = input.name.trim();
+  if (rawName.length < 2 || rawName.length > 160) {
+    throw new GeminiAiError(
+      400,
+      'INVALID_FOOD_NAME',
+      'Escribe el nombre del alimento usando entre 2 y 160 caracteres.'
+    );
+  }
+
+  const ai = getConfiguredGeminiClient();
+  aiRateLimiter.consume(uid);
+
+  const systemInstruction = [
+    'Eres un nutricionista deportivo experto en composición bromatológica (USDA SR Legacy, ICBF Colombia y tablas latinoamericanas).',
+    'Tu tarea es estimar los macronutrientes y calorías por cada 100 gramos (o 100 ml si es bebida) del alimento solicitado.',
+    'Reglas estrictas:',
+    "- Clasifica 'category' EXACTAMENTE en una de estas 6 opciones: 'Proteínas', 'Carbohidratos', 'Grasas', 'Frutas y Verduras', 'Lácteos', 'Otros'.",
+    '- Todos los valores deben corresponder estrictamente a 100 g netos comestibles.',
+    '- Verifica coherencia fisiológica: caloriesPer100g ≈ proteinPer100g*4 + carbsPer100g*4 + fatsPer100g*9.',
+    '- Responde exclusivamente en español siguiendo el esquema JSON solicitado.',
+  ].join('\n');
+
+  const userPrompt = `Estima la ficha nutricional por 100 g de este alimento: "${rawName}"`;
+
+  const { text: rawText } = await generateContentWithModelFallback(
+    ai,
+    {
+      contents: userPrompt,
+      config: {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema: FOOD_ESTIMATE_SCHEMA,
+        temperature: 0.15,
+      },
+    },
+    'No se pudieron estimar los macros del alimento con Gemini'
+  );
+
+  if (!rawText || !rawText.trim()) {
+    throw new GeminiAiError(502, 'GEMINI_EMPTY_RESPONSE', 'Gemini devolvió una respuesta vacía.');
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new GeminiAiError(502, 'GEMINI_INVALID_JSON', 'La respuesta de Gemini no es JSON válido.');
+  }
+
+  const obj = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  const proteinPer100g = clampRound(obj.proteinPer100g, 0, 100, 1);
+  const carbsPer100g = clampRound(obj.carbsPer100g, 0, 100, 1);
+  const fatsPer100g = clampRound(obj.fatsPer100g, 0, 100, 1);
+  const rawCalories = clampRound(obj.caloriesPer100g, 0, 1000, 0);
+  const fallbackKcal = Math.round(proteinPer100g * 4 + carbsPer100g * 4 + fatsPer100g * 9);
+  const caloriesPer100g = rawCalories > 0 ? rawCalories : fallbackKcal;
+
+  const cleanName =
+    typeof obj.name === 'string' && obj.name.trim().length >= 2
+      ? obj.name.trim().slice(0, 160)
+      : rawName;
+
+  return {
+    name: cleanName,
+    category: normalizeEstimatedFoodCategory(obj.category),
+    caloriesPer100g,
+    proteinPer100g,
+    carbsPer100g,
+    fatsPer100g,
   };
 }

@@ -697,6 +697,131 @@ export function validateWorkoutSetPayload(
   }
 }
 
+const VALID_HYBRID_FOOD_CATEGORIES = new Set([
+  'Proteínas',
+  'Carbohidratos',
+  'Grasas',
+  'Frutas y Verduras',
+  'Lácteos',
+  'Otros',
+]);
+
+export interface ValidatedFoodPayload {
+  name: string;
+  category: 'Proteínas' | 'Carbohidratos' | 'Grasas' | 'Frutas y Verduras' | 'Lácteos' | 'Otros';
+  caloriesPer100g: number;
+  proteinPer100g: number;
+  carbsPer100g: number;
+  fatsPer100g: number;
+  sourceLabel?: string;
+}
+
+export function validateFoodCatalogPayload(payload: Record<string, unknown>): ValidatedFoodPayload {
+  const rawName = typeof payload.name === 'string' ? payload.name.trim() : '';
+  if (rawName.length < 2 || rawName.length > 160) {
+    throw new DomainValidationError(
+      'INVALID_FOOD_ITEM',
+      'El nombre del alimento debe tener entre 2 y 160 caracteres.',
+      400
+    );
+  }
+
+  const rawCategory = typeof payload.category === 'string' ? payload.category.trim() : '';
+  if (!VALID_HYBRID_FOOD_CATEGORIES.has(rawCategory)) {
+    throw new DomainValidationError(
+      'INVALID_FOOD_CATEGORY',
+      "La categoría debe ser 'Proteínas', 'Carbohidratos', 'Grasas', 'Frutas y Verduras', 'Lácteos' u 'Otros'.",
+      400
+    );
+  }
+
+  const calories = coerceLocaleFiniteNumber(payload.caloriesPer100g);
+  if (calories === undefined || calories < 0 || calories > 1200) {
+    throw new DomainValidationError(
+      'INVALID_FOOD_MACROS',
+      'caloriesPer100g debe ser un número válido entre 0 y 1200 kcal por 100g.',
+      400
+    );
+  }
+
+  const protein = coerceLocaleFiniteNumber(payload.proteinPer100g);
+  if (protein === undefined || protein < 0 || protein > 100) {
+    throw new DomainValidationError(
+      'INVALID_FOOD_MACROS',
+      'proteinPer100g debe ser un número válido entre 0 y 100 g por 100g.',
+      400
+    );
+  }
+
+  const carbs = coerceLocaleFiniteNumber(payload.carbsPer100g);
+  if (carbs === undefined || carbs < 0 || carbs > 100) {
+    throw new DomainValidationError(
+      'INVALID_FOOD_MACROS',
+      'carbsPer100g debe ser un número válido entre 0 y 100 g por 100g.',
+      400
+    );
+  }
+
+  const fats = coerceLocaleFiniteNumber(payload.fatsPer100g);
+  if (fats === undefined || fats < 0 || fats > 100) {
+    throw new DomainValidationError(
+      'INVALID_FOOD_MACROS',
+      'fatsPer100g debe ser un número válido entre 0 y 100 g por 100g.',
+      400
+    );
+  }
+
+  let sourceLabel: string | undefined;
+  if (payload.sourceLabel !== undefined && payload.sourceLabel !== null) {
+    if (typeof payload.sourceLabel !== 'string' || payload.sourceLabel.trim().length > 80) {
+      throw new DomainValidationError(
+        'INVALID_FOOD_ITEM',
+        'sourceLabel no puede superar 80 caracteres.',
+        400
+      );
+    }
+    const trimmed = payload.sourceLabel.trim();
+    if (trimmed) sourceLabel = trimmed;
+  }
+
+  assertPayloadSizeBudget(payload);
+
+  return {
+    name: rawName,
+    category: rawCategory as ValidatedFoodPayload['category'],
+    caloriesPer100g: Math.round(calories * 10) / 10,
+    proteinPer100g: Math.round(protein * 10) / 10,
+    carbsPer100g: Math.round(carbs * 10) / 10,
+    fatsPer100g: Math.round(fats * 10) / 10,
+    ...(sourceLabel ? { sourceLabel } : {}),
+  };
+}
+
+export function validateGlobalFoodsBulkImport(rawItems: unknown): Array<ValidatedFoodPayload & { id?: string }> {
+  if (!Array.isArray(rawItems) || rawItems.length === 0 || rawItems.length > 200) {
+    throw new DomainValidationError(
+      'INVALID_BULK_FOODS_IMPORT',
+      'La importación debe incluir un arreglo JSON de entre 1 y 200 alimentos.',
+      400
+    );
+  }
+  return rawItems.map((entry, idx) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new DomainValidationError(
+        'INVALID_BULK_FOODS_IMPORT',
+        `El elemento en índice ${idx} no es un objeto válido.`,
+        400
+      );
+    }
+    const obj = entry as Record<string, unknown>;
+    const validated = validateFoodCatalogPayload(obj);
+    const id = obj.id !== undefined && obj.id !== null && String(obj.id).trim() !== ''
+      ? validateSafeIdentifier(obj.id, `items[${idx}].id`)
+      : undefined;
+    return { ...validated, ...(id ? { id } : {}) };
+  });
+}
+
 export function assertPayloadSizeBudget(payload: unknown): void {
   try {
     const check = assertCatalystItemSize(payload);

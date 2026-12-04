@@ -18,14 +18,17 @@ import type {
   AdminStatsModel,
   AdminUserEntityCounts,
   AuditLogModel,
+  HybridFoodRecord,
   UserAccountModel,
   UserRole,
 } from '../contracts/cleanSlateModels';
 import {
   CleanSlateRepositoryError,
   type AdminDirectoryFilter,
+  type HybridFoodInput,
   type IAdminGovernanceRepository,
 } from '../contracts/repositories';
+import { validateHybridFoodInput } from '../domain/validators';
 import { CatalystHttpTransport, type HttpTransportConfig } from './httpTransport';
 
 function assertSafeIdentifier(id: string, fieldName: string): string {
@@ -335,5 +338,86 @@ export class CatalystHttpAdminRepository implements IAdminGovernanceRepository {
       },
     });
     return res.data?.logs ?? res.data?.items ?? [];
+  }
+
+  async createGlobalFood(input: HybridFoodInput): Promise<HybridFoodRecord> {
+    validateHybridFoodInput(input as unknown as Record<string, unknown>);
+    if (input.id !== undefined && input.id.trim() !== '') {
+      assertSafeIdentifier(input.id, 'food.id');
+    }
+    const res = await this.transport.request<{ food?: HybridFoodRecord }>({
+      method: 'POST',
+      path: '/api/v1/admin/foods',
+      body: input,
+    });
+    if (!res.data?.food) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_GLOBAL_FOOD_RESPONSE',
+        'POST /api/v1/admin/foods no devolvió el alimento creado.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+    return res.data.food;
+  }
+
+  async updateGlobalFood(foodId: string, input: HybridFoodInput): Promise<HybridFoodRecord> {
+    const safeId = assertSafeIdentifier(foodId, 'foodId');
+    validateHybridFoodInput(input as unknown as Record<string, unknown>);
+    const res = await this.transport.request<{ food?: HybridFoodRecord }>({
+      method: 'PUT',
+      path: `/api/v1/admin/foods/${encodeURIComponent(safeId)}`,
+      body: input,
+    });
+    if (!res.data?.food) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_GLOBAL_FOOD_RESPONSE',
+        `PUT /api/v1/admin/foods/${safeId} no devolvió el alimento actualizado.`,
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+    return res.data.food;
+  }
+
+  async deleteGlobalFood(foodId: string): Promise<void> {
+    const safeId = assertSafeIdentifier(foodId, 'foodId');
+    await this.transport.request<{ deleted?: boolean }>({
+      method: 'DELETE',
+      path: `/api/v1/admin/foods/${encodeURIComponent(safeId)}`,
+    });
+  }
+
+  async bulkImportGlobalFoods(
+    items: HybridFoodInput[]
+  ): Promise<{ insertedCount: number; updatedCount: number; items: HybridFoodRecord[] }> {
+    if (!Array.isArray(items) || items.length === 0 || items.length > 200) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_BULK_FOODS_IMPORT',
+        'El lote debe contener entre 1 y 200 alimentos.',
+        400,
+        { origin: 'client_synthetic' }
+      );
+    }
+    for (const item of items) {
+      validateHybridFoodInput(item as unknown as Record<string, unknown>);
+      if (item.id !== undefined && item.id.trim() !== '') {
+        assertSafeIdentifier(item.id, 'item.id');
+      }
+    }
+    const res = await this.transport.request<{
+      insertedCount?: number;
+      updatedCount?: number;
+      items?: HybridFoodRecord[];
+    }>({
+      method: 'POST',
+      path: '/api/v1/admin/foods/import',
+      body: { items },
+    });
+    return {
+      insertedCount: Number(res.data?.insertedCount ?? 0),
+      updatedCount: Number(res.data?.updatedCount ?? 0),
+      items: Array.isArray(res.data?.items) ? res.data.items : [],
+    };
   }
 }

@@ -7,6 +7,7 @@
 
 import { isDatabaseConfigured, withTransaction } from './neonPool.js';
 import { seedInitialSuperadminIfEmpty } from './authQueries.js';
+import { seedGlobalFoodsIfEmpty } from './foodCatalogQueries.js';
 
 const SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -96,6 +97,24 @@ const SCHEMA_STATEMENTS: readonly string[] = [
 
   `CREATE INDEX IF NOT EXISTS idx_system_control_expires_at
     ON system_control (expires_at);`,
+
+  `CREATE TABLE IF NOT EXISTS global_foods (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    calories_per_100g DOUBLE PRECISION NOT NULL,
+    protein_per_100g DOUBLE PRECISION NOT NULL,
+    carbs_per_100g DOUBLE PRECISION NOT NULL,
+    fats_per_100g DOUBLE PRECISION NOT NULL,
+    source_label TEXT NOT NULL DEFAULT 'Base Verificada',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );`,
+
+  `CREATE INDEX IF NOT EXISTS idx_global_foods_category
+    ON global_foods (category);`,
+
+  `CREATE INDEX IF NOT EXISTS idx_global_foods_name_lower
+    ON global_foods (LOWER(name));`,
 ];
 
 let pendingMigration: Promise<{ initialized: boolean; skipped: boolean }> | null = null;
@@ -119,11 +138,19 @@ export async function ensureDatabaseSchema(): Promise<{
         }
       });
       await seedInitialSuperadminIfEmpty();
+      await seedGlobalFoodsIfEmpty();
       migrationCompleted = true;
       console.log(
         JSON.stringify({
           event: 'VIGORCORE_NEON_SCHEMA_READY',
-          tables: ['users', 'user_entities', 'admin_invitations', 'audit_logs', 'system_control'],
+          tables: [
+            'users',
+            'user_entities',
+            'admin_invitations',
+            'audit_logs',
+            'system_control',
+            'global_foods',
+          ],
         })
       );
       return { initialized: true, skipped: false };

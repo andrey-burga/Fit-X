@@ -30,6 +30,7 @@ import {
   validateCardioPayload,
   validateDailyLogPayload,
   validateExecutedWorkoutCreate,
+  validateFoodCatalogPayload,
   validateGroceryPayload,
   validateGroceryStatusPatch,
   validateMealLogPayload,
@@ -1919,5 +1920,69 @@ export class AthleteDataService {
       batchCalls: ins.batchCalls,
       atomicBatch: ins.batchCalls <= 1,
     };
+  }
+
+  async listPersonalFoods(actor: AuthoritativeActor): Promise<UserDataItem[]> {
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const items = await this.queryAllBySortPrefix(pk, 'FOOD#');
+    return items.sort((a, b) =>
+      String(a.payload?.name ?? '').localeCompare(String(b.payload?.name ?? ''), 'es')
+    );
+  }
+
+  async createPersonalFood(
+    actor: AuthoritativeActor,
+    foodId: string,
+    payload: Record<string, unknown>
+  ): Promise<UserDataItem> {
+    const safeId = validateSafeIdentifier(foodId, 'foodId');
+    const validated = validateFoodCatalogPayload(payload);
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const sk = KeyBuilders.customFoodSk(safeId);
+    const existing = await this.db.fetchItem<UserDataItem>('UserData', { pk, sk }, { consistent_read: true });
+    if (existing) {
+      throw new DomainValidationError(
+        'FOOD_ALREADY_EXISTS',
+        `El alimento personal '${safeId}' ya existe.`,
+        409
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const item: UserDataItem = {
+      pk,
+      sk,
+      uid: actor.catalystUserId,
+      entityType: 'CUSTOM_FOOD',
+      entityId: safeId,
+      entityDateKey: `CUSTOM_FOOD#${nowIso}#${safeId}`,
+      payload: {
+        id: safeId,
+        name: validated.name,
+        category: validated.category,
+        caloriesPer100g: validated.caloriesPer100g,
+        proteinPer100g: validated.proteinPer100g,
+        carbsPer100g: validated.carbsPer100g,
+        fatsPer100g: validated.fatsPer100g,
+        origin: 'personal',
+        sourceLabel: 'Personal',
+        createdAt: nowIso,
+      },
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      version: 1,
+    };
+    await this.db.insertItem('UserData', item);
+    return item;
+  }
+
+  async deletePersonalFood(
+    actor: AuthoritativeActor,
+    foodId: string
+  ): Promise<{ deleted: boolean; foodId: string }> {
+    const safeId = validateSafeIdentifier(foodId, 'foodId');
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const res = await this.db.deleteItem('UserData', { pk, sk: KeyBuilders.customFoodSk(safeId) });
+    return { deleted: res.deleted, foodId: safeId };
   }
 }

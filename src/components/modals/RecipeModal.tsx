@@ -2,18 +2,20 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { MealMoment } from '../../types';
 import {
-  FoodCategory,
   FoodItem,
   FoodPreparationState,
+  HYBRID_FOOD_CATEGORIES,
+  HybridFoodCategory,
   NutritionalBreakdown,
 } from '../../types/nutrition';
-import { NUTRITION_CATALOG } from '../../data/nutritionCatalog';
 import {
   calculateRecipeNutrients,
   RecipeIngredientCalcInput,
   roundNutrients,
   searchFoods,
   formatNutrientValue,
+  getFoodById,
+  getHybridCategoryForFood,
 } from '../../services/nutritionMath';
 import {
   normalizeDecimalDraft,
@@ -24,23 +26,7 @@ import {
   RecipeSubstitutePayload,
   SubstitutionSourceItem,
 } from './FoodSubstitutionModal';
-
-const CATEGORY_LABELS: Record<FoodCategory, string> = {
-  carnes_aves: 'Carnes y Aves',
-  pescados_mariscos: 'Pescados y Mariscos',
-  huevos: 'Huevos y Derivados',
-  lacteos: 'Lácteos y Derivados',
-  cereales_granos: 'Cereales y Granos',
-  tuberculos_raices: 'Tubérculos y Raíces',
-  legumbres: 'Legumbres y Granos',
-  frutas: 'Frutas',
-  verduras_hortalizas: 'Verduras y Hortalizas',
-  grasas_aceites: 'Grasas y Aceites',
-  frutos_secos_semillas: 'Frutos Secos y Semillas',
-  suplementos: 'Suplementos Deportivos',
-  bebidas: 'Bebidas e Hidratación',
-  condimentos: 'Condimentos y Especias',
-};
+import { QuickCreateFoodModal } from './QuickCreateFoodModal';
 
 const MOMENT_OPTIONS: Array<{ value: MealMoment; label: string }> = [
   { value: 'desayuno', label: 'Desayuno' },
@@ -68,6 +54,7 @@ export const RecipeModal: React.FC = () => {
     addRecipe,
     updateRecipe,
     showToast,
+    hybridFoods,
   } = useApp();
 
   const mode = recipeModalData?.mode || 'create';
@@ -109,6 +96,7 @@ export const RecipeModal: React.FC = () => {
   // Food substitution modal state for recipe ingredients
   const [isSubstitutionOpen, setIsSubstitutionOpen] = useState(false);
   const [substitutionIngredientIdx, setSubstitutionIngredientIdx] = useState<number | null>(null);
+  const [isQuickCreateOpen, setIsQuickCreateOpen] = useState(false);
 
   // Initialize form when opening
   useEffect(() => {
@@ -162,9 +150,9 @@ export const RecipeModal: React.FC = () => {
   // Catalog search results
   const filteredCatalog = useMemo(() => {
     const categoryFilter =
-      selectedCategory !== 'all' ? (selectedCategory as FoodCategory) : undefined;
-    return searchFoods(searchQuery, { category: categoryFilter, limit: 30 });
-  }, [searchQuery, selectedCategory]);
+      selectedCategory !== 'all' ? (selectedCategory as HybridFoodCategory) : undefined;
+    return searchFoods(searchQuery, { hybridCategory: categoryFilter, limit: 40 });
+  }, [searchQuery, selectedCategory, hybridFoods]);
 
   // Real-time Nutrients calculation
   const calculatedNutrients = useMemo(() => {
@@ -388,7 +376,9 @@ export const RecipeModal: React.FC = () => {
     try {
       const detailedIngredients = calculatedNutrients.ingredientsBreakdown.map((ib, idx) => {
         const draft = ingredients[idx];
-        const food = !draft?.isCustom ? NUTRITION_CATALOG.find(f => f.id === ib.foodId) : undefined;
+        const food = !draft?.isCustom
+          ? hybridFoods.find(f => f.id === ib.foodId) ?? getFoodById(ib.foodId)
+          : undefined;
         return {
           foodId: ib.foodId,
           foodName: ib.foodName,
@@ -462,7 +452,7 @@ export const RecipeModal: React.FC = () => {
                 {modalTitle}
               </h2>
               <p className="font-label-sm text-label-sm text-on-surface-variant">
-                Catálogo USDA FoodData Central o ingredientes personalizados · Persistencia en Neon DB
+                Catálogo global y personal o ingredientes manuales · Persistencia en Neon DB
               </p>
             </div>
           </div>
@@ -594,7 +584,7 @@ export const RecipeModal: React.FC = () => {
                         : 'text-on-surface-variant hover:text-on-surface'
                     }`}
                   >
-                    Catálogo USDA ({NUTRITION_CATALOG.length})
+                    Catálogo ({hybridFoods.length})
                   </button>
                   <button
                     type="button"
@@ -613,7 +603,7 @@ export const RecipeModal: React.FC = () => {
 
             {ingredientMode === 'catalog' ? (
               <>
-                {/* Search Input & Category Filter */}
+                {/* Search Input, Category Filter & Quick Create */}
                 <div className="flex flex-col sm:flex-row gap-space-sm">
                   <div className="relative flex-1">
                     <input
@@ -621,7 +611,7 @@ export const RecipeModal: React.FC = () => {
                       placeholder="Buscar alimento (ej. pollo, arroz, huevo, aguacate)..."
                       value={searchQuery}
                       onChange={e => setSearchQuery(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2 bg-surface-container-lowest border border-surface-container rounded-xl text-on-surface text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                      className="w-full pl-9 pr-3 py-2 bg-surface-container-lowest border border-surface-container rounded-xl text-on-surface text-sm focus:outline-hidden focus:ring-2 focus:ring-primary"
                     />
                     <span className="material-symbols-outlined text-base text-on-surface-variant absolute left-2.5 top-2.5">
                       search
@@ -630,26 +620,47 @@ export const RecipeModal: React.FC = () => {
                   <select
                     value={selectedCategory}
                     onChange={e => setSelectedCategory(e.target.value)}
-                    className="px-space-md py-2 bg-surface-container-lowest border border-surface-container rounded-xl text-on-surface text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                    className="px-space-md py-2 bg-surface-container-lowest border border-surface-container rounded-xl text-on-surface text-sm focus:outline-hidden focus:ring-2 focus:ring-primary"
                   >
                     <option value="all">Todas las categorías</option>
-                    {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
-                      <option key={key} value={key}>
-                        {label}
+                    {HYBRID_FOOD_CATEGORIES.map(cat => (
+                      <option key={cat} value={cat}>
+                        {cat}
                       </option>
                     ))}
                   </select>
+                  <button
+                    type="button"
+                    onClick={() => setIsQuickCreateOpen(true)}
+                    className="min-h-[40px] px-3 py-2 rounded-xl border border-primary/30 bg-primary/10 hover:bg-primary/20 text-primary text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <span className="material-symbols-outlined text-base">add</span>
+                    <span>Nuevo ingrediente</span>
+                  </button>
                 </div>
 
                 {/* Search Results List */}
                 <div className="max-h-48 overflow-y-auto flex flex-col gap-1.5 p-1 border border-surface-container/60 rounded-xl bg-surface-container-lowest">
                   {filteredCatalog.length === 0 ? (
-                    <div className="p-4 text-center text-on-surface-variant text-sm">
-                      No se encontraron alimentos en el catálogo. Usa la pestaña "Manual / Personalizado" si deseas añadirlo libremente.
+                    <div className="p-4 text-center text-on-surface-variant text-sm flex flex-col items-center gap-2">
+                      <span>
+                        No se encontraron alimentos en el catálogo. Puedes crear uno en Mis Alimentos o usar &quot;Manual / Personalizado&quot;.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsQuickCreateOpen(true)}
+                        className="min-h-[40px] px-3 py-1.5 rounded-lg bg-primary/10 text-primary text-xs font-semibold hover:bg-primary/20 transition-colors cursor-pointer"
+                      >
+                        + Crear ingrediente con IA o manual
+                      </button>
                     </div>
                   ) : (
                     filteredCatalog.map(food => {
                       const isSelected = selectedFood?.id === food.id;
+                      const originLabel =
+                        food.origin === 'personal'
+                          ? 'Personal'
+                          : food.sourceLabel || 'Base Verificada';
                       return (
                         <button
                           key={food.id}
@@ -661,14 +672,14 @@ export const RecipeModal: React.FC = () => {
                               : 'hover:bg-surface-container text-on-surface'
                           }`}
                         >
-                          <div className="flex flex-col">
-                            <span className="font-medium">{food.name}</span>
+                          <div className="flex flex-col min-w-0">
+                            <span className="font-medium truncate">{food.name}</span>
                             <span
                               className={`text-[11px] ${
                                 isSelected ? 'text-on-primary/80' : 'text-on-surface-variant'
                               }`}
                             >
-                              Estado: {food.state} · FDC ID: {food.source.fdcId}
+                              {originLabel} · {getHybridCategoryForFood(food)}
                             </span>
                           </div>
                           <div className="text-right shrink-0 ml-2 tabular-nums">
@@ -827,24 +838,34 @@ export const RecipeModal: React.FC = () => {
 
             {ingredients.length === 0 ? (
               <div className="p-space-lg text-center bg-surface-container-low rounded-xl border border-dashed border-surface-container text-on-surface-variant text-sm">
-                No has añadido ningún ingrediente todavía. Usa el catálogo USDA o ingresa uno manualmente arriba.
+                No has añadido ningún ingrediente todavía. Usa el catálogo de alimentos o ingresa uno manualmente arriba.
               </div>
             ) : (
               <div className="flex flex-col gap-1.5">
                 {calculatedNutrients.ingredientsBreakdown.map((ing, idx) => {
-                  const isCustom = Boolean(ingredients[idx]?.isCustom || ing.sourceFdcId === 0);
+                  const isCustom = Boolean(ingredients[idx]?.isCustom);
+                  const catalogFood = !isCustom
+                    ? hybridFoods.find(f => f.id === ing.foodId) ?? getFoodById(ing.foodId)
+                    : undefined;
+                  const originText = isCustom
+                    ? 'Manual'
+                    : catalogFood?.origin === 'personal'
+                      ? 'Personal'
+                      : ing.sourceFdcId > 0
+                        ? `USDA #${ing.sourceFdcId}`
+                        : catalogFood?.sourceLabel || 'Catálogo';
                   return (
                     <div
                       key={`${ing.foodId}-${idx}`}
                       className="p-space-md bg-surface-container-low rounded-xl border border-surface-container/60 flex items-center justify-between gap-space-sm"
                     >
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-label-md text-label-md font-semibold text-on-surface truncate">
                             {ing.foodName}
                           </span>
-                          <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant shrink-0">
-                            {isCustom ? 'Manual' : `USDA #${ing.sourceFdcId}`}
+                          <span className="text-[11px] font-medium text-on-surface-variant shrink-0">
+                            · {originText}
                           </span>
                         </div>
                         <div className="flex items-center gap-3 text-xs text-on-surface-variant font-code-data mt-0.5 tabular-nums">
@@ -1031,6 +1052,16 @@ export const RecipeModal: React.FC = () => {
         initialSource={substitutionSourceItem}
         mode="recipe-ingredient"
         onApplyToRecipe={handleApplySubstituteToRecipe}
+      />
+
+      <QuickCreateFoodModal
+        isOpen={isQuickCreateOpen}
+        onClose={() => setIsQuickCreateOpen(false)}
+        initialName={searchQuery}
+        onCreated={food => {
+          setSelectedFood(food);
+          setGramsInput('100');
+        }}
       />
     </div>
   );

@@ -7,7 +7,6 @@ import {
   RecipeSubstitutePayload,
   SubstitutionSourceItem,
 } from '../components/modals/FoodSubstitutionModal';
-import { NUTRITION_CATALOG } from '../data/nutritionCatalog';
 import { getFoodById } from '../services/nutritionMath';
 import { getWeekStartEnd } from '../services/dateUtils';
 
@@ -110,6 +109,7 @@ export const ShoppingListView: React.FC = () => {
     currentMealPlan,
     activeWeekStart,
     showToast,
+    hybridFoods,
   } = useApp();
 
   const [quickName, setQuickName] = useState('');
@@ -139,7 +139,7 @@ export const ShoppingListView: React.FC = () => {
     const grams = unitLower === 'kg' ? rawQty * 1000 : unitLower === 'g' ? rawQty : 100;
     const catalogFood =
       (substitutingGrocery.foodId ? getFoodById(substitutingGrocery.foodId) : undefined) ||
-      NUTRITION_CATALOG.find(
+      hybridFoods.find(
         f =>
           f.name.toLowerCase().includes(substitutingGrocery.name.toLowerCase()) ||
           substitutingGrocery.name.toLowerCase().includes(f.name.toLowerCase().split(',')[0])
@@ -154,7 +154,7 @@ export const ShoppingListView: React.FC = () => {
       carbs: catalogFood ? Math.round(catalogFood.carbsPer100g * factor * 10) / 10 : 15,
       fats: catalogFood ? Math.round(catalogFood.fatsPer100g * factor * 10) / 10 : 5,
     };
-  }, [substitutingGrocery]);
+  }, [substitutingGrocery, hybridFoods]);
 
   const handleApplyGrocerySubstitution = async (sub: RecipeSubstitutePayload) => {
     if (!substitutingGrocery) return;

@@ -24,12 +24,22 @@ import {
 import {
   coerceLocaleFiniteNumber,
   DomainValidationError,
+  validateFoodCatalogPayload,
+  validateGlobalFoodsBulkImport,
   validateSafeIdentifier,
 } from '../validators/domainValidators.js';
 import { AdminGovernanceError, type AdminGovernanceService } from '../services/adminGovernanceService.js';
 import { redactSecretsFromString } from '../sdk/catalystSdkBridge.js';
 import type { AthleteDataService } from '../services/athleteDataService.js';
 import {
+  bulkImportGlobalFoods,
+  createGlobalFood,
+  deleteGlobalFood,
+  listGlobalFoods,
+  updateGlobalFood,
+} from '../db/foodCatalogQueries.js';
+import {
+  estimateFoodWithGemini,
   GeminiAiError,
   generateRoutineCoachWithGemini,
   generateRoutineWithGemini,
@@ -1774,6 +1784,190 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
     handler: async ctx => {
       const actor = await authenticateForSpec(ctx);
       const result = await generateRoutineCoachWithGemini(actor, ctx.athleteService);
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          ...result,
+        },
+      };
+    },
+  },
+  {
+    ...specById('foods.list'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const [rawGlobal, rawPersonalItems] = await Promise.all([
+        listGlobalFoods(),
+        ctx.athleteService.listPersonalFoods(actor),
+      ]);
+      const globalFoods = rawGlobal.map(item => ({
+        ...item,
+        origin: 'global' as const,
+      }));
+      const personalFoods = rawPersonalItems.map(item => ({
+        ...(item.payload as Record<string, unknown>),
+        id: String(item.payload?.id ?? item.entityId),
+        origin: 'personal' as const,
+        sourceLabel: String(item.payload?.sourceLabel || 'Personal'),
+        createdAt: String(item.payload?.createdAt || item.createdAt),
+      }));
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          globalFoods,
+          personalFoods,
+          foods: [...personalFoods, ...globalFoods],
+        },
+      };
+    },
+  },
+  {
+    ...specById('athlete.foods.create'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const foodId =
+        body.id !== undefined ? validateSafeIdentifier(body.id, 'id') : generateEntityId('food');
+      const item = await ctx.athleteService.createPersonalFood(actor, foodId, body);
+      return {
+        status: 201,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          food: {
+            ...item.payload,
+            origin: 'personal',
+            sourceLabel: 'Personal',
+          },
+          item,
+        },
+      };
+    },
+  },
+  {
+    ...specById('athlete.foods.delete'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const res = await ctx.athleteService.deletePersonalFood(actor, ctx.params.foodId);
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: { success: true, ...res },
+      };
+    },
+  },
+  {
+    ...specById('admin.foods.create'),
+    handler: async ctx => {
+      await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const validated = validateFoodCatalogPayload(body);
+      const customId =
+        body.id !== undefined && body.id !== null && String(body.id).trim() !== ''
+          ? validateSafeIdentifier(body.id, 'id')
+          : undefined;
+      const food = await createGlobalFood({
+        ...validated,
+        ...(customId ? { id: customId } : {}),
+      });
+      return {
+        status: 201,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          food: {
+            ...food,
+            origin: 'global' as const,
+          },
+        },
+      };
+    },
+  },
+  {
+    ...specById('admin.foods.import'),
+    handler: async ctx => {
+      await authenticateForSpec(ctx);
+      const rawBody = ctx.req.body;
+      const rawItems = Array.isArray(rawBody)
+        ? rawBody
+        : asPlainObject(rawBody).items;
+      const validatedItems = validateGlobalFoodsBulkImport(rawItems);
+      const result = await bulkImportGlobalFoods(validatedItems);
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          insertedCount: result.insertedCount,
+          updatedCount: result.updatedCount,
+          items: result.items.map(food => ({
+            ...food,
+            origin: 'global' as const,
+          })),
+        },
+      };
+    },
+  },
+  {
+    ...specById('admin.foods.update'),
+    handler: async ctx => {
+      await authenticateForSpec(ctx);
+      const foodId = ctx.params.foodId;
+      const body = asPlainObject(ctx.req.body);
+      const validated = validateFoodCatalogPayload(body);
+      const updated = await updateGlobalFood(foodId, validated);
+      if (!updated) {
+        throw new DomainValidationError(
+          'FOOD_NOT_FOUND',
+          `Alimento global '${foodId}' no encontrado.`,
+          404
+        );
+      }
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          food: {
+            ...updated,
+            origin: 'global' as const,
+          },
+        },
+      };
+    },
+  },
+  {
+    ...specById('admin.foods.delete'),
+    handler: async ctx => {
+      await authenticateForSpec(ctx);
+      const foodId = ctx.params.foodId;
+      const deleted = await deleteGlobalFood(foodId);
+      if (!deleted) {
+        throw new DomainValidationError(
+          'FOOD_NOT_FOUND',
+          `Alimento global '${foodId}' no encontrado.`,
+          404
+        );
+      }
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: { success: true, deleted: true, foodId },
+      };
+    },
+  },
+  {
+    ...specById('ai.estimateFood'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const result = await estimateFoodWithGemini(actor.catalystUserId, {
+        name: body.name,
+      });
       return {
         status: 200,
         headers: ctx.corsHeaders,

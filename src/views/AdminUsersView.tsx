@@ -21,15 +21,26 @@ import {
   UserRole,
 } from '../types/admin';
 import {
+  HYBRID_FOOD_CATEGORIES,
+  HybridFoodCategory,
+  HybridFoodRecord,
+} from '../types/nutrition';
+import {
+  createAdminGlobalFood,
   createInvitation,
+  deleteAdminGlobalFood,
+  estimateAdminFoodMacrosWithAi,
   fetchAdminInvitations,
   fetchAdminPlatformOverview,
   fetchAdminUserDetail,
   fetchAdminUserDirectory,
   fetchAuditLogs,
+  fetchGlobalFoodsCatalog,
+  importAdminGlobalFoods,
   requestUserPasswordReset,
   revokeInvitation,
   revokeUserSessions,
+  updateAdminGlobalFood,
   updateUserRole,
   updateUserStatus,
 } from '../services/adminUserService';
@@ -42,7 +53,7 @@ import {
   translateAuditLog,
 } from '../utils/adminAuditFormat';
 
-type AdminTab = 'users' | 'invitations' | 'audit';
+type AdminTab = 'users' | 'invitations' | 'audit' | 'foods';
 
 const EMPTY_OVERVIEW: AdminPlatformOverview = {
   totalUsers: 0,
@@ -92,7 +103,7 @@ function getInviteStatusClass(status: AdminInvitationModel['status']): string {
 }
 
 export const AdminUsersView: React.FC = () => {
-  const { currentUserRole, currentUser, showToast } = useApp();
+  const { currentUserRole, currentUser, showToast, refreshFoodsCatalog } = useApp();
   const isSuperadmin = currentUserRole === 'superadmin';
 
   // Active tab
@@ -150,6 +161,27 @@ export const AdminUsersView: React.FC = () => {
   const [revokeReason, setRevokeReason] = useState<string>('');
   const [newTargetRole, setNewTargetRole] = useState<UserRole>('athlete');
   const [isActionSubmitting, setIsActionSubmitting] = useState<boolean>(false);
+
+  // Global Food Catalog state
+  const [globalFoodsList, setGlobalFoodsList] = useState<HybridFoodRecord[]>([]);
+  const [loadingFoods, setLoadingFoods] = useState<boolean>(false);
+  const [foodSearch, setFoodSearch] = useState<string>('');
+  const [foodCategoryFilter, setFoodCategoryFilter] = useState<HybridFoodCategory | 'all'>('all');
+  const [isFoodModalOpen, setIsFoodModalOpen] = useState<boolean>(false);
+  const [editingGlobalFood, setEditingGlobalFood] = useState<HybridFoodRecord | null>(null);
+  const [foodFormName, setFoodFormName] = useState<string>('');
+  const [foodFormCategory, setFoodFormCategory] = useState<HybridFoodCategory>('Proteínas');
+  const [foodFormSourceLabel, setFoodFormSourceLabel] = useState<string>('Base Verificada');
+  const [foodFormCalories, setFoodFormCalories] = useState<string>('');
+  const [foodFormProtein, setFoodFormProtein] = useState<string>('');
+  const [foodFormCarbs, setFoodFormCarbs] = useState<string>('');
+  const [foodFormFats, setFoodFormFats] = useState<string>('');
+  const [isEstimatingAdminFood, setIsEstimatingAdminFood] = useState<boolean>(false);
+  const [isSavingGlobalFood, setIsSavingGlobalFood] = useState<boolean>(false);
+  const [deleteTargetFood, setDeleteTargetFood] = useState<HybridFoodRecord | null>(null);
+  const [isImportFoodsModalOpen, setIsImportFoodsModalOpen] = useState<boolean>(false);
+  const [importFoodsJson, setImportFoodsJson] = useState<string>('');
+  const [isImportingFoods, setIsImportingFoods] = useState<boolean>(false);
 
   const loadOverview = useCallback(async () => {
     setOverviewLoading(true);
@@ -213,9 +245,22 @@ export const AdminUsersView: React.FC = () => {
     }
   }, [showToast]);
 
+  const loadGlobalFoods = useCallback(async () => {
+    setLoadingFoods(true);
+    try {
+      const items = await fetchGlobalFoodsCatalog();
+      setGlobalFoodsList(items);
+    } catch (err: any) {
+      showToast(err.message || 'Error al cargar catálogo global de alimentos', 'warning');
+    } finally {
+      setLoadingFoods(false);
+    }
+  }, [showToast]);
+
   useEffect(() => {
     void loadOverview();
-  }, [loadOverview]);
+    void loadGlobalFoods();
+  }, [loadOverview, loadGlobalFoods]);
 
   useEffect(() => {
     void loadDirectory();
@@ -226,8 +271,10 @@ export const AdminUsersView: React.FC = () => {
       void loadInvitations();
     } else if (activeTab === 'audit') {
       void loadAuditLogs();
+    } else if (activeTab === 'foods') {
+      void loadGlobalFoods();
     }
-  }, [activeTab, loadInvitations, loadAuditLogs]);
+  }, [activeTab, loadInvitations, loadAuditLogs, loadGlobalFoods]);
 
   const handleOpenInspector = async (uid: string) => {
     setIsInspectorOpen(true);
@@ -468,6 +515,208 @@ export const AdminUsersView: React.FC = () => {
     showToast(`Exportados ${filteredAuditLogs.length} registros de auditoría a CSV.`, 'success');
   };
 
+  const filteredGlobalFoods = useMemo(() => {
+    const q = foodSearch.trim().toLowerCase();
+    return globalFoodsList.filter(food => {
+      if (foodCategoryFilter !== 'all' && food.category !== foodCategoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        food.name.toLowerCase().includes(q) ||
+        food.category.toLowerCase().includes(q) ||
+        food.sourceLabel.toLowerCase().includes(q)
+      );
+    });
+  }, [globalFoodsList, foodSearch, foodCategoryFilter]);
+
+  const openCreateFoodModal = () => {
+    setEditingGlobalFood(null);
+    setFoodFormName('');
+    setFoodFormCategory('Proteínas');
+    setFoodFormSourceLabel('Base Verificada');
+    setFoodFormCalories('');
+    setFoodFormProtein('');
+    setFoodFormCarbs('');
+    setFoodFormFats('');
+    setIsFoodModalOpen(true);
+  };
+
+  const openEditFoodModal = (food: HybridFoodRecord) => {
+    setEditingGlobalFood(food);
+    setFoodFormName(food.name);
+    setFoodFormCategory(food.category);
+    setFoodFormSourceLabel(food.sourceLabel || 'Base Verificada');
+    setFoodFormCalories(String(food.caloriesPer100g));
+    setFoodFormProtein(String(food.proteinPer100g));
+    setFoodFormCarbs(String(food.carbsPer100g));
+    setFoodFormFats(String(food.fatsPer100g));
+    setIsFoodModalOpen(true);
+  };
+
+  const handleEstimateAdminFood = async () => {
+    const cleanName = foodFormName.trim();
+    if (cleanName.length < 2) {
+      showToast('Escribe el nombre del alimento para estimar con IA.', 'warning');
+      return;
+    }
+    setIsEstimatingAdminFood(true);
+    try {
+      const est = await estimateAdminFoodMacrosWithAi(cleanName);
+      setFoodFormName(est.name);
+      setFoodFormCategory(est.category);
+      setFoodFormCalories(String(est.caloriesPer100g));
+      setFoodFormProtein(String(est.proteinPer100g));
+      setFoodFormCarbs(String(est.carbsPer100g));
+      setFoodFormFats(String(est.fatsPer100g));
+      showToast('Macros por 100 g estimados con Gemini IA.', 'success');
+    } catch (err: any) {
+      showToast(err.message || 'No se pudo estimar con Gemini IA', 'warning');
+    } finally {
+      setIsEstimatingAdminFood(false);
+    }
+  };
+
+  const handleSaveGlobalFood = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = foodFormName.trim();
+    if (cleanName.length < 2) {
+      showToast('El nombre debe tener al menos 2 caracteres.', 'warning');
+      return;
+    }
+    const parseVal = (raw: string) => Number(raw.trim().replace(/,/g, '.'));
+    const caloriesPer100g = parseVal(foodFormCalories);
+    const proteinPer100g = parseVal(foodFormProtein || '0');
+    const carbsPer100g = parseVal(foodFormCarbs || '0');
+    const fatsPer100g = parseVal(foodFormFats || '0');
+
+    if (!Number.isFinite(caloriesPer100g) || caloriesPer100g < 0 || caloriesPer100g > 1200) {
+      showToast('Las calorías por 100 g deben estar entre 0 y 1,200 kcal.', 'warning');
+      return;
+    }
+    if (
+      !Number.isFinite(proteinPer100g) || proteinPer100g < 0 || proteinPer100g > 100 ||
+      !Number.isFinite(carbsPer100g) || carbsPer100g < 0 || carbsPer100g > 100 ||
+      !Number.isFinite(fatsPer100g) || fatsPer100g < 0 || fatsPer100g > 100
+    ) {
+      showToast('Proteína, carbohidratos y grasas deben estar entre 0 y 100 g.', 'warning');
+      return;
+    }
+
+    setIsSavingGlobalFood(true);
+    try {
+      const payload = {
+        name: cleanName,
+        category: foodFormCategory,
+        caloriesPer100g: Math.round(caloriesPer100g * 10) / 10,
+        proteinPer100g: Math.round(proteinPer100g * 10) / 10,
+        carbsPer100g: Math.round(carbsPer100g * 10) / 10,
+        fatsPer100g: Math.round(fatsPer100g * 10) / 10,
+        sourceLabel: foodFormSourceLabel.trim() || 'Base Verificada',
+      };
+
+      if (editingGlobalFood) {
+        await updateAdminGlobalFood(editingGlobalFood.id, payload);
+        showToast(`Alimento "${cleanName}" actualizado en catálogo global.`, 'success');
+      } else {
+        await createAdminGlobalFood(payload);
+        showToast(`Alimento "${cleanName}" publicado en catálogo global.`, 'success');
+      }
+      setIsFoodModalOpen(false);
+      await loadGlobalFoods();
+      await refreshFoodsCatalog();
+    } catch (err: any) {
+      showToast(err.message || 'No se pudo guardar el alimento global', 'warning');
+    } finally {
+      setIsSavingGlobalFood(false);
+    }
+  };
+
+  const handleConfirmDeleteGlobalFood = async () => {
+    if (!deleteTargetFood) return;
+    setIsSavingGlobalFood(true);
+    try {
+      await deleteAdminGlobalFood(deleteTargetFood.id);
+      showToast(`Alimento "${deleteTargetFood.name}" eliminado del catálogo global.`, 'info');
+      setDeleteTargetFood(null);
+      await loadGlobalFoods();
+      await refreshFoodsCatalog();
+    } catch (err: any) {
+      showToast(err.message || 'No se pudo eliminar el alimento global', 'warning');
+    } finally {
+      setIsSavingGlobalFood(false);
+    }
+  };
+
+  const handleImportGlobalFoodsSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(importFoodsJson);
+    } catch {
+      showToast('El texto ingresado no es un JSON válido.', 'warning');
+      return;
+    }
+
+    if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > 200) {
+      showToast('Ingresa un arreglo JSON de entre 1 y 200 alimentos.', 'warning');
+      return;
+    }
+
+    const normalized = [];
+    for (let i = 0; i < parsed.length; i++) {
+      const row = parsed[i] as Record<string, unknown>;
+      const name = typeof row?.name === 'string' ? row.name.trim() : '';
+      const rawCategory = String(row?.category || 'Otros') as HybridFoodCategory;
+      const category = HYBRID_FOOD_CATEGORIES.includes(rawCategory) ? rawCategory : 'Otros';
+      const caloriesPer100g = Number(row?.caloriesPer100g ?? row?.calories_per_100g);
+      const proteinPer100g = Number(row?.proteinPer100g ?? row?.protein_per_100g ?? 0);
+      const carbsPer100g = Number(row?.carbsPer100g ?? row?.carbs_per_100g ?? 0);
+      const fatsPer100g = Number(row?.fatsPer100g ?? row?.fats_per_100g ?? 0);
+      const sourceLabel =
+        typeof (row?.sourceLabel ?? row?.source_label) === 'string'
+          ? String(row?.sourceLabel ?? row?.source_label).trim()
+          : 'Base Verificada';
+
+      if (
+        name.length < 2 ||
+        !Number.isFinite(caloriesPer100g) ||
+        !Number.isFinite(proteinPer100g) ||
+        !Number.isFinite(carbsPer100g) ||
+        !Number.isFinite(fatsPer100g)
+      ) {
+        showToast(`Elemento #${i + 1} inválido: revisa nombre y valores numéricos.`, 'warning');
+        return;
+      }
+      normalized.push({
+        name,
+        category,
+        caloriesPer100g,
+        proteinPer100g,
+        carbsPer100g,
+        fatsPer100g,
+        sourceLabel: sourceLabel || 'Base Verificada',
+      });
+    }
+
+    setIsImportingFoods(true);
+    try {
+      const res = await importAdminGlobalFoods(normalized);
+      showToast(
+        `Importación lista: ${res.insertedCount} nuevos y ${res.updatedCount} actualizados.`,
+        'success'
+      );
+      setIsImportFoodsModalOpen(false);
+      setImportFoodsJson('');
+      await loadGlobalFoods();
+      await refreshFoodsCatalog();
+    } catch (err: any) {
+      showToast(err.message || 'No se pudo importar el lote de alimentos', 'warning');
+    } finally {
+      setIsImportingFoods(false);
+    }
+  };
+
   const isInspectingSelf = Boolean(detailUser && currentUser?.id && detailUser.uid === currentUser.id);
 
   return (
@@ -492,6 +741,7 @@ export const AdminUsersView: React.FC = () => {
               void loadDirectory();
               if (activeTab === 'invitations') void loadInvitations();
               if (activeTab === 'audit') void loadAuditLogs();
+              if (activeTab === 'foods') void loadGlobalFoods();
             }}
             className="min-h-[44px] px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface border border-surface-container text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
@@ -640,6 +890,17 @@ export const AdminUsersView: React.FC = () => {
           }`}
         >
           Auditoría de seguridad
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('foods')}
+          className={`min-h-[40px] px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'foods'
+              ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+              : 'text-on-surface-variant hover:text-on-surface'
+          }`}
+        >
+          Catálogo de Alimentos · <span className="tabular-nums">{globalFoodsList.length}</span>
         </button>
       </div>
 
@@ -1575,6 +1836,440 @@ export const AdminUsersView: React.FC = () => {
                   {isActionSubmitting ? 'Revocando...' : 'Confirmar revocación'}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 7. TAB 4: Global Verified Food Catalog */}
+      {activeTab === 'foods' && (
+        <section className="flex flex-col gap-4">
+          <div className="p-4 bg-surface-container-low rounded-xl border border-surface-container flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+            <div className="flex flex-col sm:flex-row gap-2 flex-1">
+              <div className="relative flex-1 lg:max-w-sm">
+                <span className="material-symbols-outlined absolute left-3 top-2.5 text-on-surface-variant text-[18px]">
+                  search
+                </span>
+                <input
+                  type="text"
+                  placeholder="Buscar alimento global..."
+                  value={foodSearch}
+                  onChange={e => setFoodSearch(e.target.value)}
+                  className="w-full min-h-[40px] pl-9 pr-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface placeholder:text-on-surface-variant/70 border border-transparent focus:border-primary focus:outline-hidden"
+                />
+              </div>
+
+              <select
+                value={foodCategoryFilter}
+                onChange={e => setFoodCategoryFilter(e.target.value as HybridFoodCategory | 'all')}
+                aria-label="Filtrar categoría de alimentos"
+                className="min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+              >
+                <option value="all">Todas las categorías</option>
+                {HYBRID_FOOD_CATEGORIES.map(cat => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setImportFoodsJson('');
+                  setIsImportFoodsModalOpen(true);
+                }}
+                className="min-h-[40px] px-3.5 py-2 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span className="material-symbols-outlined text-[16px]">upload_file</span>
+                <span>Importar JSON</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={openCreateFoodModal}
+                className="min-h-[40px] px-4 py-2 rounded-lg bg-primary hover:bg-primary/90 text-on-primary text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span className="material-symbols-outlined text-[16px]">add</span>
+                <span>Nuevo alimento</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-surface-container-low rounded-xl border border-surface-container overflow-hidden">
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-surface-container bg-surface-container/40 text-[11px] text-on-surface-variant font-semibold">
+                    <th className="py-3 px-4">Alimento (100 g)</th>
+                    <th className="py-3 px-4">Categoría</th>
+                    <th className="py-3 px-4">Origen</th>
+                    <th className="py-3 px-4 text-right">Kcal</th>
+                    <th className="py-3 px-4 text-right">Prot (g)</th>
+                    <th className="py-3 px-4 text-right">Carbs (g)</th>
+                    <th className="py-3 px-4 text-right">Grasa (g)</th>
+                    <th className="py-3 px-4 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-surface-container text-xs">
+                  {loadingFoods ? (
+                    <tr>
+                      <td colSpan={8} className="py-12 text-center text-on-surface-variant">
+                        Cargando catálogo global verificado...
+                      </td>
+                    </tr>
+                  ) : filteredGlobalFoods.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-12 text-center text-on-surface-variant">
+                        No hay alimentos que coincidan con tu búsqueda.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredGlobalFoods.map(food => (
+                      <tr key={food.id} className="hover:bg-surface-container/30 transition-colors">
+                        <td className="py-3 px-4 font-semibold text-on-surface">{food.name}</td>
+                        <td className="py-3 px-4 text-on-surface-variant">{food.category}</td>
+                        <td className="py-3 px-4 text-on-surface-variant">{food.sourceLabel}</td>
+                        <td className="py-3 px-4 text-right font-semibold text-on-surface tabular-nums">
+                          {food.caloriesPer100g}
+                        </td>
+                        <td className="py-3 px-4 text-right text-primary font-semibold tabular-nums">
+                          {food.proteinPer100g}
+                        </td>
+                        <td className="py-3 px-4 text-right text-on-surface tabular-nums">
+                          {food.carbsPer100g}
+                        </td>
+                        <td className="py-3 px-4 text-right text-on-surface tabular-nums">
+                          {food.fatsPer100g}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="inline-flex items-center gap-1.5 justify-end">
+                            <button
+                              type="button"
+                              onClick={() => openEditFoodModal(food)}
+                              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-medium cursor-pointer whitespace-nowrap"
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTargetFood(food)}
+                              className="min-h-[36px] px-2.5 py-1 rounded-lg border border-error/30 text-error hover:bg-error-container/20 font-medium cursor-pointer whitespace-nowrap"
+                            >
+                              Eliminar
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Cards */}
+            <div className="md:hidden divide-y divide-surface-container">
+              {loadingFoods ? (
+                <div className="py-10 text-center text-xs text-on-surface-variant">
+                  Cargando catálogo global verificado...
+                </div>
+              ) : filteredGlobalFoods.length === 0 ? (
+                <div className="py-10 px-4 text-center text-xs text-on-surface-variant">
+                  No hay alimentos que coincidan con tu búsqueda.
+                </div>
+              ) : (
+                filteredGlobalFoods.map(food => (
+                  <div key={food.id} className="p-4 flex flex-col gap-2 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-on-surface truncate">{food.name}</p>
+                        <p className="text-[11px] text-on-surface-variant mt-0.5">
+                          {food.category} · {food.sourceLabel}
+                        </p>
+                      </div>
+                      <span className="font-bold text-on-surface tabular-nums shrink-0">
+                        {food.caloriesPer100g} kcal
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-on-surface-variant tabular-nums">
+                      P {food.proteinPer100g}g · C {food.carbsPer100g}g · G {food.fatsPer100g}g / 100g
+                    </div>
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditFoodModal(food)}
+                        className="min-h-[40px] px-3 py-1.5 rounded-lg bg-surface-container text-on-surface font-medium cursor-pointer"
+                      >
+                        Editar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTargetFood(food)}
+                        className="min-h-[40px] px-3 py-1.5 rounded-lg border border-error/30 text-error font-medium cursor-pointer"
+                      >
+                        Eliminar
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 12. Create / Edit Global Food Modal */}
+      {isFoodModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="global-food-modal-title"
+        >
+          <div
+            className="fixed inset-0 bg-inverse-surface/40 backdrop-blur-xs"
+            onClick={() => setIsFoodModalOpen(false)}
+          />
+          <div className="relative w-full max-w-md bg-surface-container-lowest rounded-2xl p-5 shadow-xl z-10 border border-surface-container">
+            <h3 id="global-food-modal-title" className="text-base font-bold text-on-surface">
+              {editingGlobalFood ? 'Editar alimento global' : 'Nuevo alimento verificado'}
+            </h3>
+            <p className="text-xs text-on-surface-variant mt-1">
+              Visible inmediatamente para todos los atletas en Neon DB (valores por 100 g).
+            </p>
+
+            <form onSubmit={handleSaveGlobalFood} className="mt-4 flex flex-col gap-3">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="text-xs font-semibold text-on-surface-variant">Nombre *</label>
+                  <button
+                    type="button"
+                    onClick={handleEstimateAdminFood}
+                    disabled={isEstimatingAdminFood || isSavingGlobalFood}
+                    className="min-h-[36px] px-2.5 py-1 rounded-lg border border-primary/30 bg-primary/10 hover:bg-primary/20 text-primary text-xs font-semibold inline-flex items-center gap-1 transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    <span className="material-symbols-outlined text-[15px]">auto_awesome</span>
+                    <span>{isEstimatingAdminFood ? 'Estimando...' : 'Completar macros con IA'}</span>
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  required
+                  value={foodFormName}
+                  onChange={e => setFoodFormName(e.target.value)}
+                  placeholder="Ej. Pechuga de pollo sin piel"
+                  className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                    Categoría *
+                  </label>
+                  <select
+                    value={foodFormCategory}
+                    onChange={e => setFoodFormCategory(e.target.value as HybridFoodCategory)}
+                    className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+                  >
+                    {HYBRID_FOOD_CATEGORIES.map(cat => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                    Etiqueta de origen
+                  </label>
+                  <input
+                    type="text"
+                    value={foodFormSourceLabel}
+                    onChange={e => setFoodFormSourceLabel(e.target.value)}
+                    placeholder="Base Verificada"
+                    className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                    Calorías / 100 g *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={foodFormCalories}
+                    onChange={e => setFoodFormCalories(e.target.value)}
+                    placeholder="165"
+                    className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface tabular-nums border border-transparent focus:border-primary focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                    Proteína / 100 g *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={foodFormProtein}
+                    onChange={e => setFoodFormProtein(e.target.value)}
+                    placeholder="31"
+                    className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface tabular-nums border border-transparent focus:border-primary focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                    Carbohidratos / 100 g *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={foodFormCarbs}
+                    onChange={e => setFoodFormCarbs(e.target.value)}
+                    placeholder="0"
+                    className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface tabular-nums border border-transparent focus:border-primary focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                    Grasas / 100 g *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={foodFormFats}
+                    onChange={e => setFoodFormFats(e.target.value)}
+                    placeholder="3.6"
+                    className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface tabular-nums border border-transparent focus:border-primary focus:outline-hidden"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 mt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsFoodModalOpen(false)}
+                  className="min-h-[40px] px-3.5 py-2 rounded-lg bg-surface-container text-on-surface text-xs font-medium cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingGlobalFood || isEstimatingAdminFood}
+                  className="min-h-[40px] px-4 py-2 rounded-lg bg-primary text-on-primary font-semibold text-xs disabled:opacity-50 cursor-pointer"
+                >
+                  {isSavingGlobalFood
+                    ? 'Guardando...'
+                    : editingGlobalFood
+                      ? 'Guardar cambios'
+                      : 'Publicar alimento'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 13. Bulk Import Global Foods Modal */}
+      {isImportFoodsModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="import-foods-title"
+        >
+          <div
+            className="fixed inset-0 bg-inverse-surface/40 backdrop-blur-xs"
+            onClick={() => setIsImportFoodsModalOpen(false)}
+          />
+          <div className="relative w-full max-w-lg bg-surface-container-lowest rounded-2xl p-5 shadow-xl z-10 border border-surface-container">
+            <h3 id="import-foods-title" className="text-base font-bold text-on-surface">
+              Importar alimentos globales (JSON)
+            </h3>
+            <p className="text-xs text-on-surface-variant mt-1">
+              Pega un arreglo JSON con hasta 200 alimentos (`name`, `category`, `caloriesPer100g`,
+              `proteinPer100g`, `carbsPer100g`, `fatsPer100g`).
+            </p>
+
+            <form onSubmit={handleImportGlobalFoodsSubmit} className="mt-4 flex flex-col gap-3">
+              <textarea
+                rows={8}
+                required
+                value={importFoodsJson}
+                onChange={e => setImportFoodsJson(e.target.value)}
+                placeholder={'[\n  {\n    "name": "Lenteja cocida",\n    "category": "Carbohidratos",\n    "caloriesPer100g": 116,\n    "proteinPer100g": 9,\n    "carbsPer100g": 20,\n    "fatsPer100g": 0.4,\n    "sourceLabel": "Base Verificada"\n  }\n]'}
+                className="w-full p-3 bg-surface-container rounded-lg text-xs font-mono text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+              />
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsImportFoodsModalOpen(false)}
+                  className="min-h-[40px] px-3.5 py-2 rounded-lg bg-surface-container text-on-surface text-xs font-medium cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isImportingFoods}
+                  className="min-h-[40px] px-4 py-2 rounded-lg bg-primary text-on-primary font-semibold text-xs disabled:opacity-50 cursor-pointer"
+                >
+                  {isImportingFoods ? 'Importando...' : 'Importar lote'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 14. Delete Global Food Confirmation Modal */}
+      {deleteTargetFood && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-food-title"
+        >
+          <div
+            className="fixed inset-0 bg-inverse-surface/40 backdrop-blur-xs"
+            onClick={() => setDeleteTargetFood(null)}
+          />
+          <div className="relative w-full max-w-md bg-surface-container-lowest rounded-2xl p-5 shadow-xl z-10 border border-surface-container">
+            <h3 id="delete-food-title" className="text-base font-bold text-on-surface">
+              Eliminar alimento global
+            </h3>
+            <p className="text-xs text-on-surface-variant mt-1">
+              ¿Deseas eliminar <strong className="text-on-surface">{deleteTargetFood.name}</strong>{' '}
+              del catálogo verificado? Dejará de aparecer en nuevas búsquedas.
+            </p>
+
+            <div className="flex items-center justify-end gap-2 mt-4">
+              <button
+                type="button"
+                onClick={() => setDeleteTargetFood(null)}
+                className="min-h-[40px] px-3.5 py-2 rounded-lg bg-surface-container text-on-surface text-xs font-medium cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteGlobalFood}
+                disabled={isSavingGlobalFood}
+                className="min-h-[40px] px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs disabled:opacity-50 cursor-pointer"
+              >
+                {isSavingGlobalFood ? 'Eliminando...' : 'Confirmar eliminación'}
+              </button>
             </div>
           </div>
         </div>

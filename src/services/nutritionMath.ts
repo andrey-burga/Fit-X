@@ -3,9 +3,139 @@ import {
   CalculatedFoodPortion,
   FoodCategory,
   FoodItem,
+  FoodOrigin,
   FoodPreparationState,
+  HybridFoodCategory,
+  HybridFoodRecord,
   NutritionalBreakdown,
 } from '../types/nutrition';
+
+export function mapFoodCategoryToHybridCategory(category: FoodCategory): HybridFoodCategory {
+  switch (category) {
+    case 'carnes_aves':
+    case 'pescados_mariscos':
+    case 'huevos':
+    case 'suplementos':
+      return 'Proteínas';
+    case 'cereales_granos':
+    case 'tuberculos_raices':
+    case 'legumbres':
+      return 'Carbohidratos';
+    case 'grasas_aceites':
+    case 'frutos_secos_semillas':
+      return 'Grasas';
+    case 'frutas':
+    case 'verduras_hortalizas':
+      return 'Frutas y Verduras';
+    case 'lacteos':
+      return 'Lácteos';
+    case 'bebidas':
+    case 'condimentos':
+    default:
+      return 'Otros';
+  }
+}
+
+export function mapHybridCategoryToFoodCategory(hybridCategory: HybridFoodCategory): FoodCategory {
+  switch (hybridCategory) {
+    case 'Proteínas':
+      return 'carnes_aves';
+    case 'Carbohidratos':
+      return 'cereales_granos';
+    case 'Grasas':
+      return 'grasas_aceites';
+    case 'Frutas y Verduras':
+      return 'verduras_hortalizas';
+    case 'Lácteos':
+      return 'lacteos';
+    case 'Otros':
+    default:
+      return 'condimentos';
+  }
+}
+
+export function getHybridCategoryForFood(food: FoodItem): HybridFoodCategory {
+  return food.hybridCategory ?? mapFoodCategoryToHybridCategory(food.category);
+}
+
+export function toFoodItemFromHybridRecord(record: HybridFoodRecord): FoodItem {
+  const staticCategory = mapHybridCategoryToFoodCategory(record.category);
+  const origin: FoodOrigin = record.origin === 'personal' ? 'personal' : 'global';
+  const sourceLabel =
+    record.sourceLabel?.trim() || (origin === 'personal' ? 'Personal' : 'Base Verificada');
+
+  return {
+    id: record.id,
+    name: record.name,
+    category: staticCategory,
+    hybridCategory: record.category,
+    origin,
+    sourceLabel,
+    state: 'crudo',
+    servingUnit: 'g',
+    referenceGrams: 100,
+    caloriesPer100g: Number(record.caloriesPer100g) || 0,
+    proteinPer100g: Number(record.proteinPer100g) || 0,
+    carbsPer100g: Number(record.carbsPer100g) || 0,
+    fatsPer100g: Number(record.fatsPer100g) || 0,
+    fiberPer100g: 0,
+    source: {
+      provider: origin === 'personal' ? 'Estimación nutricional' : 'Referencia nutricional',
+      fdcId: 0,
+      dataset: 'Referencia genérica',
+      foodDescriptionEn: record.name,
+      sourceUrl: '',
+      version: sourceLabel,
+    },
+    commonPortions: [
+      { name: 'Porción 100 g', grams: 100 },
+      { name: 'Porción 150 g', grams: 150 },
+    ],
+    tags: [
+      record.category.toLowerCase(),
+      origin === 'personal' ? 'personal' : 'global',
+      sourceLabel.toLowerCase(),
+    ],
+  };
+}
+
+let runtimeFoodsCatalog: FoodItem[] = NUTRITION_CATALOG.map(item => ({
+  ...item,
+  hybridCategory: item.hybridCategory ?? mapFoodCategoryToHybridCategory(item.category),
+  origin: item.origin ?? 'global',
+  sourceLabel: item.sourceLabel ?? 'Base Verificada',
+}));
+let runtimeFoodsById: Map<string, FoodItem> = new Map(
+  runtimeFoodsCatalog.map(item => [item.id, item])
+);
+
+export function setRuntimeFoodsCatalog(foods: FoodItem[]): void {
+  if (!Array.isArray(foods) || foods.length === 0) {
+    runtimeFoodsCatalog = NUTRITION_CATALOG.map(item => ({
+      ...item,
+      hybridCategory: item.hybridCategory ?? mapFoodCategoryToHybridCategory(item.category),
+      origin: item.origin ?? 'global',
+      sourceLabel: item.sourceLabel ?? 'Base Verificada',
+    }));
+    runtimeFoodsById = new Map(runtimeFoodsCatalog.map(item => [item.id, item]));
+    return;
+  }
+
+  runtimeFoodsCatalog = foods.map(item => ({
+    ...item,
+    hybridCategory: item.hybridCategory ?? mapFoodCategoryToHybridCategory(item.category),
+    origin: item.origin ?? 'global',
+    sourceLabel: item.sourceLabel ?? (item.origin === 'personal' ? 'Personal' : 'Base Verificada'),
+  }));
+  const mergedMap = new Map<string, FoodItem>();
+  for (const legacy of NUTRITION_CATALOG) {
+    mergedMap.set(legacy.id, legacy);
+  }
+  for (const item of runtimeFoodsCatalog) {
+    mergedMap.set(item.id, item);
+  }
+  runtimeFoodsById = mergedMap;
+}
 
 /**
  * Validador estricto de gramos consumidos o planificados.
@@ -64,15 +194,14 @@ export function validateFoodNutrients(food: FoodItem): boolean {
 
 /**
  * Obtiene un alimento del catálogo por su identificador único estable.
- *
- * @param id Identificador único del alimento (ej. 'usda-171077-pechuga-pollo-asada')
- * @returns El alimento correspondiente o undefined si no existe.
+ * Consulta primero el catálogo híbrido activo y usa el catálogo estático como respaldo.
  */
 export function getFoodById(id: string): FoodItem | undefined {
   if (!id || typeof id !== 'string') {
     return undefined;
   }
-  return NUTRITION_CATALOG_BY_ID.get(id.trim());
+  const cleanId = id.trim();
+  return runtimeFoodsById.get(cleanId) ?? NUTRITION_CATALOG_BY_ID.get(cleanId);
 }
 
 /**
@@ -91,10 +220,10 @@ export function getFoodOrThrow(id: string): FoodItem {
 }
 
 /**
- * Retorna todos los alimentos disponibles en el catálogo.
+ * Retorna todos los alimentos disponibles en el catálogo activo.
  */
 export function getAllFoods(): readonly FoodItem[] {
-  return NUTRITION_CATALOG;
+  return runtimeFoodsCatalog;
 }
 
 /**
@@ -102,6 +231,8 @@ export function getAllFoods(): readonly FoodItem[] {
  */
 export interface FoodSearchOptions {
   category?: FoodCategory;
+  hybridCategory?: HybridFoodCategory;
+  origin?: FoodOrigin;
   state?: FoodPreparationState;
   limit?: number;
 }
@@ -112,13 +243,21 @@ export interface FoodSearchOptions {
 export function searchFoods(query: string, options?: FoodSearchOptions): FoodItem[] {
   const normalizedQuery = (query || '').toLowerCase().trim();
   const categoryFilter = options?.category;
+  const hybridCategoryFilter = options?.hybridCategory;
+  const originFilter = options?.origin;
   const stateFilter = options?.state;
   const limit = options?.limit ?? 50;
 
   const results: FoodItem[] = [];
 
-  for (const food of NUTRITION_CATALOG) {
+  for (const food of runtimeFoodsCatalog) {
     if (categoryFilter && food.category !== categoryFilter) {
+      continue;
+    }
+    if (hybridCategoryFilter && getHybridCategoryForFood(food) !== hybridCategoryFilter) {
+      continue;
+    }
+    if (originFilter && (food.origin ?? 'global') !== originFilter) {
       continue;
     }
     if (stateFilter && food.state !== stateFilter) {
