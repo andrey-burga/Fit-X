@@ -528,6 +528,32 @@ export const WeeklyMenuView: React.FC = () => {
         </div>
       </section>
 
+      {/* Empty Recipe Library Callout (visible across planner views when user has 0 recipes) */}
+      {recipes.length === 0 && viewMode !== 'recipes' && (
+        <section className="bg-surface-container-lowest rounded-2xl p-space-lg border border-dashed border-primary/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
+          <div className="flex items-start sm:items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-2xl">menu_book</span>
+            </div>
+            <div>
+              <h2 className="font-headline-sm text-base font-semibold text-on-surface">
+                Tu biblioteca de recetas está vacía
+              </h2>
+              <p className="font-body-md text-sm text-on-surface-variant mt-0.5">
+                Aún no tienes recetas en tu biblioteca. Crea tus platos habituales para calcular tus macros y armar tu semana
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => openRecipeModal()}
+            className="min-h-10 px-4 py-2 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-sm font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            + Crear mi primera receta
+          </button>
+        </section>
+      )}
+
       {/* Day-of-the-Week Selector (shown in detail & matrix views) */}
       {viewMode !== 'recipes' && (
         <section className="flex flex-col gap-space-xs">
@@ -987,83 +1013,121 @@ export const WeeklyMenuView: React.FC = () => {
       {/* VIEW MODE 3: RECIPE BUILDER & MANAGER */}
       {viewMode === 'recipes' && (
         <section className="flex flex-col gap-space-lg">
-          {/* Toolbar */}
-          <div className="bg-surface-container-lowest p-space-md rounded-2xl shadow-xs border border-surface-container/60 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="relative flex-1 max-w-md">
-              <span className="material-symbols-outlined text-base text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2">
-                search
-              </span>
-              <input
-                type="text"
-                value={recipeSearch}
-                onChange={e => setRecipeSearch(e.target.value)}
-                placeholder="Buscar receta o ingrediente..."
-                className="w-full pl-9 pr-3 py-2 rounded-xl bg-surface-container-low border border-surface-container text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Origin filter */}
-              <div className="inline-flex bg-surface-container-low p-1 rounded-xl border border-surface-container/60">
-                {(
-                  [
-                    { id: 'all', label: 'Todas' },
-                    { id: 'custom', label: `Propias (${customRecipesCount})` },
-                    { id: 'base', label: 'Base' },
-                  ] as const
-                ).map(item => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setRecipeOriginFilter(item.id)}
-                    className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                      recipeOriginFilter === item.id
-                        ? 'bg-surface-container-lowest text-primary shadow-xs'
-                        : 'text-on-surface-variant hover:text-on-surface'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
+          {recipes.length === 0 ? (
+            <div className="bg-surface-container-lowest rounded-2xl p-8 sm:p-12 border border-dashed border-surface-container text-center flex flex-col items-center gap-4 shadow-xs">
+              <div className="w-14 h-14 rounded-2xl bg-primary/10 text-primary flex items-center justify-center">
+                <span className="material-symbols-outlined text-3xl">menu_book</span>
               </div>
-
-              {/* Moment filter */}
-              <select
-                value={recipeMomentFilter}
-                onChange={e => setRecipeMomentFilter(e.target.value as MealMoment | 'all')}
-                className="px-3 py-2 rounded-xl bg-surface-container-low border border-surface-container text-xs font-semibold text-on-surface focus:outline-none"
-              >
-                <option value="all">Todos los momentos</option>
-                {STANDARD_MOMENTS.map(m => (
-                  <option key={m} value={m}>
-                    {MOMENT_LABELS[m]}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Recipe Grid */}
-          {filteredRecipes.length === 0 ? (
-            <div className="bg-surface-container-lowest rounded-2xl p-space-xl border border-dashed border-surface-container text-center flex flex-col items-center gap-3">
-              <span className="material-symbols-outlined text-4xl text-on-surface-variant">menu_book</span>
-              <div>
-                <h3 className="font-headline-sm text-base font-semibold text-on-surface">
-                  No hay recetas que coincidan con tu filtro
+              <div className="max-w-md">
+                <h3 className="font-headline-sm text-lg font-semibold text-on-surface">
+                  Tu biblioteca de recetas está vacía
                 </h3>
-                <p className="font-body-md text-sm text-on-surface-variant mt-1">
-                  Crea una receta propia con tus ingredientes y porciones exactas para usarla en tu plan semanal y registro diario.
+                <p className="font-body-md text-sm text-on-surface-variant mt-1.5 leading-relaxed">
+                  Aún no tienes recetas en tu biblioteca. Crea tus platos habituales para calcular tus macros y armar tu semana
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => openRecipeModal()}
-                className="px-4 py-2 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-sm font-semibold cursor-pointer"
+                className="min-h-10 px-5 py-2.5 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-sm font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
               >
-                + Nueva Receta
+                + Crear mi primera receta
               </button>
             </div>
           ) : (
+            <>
+              {/* Toolbar */}
+              <div className="bg-surface-container-lowest p-space-md rounded-2xl shadow-xs border border-surface-container/60 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="relative flex-1 max-w-md">
+                  <span className="material-symbols-outlined text-base text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2">
+                    search
+                  </span>
+                  <input
+                    type="text"
+                    value={recipeSearch}
+                    onChange={e => setRecipeSearch(e.target.value)}
+                    placeholder="Buscar receta o ingrediente..."
+                    className="w-full pl-9 pr-3 py-2 rounded-xl bg-surface-container-low border border-surface-container text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Origin filter (shown only when base templates exist, e.g. Demo Mode) */}
+                  {recipes.some(r => r.isBaseTemplate) && (
+                    <div className="inline-flex bg-surface-container-low p-1 rounded-xl border border-surface-container/60">
+                      {(
+                        [
+                          { id: 'all', label: 'Todas' },
+                          { id: 'custom', label: `Propias (${customRecipesCount})` },
+                          { id: 'base', label: 'Base' },
+                        ] as const
+                      ).map(item => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setRecipeOriginFilter(item.id)}
+                          className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                            recipeOriginFilter === item.id
+                              ? 'bg-surface-container-lowest text-primary shadow-xs'
+                              : 'text-on-surface-variant hover:text-on-surface'
+                          }`}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Moment filter */}
+                  <select
+                    value={recipeMomentFilter}
+                    onChange={e => setRecipeMomentFilter(e.target.value as MealMoment | 'all')}
+                    className="px-3 py-2 rounded-xl bg-surface-container-low border border-surface-container text-xs font-semibold text-on-surface focus:outline-none"
+                  >
+                    <option value="all">Todos los momentos</option>
+                    {STANDARD_MOMENTS.map(m => (
+                      <option key={m} value={m}>
+                        {MOMENT_LABELS[m]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Recipe Grid */}
+              {filteredRecipes.length === 0 ? (
+                <div className="bg-surface-container-lowest rounded-2xl p-space-xl border border-dashed border-surface-container text-center flex flex-col items-center gap-3">
+                  <span className="material-symbols-outlined text-4xl text-on-surface-variant">menu_book</span>
+                  <div>
+                    <h3 className="font-headline-sm text-base font-semibold text-on-surface">
+                      No hay recetas que coincidan con tu filtro
+                    </h3>
+                    <p className="font-body-md text-sm text-on-surface-variant mt-1">
+                      Prueba con otro término o crea una receta nueva con tus ingredientes.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRecipeSearch('');
+                        setRecipeMomentFilter('all');
+                        setRecipeOriginFilter('all');
+                      }}
+                      className="px-4 py-2 bg-surface-container hover:bg-surface-container-high text-on-surface rounded-xl text-sm font-semibold cursor-pointer"
+                    >
+                      Limpiar filtros
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openRecipeModal()}
+                      className="px-4 py-2 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-sm font-semibold cursor-pointer"
+                    >
+                      + Nueva Receta
+                    </button>
+                  </div>
+                </div>
+              ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter-desktop">
               {filteredRecipes.map(recipe => {
                 const isCustom = Boolean(recipe.isCustom && !recipe.isBaseTemplate);
@@ -1208,6 +1272,8 @@ export const WeeklyMenuView: React.FC = () => {
                 );
               })}
             </div>
+              )}
+            </>
           )}
         </section>
       )}

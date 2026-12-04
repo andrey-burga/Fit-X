@@ -306,3 +306,37 @@ export function createDefaultWeeklyPlan(
     updatedAt: new Date().toISOString(),
   };
 }
+
+/**
+ * Genera un plan semanal completamente vacío (sin comidas ni recetas precargadas)
+ * para cuentas nuevas o limpias.
+ */
+export function createEmptyWeeklyPlan(
+  weekStart: string,
+  weekEnd: string,
+  userId: string
+): WeeklyMealPlan {
+  const daysList = getWeekDays(weekStart);
+  const planDays: Record<string, DayMealPlan> = {};
+
+  daysList.forEach(dayItem => {
+    planDays[dayItem.dateStr] = {
+      date: dayItem.dateStr,
+      dayLabel: dayItem.dayLabel,
+      dayType: 'Planificación Diaria',
+      meals: {},
+    };
+  });
+
+  return {
+    id: `plan_${weekStart.replace(/-/g, '_')}`,
+    userId,
+    weekStart,
+    weekEnd,
+    label: `Plan Semanal (${weekStart} al ${weekEnd})`,
+    days: planDays,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+}
+

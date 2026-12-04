@@ -10,7 +10,7 @@
  *  4. Adherencia Nutricional 7d / 30d (mealLogs + dailyLogs vs Protocolo Nutricional)
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { ExportWorkoutModal } from '../components/modals/ExportWorkoutModal';
 import {
@@ -52,6 +52,8 @@ function formatShortDateEs(isoDate: string): string {
   return dt.toLocaleDateString('es-CO', { day: '2-digit', month: 'short' });
 }
 
+const PR_PAGE_SIZE = 6;
+
 export const TrainingProgressView: React.FC = () => {
   const {
     navigate,
@@ -91,6 +93,11 @@ export const TrainingProgressView: React.FC = () => {
   const [nutritionMetric, setNutritionMetric] = useState<'calories' | 'protein'>('calories');
   const [selectedNutritionDayIndex, setSelectedNutritionDayIndex] = useState<number | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+
+  // 1RM Personal Records search, muscle filter & pagination
+  const [prSearchQuery, setPrSearchQuery] = useState('');
+  const [prMuscleFilter, setPrMuscleFilter] = useState<string>('all');
+  const [prPage, setPrPage] = useState(1);
 
   // AI 14-day Weekly Coach state
   const [aiCoachResult, setAiCoachResult] = useState<AiWeeklyCoachResult | null>(null);
@@ -158,6 +165,48 @@ export const TrainingProgressView: React.FC = () => {
     recoveryIndicators,
     primaryLifts,
   } = strengthAnalytics;
+
+  useEffect(() => {
+    setPrPage(1);
+  }, [selectedPeriod, selectedMuscle, customStartDate, customEndDate]);
+
+  const prRecordsAll = useMemo<ExerciseProgressionSummary[]>(() => {
+    return Object.values(exerciseProgressions).sort((a, b) => {
+      if (b.allTimeBest1RM !== a.allTimeBest1RM) {
+        return b.allTimeBest1RM - a.allTimeBest1RM;
+      }
+      return b.totalSessions - a.totalSessions;
+    });
+  }, [exerciseProgressions]);
+
+  const prAvailableMuscles = useMemo<string[]>(() => {
+    const set = new Set<string>();
+    prRecordsAll.forEach(item => {
+      if (item.muscleGroup) set.add(item.muscleGroup);
+    });
+    return Array.from(set);
+  }, [prRecordsAll]);
+
+  const filteredPrRecords = useMemo<ExerciseProgressionSummary[]>(() => {
+    const q = prSearchQuery.trim().toLowerCase();
+    return prRecordsAll.filter(prog => {
+      if (prMuscleFilter !== 'all' && prog.muscleGroup !== prMuscleFilter) {
+        return false;
+      }
+      if (q && !prog.exerciseName.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [prRecordsAll, prSearchQuery, prMuscleFilter]);
+
+  const totalPrPages = Math.max(1, Math.ceil(filteredPrRecords.length / PR_PAGE_SIZE));
+  const safePrPage = Math.min(Math.max(1, prPage), totalPrPages);
+  const prStartIndex = (safePrPage - 1) * PR_PAGE_SIZE;
+  const paginatedPrRecords = useMemo(
+    () => filteredPrRecords.slice(prStartIndex, prStartIndex + PR_PAGE_SIZE),
+    [filteredPrRecords, prStartIndex]
+  );
 
   // Dynamic list of all recorded exercises filtered by muscle group if selected
   const availableExercises = useMemo<ExerciseProgressionSummary[]>(() => {
@@ -1515,62 +1564,167 @@ export const TrainingProgressView: React.FC = () => {
       {/* 5. RÉCORDS PERSONALES REALES (1RM Epley)                     */}
       {/* ============================================================ */}
       <section className="p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-surface-container pb-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-surface-container pb-3">
           <div>
             <h2 className="font-headline-sm text-base font-bold text-on-surface">
               Récords Personales Verificados (1RM Epley)
             </h2>
-            <p className="text-xs text-on-surface-variant mt-0.5">
+            <p className="text-xs text-on-surface-variant mt-0.5 tabular-nums">
               Series efectivas históricas · series de calentamiento excluidas
+              {prRecordsAll.length > 0 ? ` · ${prRecordsAll.length} ejercicios` : ''}
             </p>
           </div>
+
+          {prRecordsAll.length > 0 && (
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full lg:w-auto">
+              <div className="relative flex-1 sm:w-56">
+                <span className="material-symbols-outlined text-base text-on-surface-variant absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
+                  search
+                </span>
+                <input
+                  type="text"
+                  value={prSearchQuery}
+                  onChange={e => {
+                    setPrSearchQuery(e.target.value);
+                    setPrPage(1);
+                  }}
+                  placeholder="Buscar ejercicio..."
+                  aria-label="Buscar ejercicio en récords personales"
+                  className="w-full h-9 pl-8 pr-8 rounded-lg bg-surface-container-lowest border border-surface-container text-xs text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/40"
+                />
+                {prSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrSearchQuery('');
+                      setPrPage(1);
+                    }}
+                    aria-label="Limpiar búsqueda de ejercicio"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface cursor-pointer flex items-center justify-center"
+                  >
+                    <span className="material-symbols-outlined text-sm">close</span>
+                  </button>
+                )}
+              </div>
+
+              {prAvailableMuscles.length > 1 && (
+                <select
+                  value={prMuscleFilter}
+                  onChange={e => {
+                    setPrMuscleFilter(e.target.value);
+                    setPrPage(1);
+                  }}
+                  aria-label="Filtrar récords por grupo muscular"
+                  className="h-9 px-2.5 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-medium text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer"
+                >
+                  <option value="all">Todos los músculos</option>
+                  {prAvailableMuscles.map(muscle => (
+                    <option key={muscle} value={muscle}>
+                      {MUSCLE_LABELS[muscle as MuscleGroup] || muscle}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
         </div>
 
-        {Object.values(exerciseProgressions).length === 0 ? (
+        {prRecordsAll.length === 0 ? (
           <p className="text-xs text-on-surface-variant py-6 text-center">
             Sin récords registrados en este período. Completa un entrenamiento para registrar tus marcas personales.
           </p>
-        ) : (
-          <div className="overflow-x-auto bg-surface-container-lowest rounded-xl border border-surface-container">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-surface-container/40 text-on-surface-variant font-semibold border-b border-surface-container">
-                  <th className="py-2.5 px-4">Fecha</th>
-                  <th className="py-2.5 px-4">Ejercicio</th>
-                  <th className="py-2.5 px-4 text-right">Carga lograda</th>
-                  <th className="py-2.5 px-4 text-right">Reps</th>
-                  <th className="py-2.5 px-4 text-center">RIR</th>
-                  <th className="py-2.5 px-4 text-right">1RM est.</th>
-                  <th className="py-2.5 px-4 text-right">Sesiones</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-surface-container tabular-nums">
-                {Object.values(exerciseProgressions).map(prog => (
-                  <tr key={prog.canonicalId} className="hover:bg-surface-container/30">
-                    <td className="py-2.5 px-4 font-mono text-on-surface-variant">
-                      {prog.allTimeBestDate || '—'}
-                    </td>
-                    <td className="py-2.5 px-4 font-semibold text-on-surface">
-                      {prog.exerciseName}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono font-bold">
-                      {prog.allTimeBestWeightKg} kg
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono">{prog.allTimeBestReps}</td>
-                    <td className="py-2.5 px-4 text-center font-mono text-on-surface-variant">
-                      {prog.allTimeBestRir !== null ? `RIR ${prog.allTimeBestRir}` : '—'}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono font-semibold text-primary">
-                      {prog.allTimeBest1RM} kg
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono text-on-surface-variant">
-                      {prog.totalSessions}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        ) : filteredPrRecords.length === 0 ? (
+          <div className="py-6 text-center flex flex-col items-center gap-2">
+            <p className="text-xs text-on-surface-variant">
+              No se encontraron ejercicios con los filtros actuales.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setPrSearchQuery('');
+                setPrMuscleFilter('all');
+                setPrPage(1);
+              }}
+              className="h-9 px-3 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Limpiar filtros
+            </button>
           </div>
+        ) : (
+          <>
+            <div className="overflow-x-auto bg-surface-container-lowest rounded-xl border border-surface-container">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-surface-container/40 text-on-surface-variant font-semibold border-b border-surface-container">
+                    <th className="py-2.5 px-4">Fecha</th>
+                    <th className="py-2.5 px-4">Ejercicio</th>
+                    <th className="py-2.5 px-4 text-right">Carga lograda</th>
+                    <th className="py-2.5 px-4 text-right">Reps</th>
+                    <th className="py-2.5 px-4 text-center">RIR</th>
+                    <th className="py-2.5 px-4 text-right">1RM est.</th>
+                    <th className="py-2.5 px-4 text-right">Sesiones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-surface-container tabular-nums">
+                  {paginatedPrRecords.map(prog => (
+                    <tr key={prog.canonicalId} className="hover:bg-surface-container/30">
+                      <td className="py-2.5 px-4 font-mono text-on-surface-variant whitespace-nowrap">
+                        {prog.allTimeBestDate || '—'}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <div className="font-semibold text-on-surface">{prog.exerciseName}</div>
+                        <div className="text-[11px] text-on-surface-variant">
+                          {MUSCLE_LABELS[prog.muscleGroup as MuscleGroup] || prog.muscleGroup}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono font-bold whitespace-nowrap">
+                        {prog.allTimeBestWeightKg} kg
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono">{prog.allTimeBestReps}</td>
+                      <td className="py-2.5 px-4 text-center font-mono text-on-surface-variant whitespace-nowrap">
+                        {prog.allTimeBestRir !== null ? `RIR ${prog.allTimeBestRir}` : '—'}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono font-semibold text-primary whitespace-nowrap">
+                        {prog.allTimeBest1RM} kg
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono text-on-surface-variant">
+                        {prog.totalSessions}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 text-xs text-on-surface-variant tabular-nums">
+              <span>
+                Mostrando {prStartIndex + 1}–{Math.min(prStartIndex + PR_PAGE_SIZE, filteredPrRecords.length)} de{' '}
+                {filteredPrRecords.length} {filteredPrRecords.length === 1 ? 'ejercicio' : 'ejercicios'}
+              </span>
+
+              <div className="flex items-center justify-between sm:justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={safePrPage <= 1}
+                  onClick={() => setPrPage(prev => Math.max(1, prev - 1))}
+                  className="h-9 px-3 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                >
+                  Anterior
+                </button>
+                <span className="font-medium text-on-surface px-1 whitespace-nowrap">
+                  Página {safePrPage} de {totalPrPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePrPage >= totalPrPages}
+                  onClick={() => setPrPage(prev => Math.min(totalPrPages, prev + 1))}
+                  className="h-9 px-3 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                >
+                  Siguiente
+                </button>
+              </div>
+            </div>
+          </>
         )}
       </section>
 

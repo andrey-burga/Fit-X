@@ -27,6 +27,7 @@ import {
 import {
   TEMPLATE_RECIPES,
   createDefaultWeeklyPlan,
+  createEmptyWeeklyPlan,
 } from '../data/templateRecipes';
 import {
   aggregateWeeklyMealPlan,
@@ -1156,27 +1157,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // Recipe Library & Weekly Meal Plans
   const [recipes, setRecipes] = useState<Recipe[]>(() => {
     const isDemo = localStorage.getItem('vigor_is_demo') === 'true';
-    if (isDemo) {
-      const saved = localStorage.getItem('vigor_recipes_demo');
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved) as Recipe[];
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            const templateIds = new Set(TEMPLATE_RECIPES.map(t => t.id));
-            const savedMap = new Map(parsed.map(r => [r.id, r]));
-            const mergedTemplates = TEMPLATE_RECIPES.map(tpl => {
-              const savedTpl = savedMap.get(tpl.id);
-              return savedTpl
-                ? { ...savedTpl, isBaseTemplate: true, isCustom: false }
-                : { ...tpl, isBaseTemplate: true, isCustom: false };
-            });
-            const customSaved = parsed
-              .filter(r => !templateIds.has(r.id))
-              .map(r => ({ ...r, isCustom: true, isBaseTemplate: false }));
-            return [...customSaved, ...mergedTemplates];
-          }
-        } catch {}
-      }
+    if (!isDemo) {
+      return [];
+    }
+    const saved = localStorage.getItem('vigor_recipes_demo');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved) as Recipe[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const templateIds = new Set(TEMPLATE_RECIPES.map(t => t.id));
+          const savedMap = new Map(parsed.map(r => [r.id, r]));
+          const mergedTemplates = TEMPLATE_RECIPES.map(tpl => {
+            const savedTpl = savedMap.get(tpl.id);
+            return savedTpl
+              ? { ...savedTpl, isBaseTemplate: true, isCustom: false }
+              : { ...tpl, isBaseTemplate: true, isCustom: false };
+          });
+          const customSaved = parsed
+            .filter(r => !templateIds.has(r.id))
+            .map(r => ({ ...r, isCustom: true, isBaseTemplate: false }));
+          return [...customSaved, ...mergedTemplates];
+        }
+      } catch {}
     }
     return TEMPLATE_RECIPES;
   });
@@ -1188,16 +1190,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const [mealPlans, setMealPlans] = useState<Record<string, WeeklyMealPlan>>(() => {
     const isDemo = localStorage.getItem('vigor_is_demo') === 'true';
-    if (isDemo) {
-      const saved = localStorage.getItem('vigor_meal_plans_demo');
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved) as Record<string, WeeklyMealPlan>;
-          if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
-            return parsed;
-          }
-        } catch {}
-      }
+    if (!isDemo) {
+      return {};
+    }
+    const saved = localStorage.getItem('vigor_meal_plans_demo');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved) as Record<string, WeeklyMealPlan>;
+        if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+          return parsed;
+        }
+      } catch {}
     }
     const { weekStart, weekEnd } = getWeekStartEnd(getTodayLocalDateString());
     const defaultPlan = createDefaultWeeklyPlan(weekStart, weekEnd, 'usr_camilo_demo', TEMPLATE_RECIPES);
@@ -1510,19 +1513,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const currentWeekStart = getWeekStartEnd(getTodayLocalDateString()).weekStart;
     setActiveWeekStart(prev => (prev === '2024-10-21' ? currentWeekStart : prev));
 
-    const templateIds = new Set(TEMPLATE_RECIPES.map(t => t.id));
-    const dbRecipes = snap.recipes.map(r => fromCleanRecipe(r, uid));
-    const dbRecipeMap = new Map(dbRecipes.map(r => [r.id, r]));
-    const mergedTemplates = TEMPLATE_RECIPES.map(tpl => {
-      const override = dbRecipeMap.get(tpl.id);
-      return override
-        ? { ...override, isBaseTemplate: true, isCustom: false }
-        : { ...tpl, isBaseTemplate: true, isCustom: false };
-    });
-    const customDbRecipes = dbRecipes
-      .filter(r => !templateIds.has(r.id))
-      .map(r => ({ ...r, isCustom: true, isBaseTemplate: false }));
-    const mappedRecipes = [...customDbRecipes, ...mergedTemplates];
+    const mappedRecipes = (snap.recipes || []).map(r => ({
+      ...fromCleanRecipe(r, uid),
+      isCustom: true,
+      isBaseTemplate: false,
+    }));
     setRecipes(mappedRecipes);
 
     const mappedPlans: Record<string, WeeklyMealPlan> = {};
@@ -2247,6 +2242,39 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       localStorage.setItem(`vigor_biometric_logs_${demoId}`, JSON.stringify(seededLogs));
     }
     setSelectedDate('2024-10-24');
+
+    let demoRecipes: Recipe[] = TEMPLATE_RECIPES;
+    const savedDemoRecipes = localStorage.getItem('vigor_recipes_demo');
+    if (savedDemoRecipes) {
+      try {
+        const parsed = JSON.parse(savedDemoRecipes) as Recipe[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          demoRecipes = parsed;
+        }
+      } catch {}
+    }
+    setRecipes(demoRecipes);
+
+    const savedDemoPlans = localStorage.getItem('vigor_meal_plans_demo');
+    let restoredDemoPlans: Record<string, WeeklyMealPlan> | null = null;
+    if (savedDemoPlans) {
+      try {
+        const parsed = JSON.parse(savedDemoPlans) as Record<string, WeeklyMealPlan>;
+        if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+          restoredDemoPlans = parsed;
+        }
+      } catch {}
+    }
+    if (restoredDemoPlans) {
+      setMealPlans(restoredDemoPlans);
+    } else {
+      const { weekStart, weekEnd } = getWeekStartEnd(getTodayLocalDateString());
+      const demoPlan = createDefaultWeeklyPlan(weekStart, weekEnd, demoId, demoRecipes);
+      setMealPlans({
+        [weekStart]: demoPlan,
+        [demoPlan.id]: demoPlan,
+      });
+    }
 
     localStorage.setItem('vigor_demo_user', JSON.stringify(demoProfile));
     setAuthStatus('authenticated');
@@ -3332,13 +3360,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return mealPlans[activeWeekStart];
     }
     const { weekEnd } = getWeekStartEnd(activeWeekStart);
-    return createDefaultWeeklyPlan(
-      activeWeekStart,
-      weekEnd,
-      currentUser?.id || 'demo_user',
-      recipes
-    );
-  }, [mealPlans, activeWeekStart, currentUser?.id, recipes]);
+    if (isDemoMode) {
+      return createDefaultWeeklyPlan(
+        activeWeekStart,
+        weekEnd,
+        currentUser?.id || 'demo_user',
+        recipes
+      );
+    }
+    return createEmptyWeeklyPlan(activeWeekStart, weekEnd, currentUser?.id || '');
+  }, [mealPlans, activeWeekStart, currentUser?.id, recipes, isDemoMode]);
 
   const addRecipe = async (recipeData: Omit<Recipe, 'id' | 'createdAt' | 'updatedAt'>): Promise<string> => {
     const id = `rec_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
@@ -3477,7 +3508,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const deleteRecipe = async (id: string): Promise<void> => {
-    const isBase = TEMPLATE_RECIPES.some(t => t.id === id);
+    const isBase = isDemoMode && TEMPLATE_RECIPES.some(t => t.id === id);
     if (isBase) {
       showToast('Las recetas base no se eliminan; puedes clonarlas para personalizarlas.', 'info');
       return;
@@ -3516,7 +3547,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const existingPlan =
       mealPlans[weekStart] ||
-      createDefaultWeeklyPlan(weekStart, weekEnd, currentUser?.id || 'demo_user', recipes);
+      (isDemoMode
+        ? createDefaultWeeklyPlan(weekStart, weekEnd, currentUser?.id || 'demo_user', recipes)
+        : createEmptyWeeklyPlan(weekStart, weekEnd, currentUser?.id || ''));
 
     const existingDayPlan = existingPlan.days[date] || {
       date,
@@ -3598,7 +3631,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const existingPlan =
       mealPlans[weekStart] ||
-      createDefaultWeeklyPlan(weekStart, weekEnd, currentUser?.id || 'demo_user', recipes);
+      (isDemoMode
+        ? createDefaultWeeklyPlan(weekStart, weekEnd, currentUser?.id || 'demo_user', recipes)
+        : createEmptyWeeklyPlan(weekStart, weekEnd, currentUser?.id || ''));
 
     const existingDayPlan = existingPlan.days[date];
     if (!existingDayPlan) return;
@@ -3760,7 +3795,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const { weekStart, weekEnd } = getWeekStartEnd(date);
     const plan =
       mealPlans[weekStart] ||
-      createDefaultWeeklyPlan(weekStart, weekEnd, currentUser?.id || 'demo_user', recipes);
+      (isDemoMode
+        ? createDefaultWeeklyPlan(weekStart, weekEnd, currentUser?.id || 'demo_user', recipes)
+        : createEmptyWeeklyPlan(weekStart, weekEnd, currentUser?.id || ''));
     const dayPlan = plan.days?.[date];
     if (!dayPlan?.meals) {
       showToast('No hay comidas planificadas para ese día.', 'info');
