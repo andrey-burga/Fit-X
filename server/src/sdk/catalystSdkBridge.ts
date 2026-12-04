@@ -348,6 +348,9 @@ export function redactSecretsFromString(input: string, extraSecrets: string[] = 
     /((?:client_secret|refresh_token|access_token|hmac_?secret)=)[^&\s]+/gi,
     '$1[REDACTED]'
   );
+  out = out.replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, '[REDACTED_API_KEY]');
+  out = out.replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, '[REDACTED_DB_URL]');
+  out = out.replace(/\bscrypt\$[A-Za-z0-9+/=$_-]{16,}\b/g, '[REDACTED_HASH]');
   return out;
 }
 

@@ -166,7 +166,7 @@ export class HttpSecurityPolicy {
       'Access-Control-Allow-Credentials': 'true',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, X-Vigor-CSRF, X-Vigor-Requested-With, Authorization',
-      'Access-Control-Expose-Headers': 'X-Vigor-CSRF-Token',
+      'Access-Control-Expose-Headers': 'X-Vigor-CSRF-Token, Retry-After',
       Vary: 'Origin',
     };
   }

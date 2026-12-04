@@ -19,8 +19,8 @@ import { ensureDatabaseSchema } from './db/schema.js';
 const PORT = Number(process.env.PORT || 3001);
 const HOST = process.env.HOST || '0.0.0.0';
 
-if (!process.env.VIGOR_ALLOWED_ORIGINS && process.env.CORS_ORIGIN) {
-  process.env.VIGOR_ALLOWED_ORIGINS = process.env.CORS_ORIGIN;
+if (!process.env.VIGOR_ALLOWED_ORIGINS && (process.env.ALLOWED_ORIGINS || process.env.CORS_ORIGIN)) {
+  process.env.VIGOR_ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS || process.env.CORS_ORIGIN;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -34,6 +34,12 @@ const server = http.createServer(async (req, res) => {
       const isHealthy = !dbConfigured || dbConnected;
       res.statusCode = isHealthy ? 200 : 503;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Frame-Options', 'DENY');
+      res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+      res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      res.setHeader('Cache-Control', 'no-store');
       res.end(
         JSON.stringify({
           success: isHealthy,

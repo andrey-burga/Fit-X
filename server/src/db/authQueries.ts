@@ -620,7 +620,6 @@ export async function seedInitialSuperadminIfEmpty(): Promise<{
     console.log(
       JSON.stringify({
         event: 'VIGORCORE_SUPERADMIN_BOOTSTRAPPED',
-        email: rawEmail,
         uid: adminUid,
       })
     );

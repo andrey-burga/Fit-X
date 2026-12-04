@@ -1962,9 +1962,11 @@ export class CleanSlateApiDispatcher {
         };
       }
       if (err instanceof AuthGuardError) {
-        const headers = err.clearCookieHeader
-          ? { ...corsHeaders, 'Set-Cookie': err.clearCookieHeader }
-          : corsHeaders;
+        const headers: Record<string, string> = {
+          ...corsHeaders,
+          ...(err.clearCookieHeader ? { 'Set-Cookie': err.clearCookieHeader } : {}),
+          ...(err.retryAfterSec !== undefined ? { 'Retry-After': String(err.retryAfterSec) } : {}),
+        };
         return {
           status: err.statusCode,
           headers,

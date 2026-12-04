@@ -49,6 +49,11 @@ import {
   registerOrActivateInvitedUserInPg,
   updateUserLastSignInAndPasswordIfNeeded,
 } from '../db/authQueries.js';
+import {
+  AUTH_RATE_LIMITS,
+  extractNormalizedClientIp,
+  SlidingWindowAuthRateLimiter,
+} from '../security/authRateLimiter.js';
 
 export type { RealCatalystUser };
 export type CatalystIdentitySnapshot = Pick<
@@ -65,6 +70,7 @@ export const CROSS_SITE_SESSION_COOKIE_NAME = 'vigor_session';
 export interface IncomingHttpRequest {
   method?: string;
   route?: string;
+  clientIp?: string;
   headers?: Record<string, string | undefined>;
   cookies?: Record<string, string | undefined>;
   query?: Record<string, unknown>;
@@ -687,10 +693,11 @@ export class MockCatalystAuthRuntime implements ICatalystAuthRuntime {
 
 export class AuthGuardError extends Error {
   constructor(
-    public readonly statusCode: 400 | 401 | 403 | 404 | 409 | 503,
+    public readonly statusCode: 400 | 401 | 403 | 404 | 409 | 429 | 503,
     public readonly code: string,
     message: string,
-    public readonly clearCookieHeader?: string
+    public readonly clearCookieHeader?: string,
+    public readonly retryAfterSec?: number
   ) {
     super(message);
     this.name = 'AuthGuardError';
@@ -918,6 +925,9 @@ export class CleanSlateAuthGuard {
   public static readonly CATALYST_REVALIDATION_INTERVAL_SEC = 15 * 60; // 15 minutes
   public static readonly ROTATED_SESSION_GRACE_SEC = 5; // 5s concurrent-read grace
   private readonly inFlightCatalystChecks = new Map<string, Promise<CatalystIdentitySnapshot | null>>();
+  private readonly authRateLimiter = new SlidingWindowAuthRateLimiter(
+    () => this.sessionTokens.getNowSec() * 1000
+  );
 
   constructor(
     private authRuntime: ICatalystAuthRuntime,
@@ -1996,6 +2006,36 @@ export class CleanSlateAuthGuard {
     csrfToken: string;
   }> {
     assertNoIdentitySpoofing(req, false);
+    const clientIp = extractNormalizedClientIp(req);
+    const ipLimit = this.authRateLimiter.checkAndConsume(
+      `pwd:ip:${clientIp}`,
+      AUTH_RATE_LIMITS.CHANGE_PASSWORD_MAX_PER_IP,
+      AUTH_RATE_LIMITS.WINDOW_MS
+    );
+    if (!ipLimit.allowed) {
+      throw new AuthGuardError(
+        429,
+        'RATE_LIMIT_EXCEEDED',
+        `Demasiados intentos de cambio de contraseña desde esta red. Reintenta en ${ipLimit.retryAfterSec}s.`,
+        undefined,
+        ipLimit.retryAfterSec
+      );
+    }
+    const uidLimit = this.authRateLimiter.checkAndConsume(
+      `pwd:uid:${actor.catalystUserId}`,
+      AUTH_RATE_LIMITS.CHANGE_PASSWORD_MAX_PER_UID,
+      AUTH_RATE_LIMITS.WINDOW_MS
+    );
+    if (!uidLimit.allowed) {
+      throw new AuthGuardError(
+        429,
+        'RATE_LIMIT_EXCEEDED',
+        `Demasiados intentos de cambio de contraseña para esta cuenta. Reintenta en ${uidLimit.retryAfterSec}s.`,
+        undefined,
+        uidLimit.retryAfterSec
+      );
+    }
+
     const body =
       req.body && typeof req.body === 'object' && !Array.isArray(req.body)
         ? (req.body as Record<string, unknown>)
@@ -2102,13 +2142,80 @@ export class CleanSlateAuthGuard {
     csrfToken: string;
   }> {
     assertNoIdentitySpoofing(req, false);
-    const actor = await this.verifyPasswordCredentialsAgainstPg(req, true);
+    const clientIp = extractNormalizedClientIp(req);
+    const ipLimit = this.authRateLimiter.checkAndConsume(
+      `login:ip:${clientIp}`,
+      AUTH_RATE_LIMITS.LOGIN_MAX_PER_IP,
+      AUTH_RATE_LIMITS.WINDOW_MS
+    );
+    if (!ipLimit.allowed) {
+      throw new AuthGuardError(
+        429,
+        'RATE_LIMIT_EXCEEDED',
+        `Demasiados intentos de inicio de sesión desde esta red. Reintenta en ${ipLimit.retryAfterSec}s.`,
+        undefined,
+        ipLimit.retryAfterSec
+      );
+    }
+
+    const rawBody =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : undefined;
+    const normalizedEmail =
+      typeof rawBody?.email === 'string' ? rawBody.email.trim().toLowerCase() : '';
+
+    if (normalizedEmail && normalizedEmail.includes('@')) {
+      const emailLimit = this.authRateLimiter.checkOnly(
+        `login:email:${normalizedEmail}`,
+        AUTH_RATE_LIMITS.LOGIN_MAX_FAILED_PER_EMAIL,
+        AUTH_RATE_LIMITS.WINDOW_MS
+      );
+      if (!emailLimit.allowed) {
+        throw new AuthGuardError(
+          429,
+          'RATE_LIMIT_EXCEEDED',
+          `Demasiados intentos fallidos para esta cuenta. Reintenta en ${emailLimit.retryAfterSec}s.`,
+          undefined,
+          emailLimit.retryAfterSec
+        );
+      }
+    }
+
+    let actor: AuthoritativeActor | null = null;
+    try {
+      actor = await this.verifyPasswordCredentialsAgainstPg(req, true);
+    } catch (err) {
+      if (
+        normalizedEmail &&
+        normalizedEmail.includes('@') &&
+        err instanceof AuthGuardError &&
+        (err.statusCode === 401 || err.statusCode === 403)
+      ) {
+        this.authRateLimiter.recordAttempt(
+          `login:email:${normalizedEmail}`,
+          AUTH_RATE_LIMITS.WINDOW_MS
+        );
+      }
+      throw err;
+    }
+
     if (!actor) {
+      if (normalizedEmail && normalizedEmail.includes('@')) {
+        this.authRateLimiter.recordAttempt(
+          `login:email:${normalizedEmail}`,
+          AUTH_RATE_LIMITS.WINDOW_MS
+        );
+      }
       throw new AuthGuardError(
         401,
         'INVALID_CREDENTIALS',
         'Correo electrónico o contraseña inválidos.'
       );
+    }
+
+    if (normalizedEmail) {
+      this.authRateLimiter.reset(`login:email:${normalizedEmail}`);
     }
     const issued = await this.issueSignedSession(actor);
     await this.recordSecurityAuditEvent({
@@ -2158,6 +2265,22 @@ export class CleanSlateAuthGuard {
     createdNewAccount: boolean;
   }> {
     assertNoIdentitySpoofing(req, false);
+    const clientIp = extractNormalizedClientIp(req);
+    const ipLimit = this.authRateLimiter.checkAndConsume(
+      `invite:ip:${clientIp}`,
+      AUTH_RATE_LIMITS.REGISTER_INVITE_MAX_PER_IP,
+      AUTH_RATE_LIMITS.WINDOW_MS
+    );
+    if (!ipLimit.allowed) {
+      throw new AuthGuardError(
+        429,
+        'RATE_LIMIT_EXCEEDED',
+        `Demasiados intentos de activación desde esta red. Reintenta en ${ipLimit.retryAfterSec}s.`,
+        undefined,
+        ipLimit.retryAfterSec
+      );
+    }
+
     const body =
       req.body && typeof req.body === 'object' && !Array.isArray(req.body)
         ? (req.body as Record<string, unknown>)
@@ -2170,6 +2293,23 @@ export class CleanSlateAuthGuard {
         ? body.displayName.trim()
         : undefined;
     const acceptedTerms = body.acceptedTerms === true;
+
+    if (inviteId && /^[A-Za-z0-9_-]{3,128}$/.test(inviteId)) {
+      const inviteLimit = this.authRateLimiter.checkAndConsume(
+        `invite:id:${inviteId}`,
+        AUTH_RATE_LIMITS.REGISTER_INVITE_MAX_PER_INVITE,
+        AUTH_RATE_LIMITS.WINDOW_MS
+      );
+      if (!inviteLimit.allowed) {
+        throw new AuthGuardError(
+          429,
+          'RATE_LIMIT_EXCEEDED',
+          `Demasiados intentos de activación para esta invitación. Reintenta en ${inviteLimit.retryAfterSec}s.`,
+          undefined,
+          inviteLimit.retryAfterSec
+        );
+      }
+    }
 
     if (!inviteId || !/^[A-Za-z0-9_-]{3,128}$/.test(inviteId) || !token) {
       throw new AuthGuardError(

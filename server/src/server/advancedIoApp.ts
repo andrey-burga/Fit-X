@@ -287,13 +287,15 @@ export function createVigorCoreExpressApp(
   app.use((_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
-    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Pragma', 'no-cache');
     next();
   });
 
-  app.use(express.json({ limit: deps.jsonBodyLimit ?? '1mb' }));
+  app.use(express.json({ limit: deps.jsonBodyLimit ?? '300kb' }));
 
   app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
     if (!err) {
@@ -425,6 +427,7 @@ export function createVigorCoreExpressApp(
     const incomingReq: IncomingHttpRequest = {
       method: upperMethod,
       route: normalizedPath,
+      clientIp: req.ip || req.socket?.remoteAddress || undefined,
       headers,
       cookies,
       query: req.query as Record<string, unknown>,
@@ -515,6 +518,9 @@ export function createVigorCoreExpressApp(
           });
         } catch {
           // ignore logger failures in error path
+        }
+        if (err instanceof AuthGuardError && err.retryAfterSec !== undefined) {
+          res.setHeader('Retry-After', String(err.retryAfterSec));
         }
         res.status(err.statusCode).json({
           success: false,
@@ -857,7 +863,7 @@ export function createVigorCoreProductionRuntimeFromEnv(
   );
 
   const allowedOrigins = parseAllowedOriginsEnv(
-    envMap.VIGOR_ALLOWED_ORIGINS || envMap.CORS_ORIGIN,
+    envMap.VIGOR_ALLOWED_ORIGINS || envMap.ALLOWED_ORIGINS || envMap.CORS_ORIGIN,
     allowLoopback
   );
 
