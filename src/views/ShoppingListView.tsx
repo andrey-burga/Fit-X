@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { GroceryDepartment, GroceryItem } from '../types';
 import { EditGroceryModal } from '../components/modals/EditGroceryModal';
@@ -10,6 +10,92 @@ import {
 import { NUTRITION_CATALOG } from '../data/nutritionCatalog';
 import { getFoodById } from '../services/nutritionMath';
 import { getWeekStartEnd } from '../services/dateUtils';
+
+type SupermarketAisleId = 'proteinas' | 'verduras' | 'despensa' | 'lacteos';
+
+interface SupermarketAisleConfig {
+  id: SupermarketAisleId;
+  label: string;
+  icon: string;
+  defaultDepartment: GroceryDepartment;
+  departments: GroceryDepartment[];
+}
+
+const SUPERMARKET_AISLES: SupermarketAisleConfig[] = [
+  {
+    id: 'proteinas',
+    label: 'Proteínas',
+    icon: 'set_meal',
+    defaultDepartment: 'carnes',
+    departments: ['carnes'],
+  },
+  {
+    id: 'verduras',
+    label: 'Verduras y Frutas',
+    icon: 'eco',
+    defaultDepartment: 'verduras',
+    departments: ['verduras'],
+  },
+  {
+    id: 'despensa',
+    label: 'Despensa y Granos',
+    icon: 'kitchen',
+    defaultDepartment: 'carbohidratos',
+    departments: ['carbohidratos'],
+  },
+  {
+    id: 'lacteos',
+    label: 'Lácteos y Otros',
+    icon: 'egg_alt',
+    defaultDepartment: 'huevos',
+    departments: ['huevos', 'grasas'],
+  },
+];
+
+const MONTHS_ES_LOWER = [
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+];
+
+function formatSpanishWeekRange(weekStart: string, weekEnd: string): string {
+  const parseIso = (iso: string) => {
+    const [y, m, d] = iso.split('-').map(Number);
+    if (!y || !m || !d) return null;
+    return { year: y, month: m - 1, day: d };
+  };
+  const start = parseIso(weekStart);
+  const end = parseIso(weekEnd);
+  if (!start || !end) return `${weekStart} – ${weekEnd}`;
+
+  const startMonth = MONTHS_ES_LOWER[start.month] || '';
+  const endMonth = MONTHS_ES_LOWER[end.month] || '';
+
+  if (start.year === end.year && start.month === end.month) {
+    return `Semana del ${start.day} al ${end.day} de ${endMonth}`;
+  }
+  if (start.year === end.year) {
+    return `Semana del ${start.day} de ${startMonth} al ${end.day} de ${endMonth}`;
+  }
+  return `Semana del ${start.day} de ${startMonth} ${start.year} al ${end.day} de ${endMonth} ${end.year}`;
+}
+
+function formatQuantityDisplay(quantity: number, unit: string): string {
+  const cleanQty = Number.isInteger(quantity)
+    ? String(quantity)
+    : Number(quantity.toFixed(2)).toString();
+  const normalizedUnit = unit === 'unid' ? 'und' : unit;
+  return `${cleanQty} ${normalizedUnit}`;
+}
 
 export const ShoppingListView: React.FC = () => {
   const {
@@ -23,17 +109,28 @@ export const ShoppingListView: React.FC = () => {
     syncMealPlanToGroceries,
     currentMealPlan,
     activeWeekStart,
-    navigate,
     showToast,
   } = useApp();
 
-  const [activeFilter, setActiveFilter] = useState<'all' | 'pending' | 'completed'>('all');
+  const [quickName, setQuickName] = useState('');
+  const [quickQuantity, setQuickQuantity] = useState('');
+  const [quickUnit, setQuickUnit] = useState<'und' | 'g' | 'ml' | 'kg' | 'paq'>('und');
+  const [quickAisle, setQuickAisle] = useState<SupermarketAisleId>('proteinas');
+
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedDepartment, setSelectedDepartment] = useState<string>('all');
+  const [isCartExpanded, setIsCartExpanded] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<GroceryItem | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [substitutingGrocery, setSubstitutingGrocery] = useState<GroceryItem | null>(null);
+
+  const quickInputRef = useRef<HTMLInputElement | null>(null);
+
+  const weekRange = useMemo(() => getWeekStartEnd(activeWeekStart), [activeWeekStart]);
+  const naturalWeekLabel = useMemo(
+    () => formatSpanishWeekRange(weekRange.weekStart, weekRange.weekEnd),
+    [weekRange.weekStart, weekRange.weekEnd]
+  );
 
   const grocerySubstitutionSource = useMemo((): SubstitutionSourceItem | null => {
     if (!substitutingGrocery) return null;
@@ -42,9 +139,10 @@ export const ShoppingListView: React.FC = () => {
     const grams = unitLower === 'kg' ? rawQty * 1000 : unitLower === 'g' ? rawQty : 100;
     const catalogFood =
       (substitutingGrocery.foodId ? getFoodById(substitutingGrocery.foodId) : undefined) ||
-      NUTRITION_CATALOG.find(f =>
-        f.name.toLowerCase().includes(substitutingGrocery.name.toLowerCase()) ||
-        substitutingGrocery.name.toLowerCase().includes(f.name.toLowerCase().split(',')[0])
+      NUTRITION_CATALOG.find(
+        f =>
+          f.name.toLowerCase().includes(substitutingGrocery.name.toLowerCase()) ||
+          substitutingGrocery.name.toLowerCase().includes(f.name.toLowerCase().split(',')[0])
       );
     const factor = grams / 100;
     return {
@@ -68,73 +166,73 @@ export const ShoppingListView: React.FC = () => {
       substitutingGrocery.department,
       `Sustitución de ${substitutingGrocery.name}`
     );
-    showToast(`Lista actualizada: ${sub.grams} g de ${sub.foodName}`, 'info');
+    showToast(`Producto actualizado: ${sub.grams} g de ${sub.foodName}`, 'info');
     setSubstitutingGrocery(null);
   };
 
-  const weekRange = useMemo(() => getWeekStartEnd(activeWeekStart), [activeWeekStart]);
-
-  // Filter items
-  const filteredGroceries = useMemo(() => {
-    return groceries.filter(item => {
-      const matchesFilter =
-        activeFilter === 'all' || item.status === activeFilter;
-
-      const matchesDept =
-        selectedDepartment === 'all' || item.department === selectedDepartment;
-
-      const matchesSearch =
-        searchQuery === '' ||
-        item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (item.notes && item.notes.toLowerCase().includes(searchQuery.toLowerCase()));
-
-      return matchesFilter && matchesDept && matchesSearch;
-    });
-  }, [groceries, activeFilter, selectedDepartment, searchQuery]);
-
   const totalCount = groceries.length;
-  const completedCount = groceries.filter(i => i.status === 'completed').length;
+  const completedAll = useMemo(
+    () => groceries.filter(item => item.status === 'completed'),
+    [groceries]
+  );
+  const completedCount = completedAll.length;
   const pendingCount = totalCount - completedCount;
   const completionPercentage = totalCount ? Math.round((completedCount / totalCount) * 100) : 0;
-  const planItemsCount = groceries.filter(i => i.origin === 'plan').length;
-  const manualItemsCount = groceries.filter(i => i.origin === 'manual').length;
 
-  const departmentMeta: Record<
-    GroceryDepartment,
-    { title: string; icon: string; subtitle: string }
-  > = {
-    carnes: {
-      title: 'Carnes y Pescados',
-      icon: 'set_meal',
-      subtitle: 'Macro foco: Proteína de alto VB',
-    },
-    huevos: {
-      title: 'Huevos y Lácteos',
-      icon: 'egg',
-      subtitle: 'Biodisponibilidad y Calcio',
-    },
-    verduras: {
-      title: 'Verduras y Frutas',
-      icon: 'psychiatry',
-      subtitle: 'Micronutrientes, Fibra & Antioxidantes',
-    },
-    carbohidratos: {
-      title: 'Carbohidratos y Cereales',
-      icon: 'grain',
-      subtitle: 'Recarga glucogénica • Complejos',
-    },
-    grasas: {
-      title: 'Grasas y Suplementos',
-      icon: 'medication',
-      subtitle: 'Metabolismo hormonal & Recuperación',
-    },
-  };
+  const normalizedQuery = searchQuery.trim().toLowerCase();
 
-  const departmentsList: GroceryDepartment[] = ['carnes', 'huevos', 'verduras', 'carbohidratos', 'grasas'];
+  const visiblePendingItems = useMemo(() => {
+    return groceries.filter(item => {
+      if (item.status !== 'pending') return false;
+      if (!normalizedQuery) return true;
+      return (
+        item.name.toLowerCase().includes(normalizedQuery) ||
+        (item.notes && item.notes.toLowerCase().includes(normalizedQuery))
+      );
+    });
+  }, [groceries, normalizedQuery]);
 
-  const handleOpenAddModal = () => {
-    setEditingItem(null);
-    setIsModalOpen(true);
+  const visibleCompletedItems = useMemo(() => {
+    return completedAll.filter(item => {
+      if (!normalizedQuery) return true;
+      return (
+        item.name.toLowerCase().includes(normalizedQuery) ||
+        (item.notes && item.notes.toLowerCase().includes(normalizedQuery))
+      );
+    });
+  }, [completedAll, normalizedQuery]);
+
+  const aisleGroups = useMemo(() => {
+    return SUPERMARKET_AISLES.map(aisle => ({
+      ...aisle,
+      items: visiblePendingItems.filter(item => aisle.departments.includes(item.department)),
+    })).filter(group => group.items.length > 0);
+  }, [visiblePendingItems]);
+
+  const handleQuickAddSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = quickName.trim();
+    if (!trimmedName) {
+      quickInputRef.current?.focus();
+      return;
+    }
+
+    const parsedQty = Number(quickQuantity.replace(',', '.'));
+    const quantity = Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 1;
+    const aisleConfig =
+      SUPERMARKET_AISLES.find(a => a.id === quickAisle) ?? SUPERMARKET_AISLES[0];
+
+    addGrocery({
+      name: trimmedName,
+      quantity,
+      unit: quickUnit,
+      department: aisleConfig.defaultDepartment,
+      origin: 'manual',
+    });
+
+    setQuickName('');
+    setQuickQuantity('');
+    quickInputRef.current?.focus();
   };
 
   const handleOpenEditModal = (item: GroceryItem) => {
@@ -159,37 +257,8 @@ export const ShoppingListView: React.FC = () => {
         department,
         notes,
         origin: 'manual',
-        recipeSource: 'Añadido manualmente a la lista',
       });
     }
-  };
-
-  const handleShare = () => {
-    let text = `🛒 VIGORCORE - LISTA DE COMPRAS (${weekRange.weekStart} al ${weekRange.weekEnd})\n\n`;
-    departmentsList.forEach(dept => {
-      const items = groceries.filter(g => g.department === dept);
-      if (items.length > 0) {
-        text += `[${departmentMeta[dept].title.toUpperCase()}]\n`;
-        items.forEach(item => {
-          const check = item.status === 'completed' ? '✅' : '⬜';
-          const origin = item.origin === 'manual' ? '(Manual)' : '';
-          text += `${check} ${item.name}: ${item.quantity} ${item.unit} ${origin}\n`;
-        });
-        text += '\n';
-      }
-    });
-
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(text);
-      showToast('Lista de compras copiada al portapapeles con formato estructurado', 'success');
-    } else {
-      showToast('No fue posible acceder al portapapeles', 'warning');
-    }
-  };
-
-  const handleExportPDF = () => {
-    handleShare();
-    showToast('Lista formateada y lista para imprimir o compartir');
   };
 
   const handleSyncMenu = async () => {
@@ -201,458 +270,552 @@ export const ShoppingListView: React.FC = () => {
     }
   };
 
+  const handleShare = () => {
+    let text = `Lista de Compras — ${naturalWeekLabel}\n\n`;
+    SUPERMARKET_AISLES.forEach(aisle => {
+      const items = groceries.filter(g => aisle.departments.includes(g.department));
+      if (items.length > 0) {
+        text += `${aisle.label}:\n`;
+        items.forEach(item => {
+          const mark = item.status === 'completed' ? '[x]' : '[ ]';
+          text += `${mark} ${item.name} — ${formatQuantityDisplay(item.quantity, item.unit)}\n`;
+        });
+        text += '\n';
+      }
+    });
+
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(text);
+      showToast('Lista copiada al portapapeles', 'success');
+    } else {
+      showToast('No fue posible copiar la lista en este navegador', 'warning');
+    }
+  };
+
   return (
-    <div className="p-4 sm:p-gutter-desktop flex flex-col gap-space-lg max-w-[1440px] mx-auto w-full pb-36 animate-in fade-in duration-150">
-      {/* Top Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md">
-        <div className="flex flex-col">
-          <div className="flex items-center gap-space-xs font-code-data text-code-data text-primary uppercase tracking-wider">
-            <span>Sincronización Idempotente · Menú Semanal</span>
-          </div>
-          <div className="flex items-baseline gap-space-sm mt-0.5 flex-wrap">
-            <h1 className="font-headline-lg text-headline-lg text-on-surface font-semibold tracking-tight">
-              Lista de Compras Semanal
+    <div className="p-4 sm:p-6 flex flex-col gap-5 max-w-5xl mx-auto w-full pb-28 md:pb-14 animate-in fade-in duration-150">
+      {/* Clean Human Header + Visual Progress */}
+      <section className="bg-surface-container-lowest rounded-2xl border border-surface-container/80 shadow-xs p-4 sm:p-6 flex flex-col gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+          <div className="min-w-0">
+            <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight text-on-surface leading-tight">
+              Lista de Compras
             </h1>
-            <span className="font-label-md text-label-md px-space-xs py-0.5 bg-surface-container-high text-on-surface-variant rounded font-medium tabular-nums">
-              {weekRange.weekStart} · {weekRange.weekEnd}
-            </span>
-            <span className="font-code-data text-code-data text-on-surface-variant">
-              ({planItemsCount} del menú · {manualItemsCount} manuales)
-            </span>
+            <p className="text-sm text-on-surface-variant mt-1 capitalize">
+              {naturalWeekLabel}
+            </p>
           </div>
-          <p className="font-body-md text-body-md text-on-surface-variant mt-0.5">
-            Cantidades netas consolidadas matemáticamente a partir de las recetas del menú semanal.
-          </p>
-        </div>
 
-        <div className="flex items-center gap-space-sm shrink-0 flex-wrap">
-          <button
-            onClick={handleSyncMenu}
-            disabled={isSyncing}
-            className="flex items-center gap-space-xs px-space-md h-9 bg-surface-container-low hover:bg-surface-container text-on-surface font-label-md text-label-md rounded-lg transition-colors shadow-xs border border-surface-container/60 cursor-pointer disabled:opacity-60"
-            type="button"
-          >
-            <span className={`material-symbols-outlined text-base text-primary ${isSyncing ? 'animate-spin' : ''}`}>
-              sync
-            </span>
-            <span>{isSyncing ? 'Sincronizando...' : 'Sincronizar con Menú'}</span>
-          </button>
-          <button
-            onClick={handleOpenAddModal}
-            className="flex items-center gap-space-xs px-space-md h-9 bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md rounded-lg transition-colors shadow-xs cursor-pointer font-medium"
-            type="button"
-          >
-            <span className="material-symbols-outlined text-base">add</span>
-            <span>Añadir Insumo</span>
-          </button>
-        </div>
-      </div>
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <button
+              type="button"
+              onClick={handleSyncMenu}
+              disabled={isSyncing}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-sm font-medium transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+            >
+              <span
+                className={`material-symbols-outlined text-[18px] ${isSyncing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              >
+                sync
+              </span>
+              <span>{isSyncing ? 'Sincronizando...' : 'Sincronizar menú'}</span>
+            </button>
 
-      {/* Bento KPI Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-space-md">
-        <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider font-semibold">
-              Total Insumos
-            </span>
-            <span className="material-symbols-outlined text-lg text-secondary">inventory_2</span>
-          </div>
-          <div className="my-space-xs flex items-baseline gap-space-xs">
-            <span className="font-metric-xl text-metric-xl text-on-surface tabular-nums">{totalCount}</span>
-            <span className="font-label-md text-label-md text-on-surface-variant font-medium">artículos</span>
-          </div>
-          <div className="flex items-center gap-space-xs font-code-data text-code-data text-on-surface-variant">
-            <span className="w-2 h-2 rounded-full bg-tertiary" />
-            <span>Distribuidos en 5 departamentos</span>
+            <button
+              type="button"
+              onClick={clearCompletedGroceries}
+              disabled={completedCount === 0}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface text-sm font-medium border border-surface-container transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+            >
+              <span className="material-symbols-outlined text-[18px] text-on-surface-variant" aria-hidden="true">
+                cleaning_services
+              </span>
+              <span>Limpiar marcados</span>
+            </button>
+
+            {totalCount > 0 && (
+              <button
+                type="button"
+                onClick={handleShare}
+                className="inline-flex items-center justify-center min-h-[40px] min-w-[40px] px-2.5 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface-variant hover:text-on-surface border border-surface-container transition-colors cursor-pointer shrink-0"
+                title="Copiar lista"
+                aria-label="Copiar lista al portapapeles"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  content_copy
+                </span>
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider font-semibold">
-              Comprados
+        {/* Progress Bar */}
+        <div className="flex flex-col gap-2 pt-1">
+          <div className="flex items-center justify-between gap-2 text-sm">
+            <span className="font-medium text-on-surface tabular-nums">
+              {totalCount === 0
+                ? '0 de 0 productos completados'
+                : `${completedCount} de ${totalCount} ${totalCount === 1 ? 'producto completado' : 'productos completados'}`}
             </span>
-            <span className="font-label-sm text-label-sm bg-primary-fixed text-on-primary-fixed px-space-xs py-0.5 rounded font-semibold tabular-nums">
+            <span className="text-xs font-semibold text-primary tabular-nums">
               {completionPercentage}%
             </span>
           </div>
-          <div className="my-space-xs flex items-baseline gap-space-xs">
-            <span className="font-metric-xl text-metric-xl text-primary tabular-nums">{completedCount}</span>
-            <span className="font-label-md text-label-md text-on-surface-variant font-medium">
-              de {totalCount} listos
-            </span>
-          </div>
-          <div className="w-full bg-surface-container-high h-1.5 rounded-full overflow-hidden">
+          <div
+            className="w-full h-2.5 rounded-full bg-surface-container-high overflow-hidden"
+            role="progressbar"
+            aria-valuenow={completionPercentage}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label="Progreso de compra"
+          >
             <div
-              className="bg-primary h-full rounded-full transition-all duration-300"
+              className="h-full rounded-full bg-primary transition-all duration-300"
               style={{ width: `${completionPercentage}%` }}
             />
           </div>
         </div>
+      </section>
 
-        <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider font-semibold">
-              Pendientes
-            </span>
-            <span className="material-symbols-outlined text-lg text-outline">pending_actions</span>
-          </div>
-          <div className="my-space-xs flex items-baseline gap-space-xs">
-            <span className="font-metric-xl text-metric-xl text-on-surface tabular-nums">{pendingCount}</span>
-            <span className="font-label-md text-label-md text-on-surface-variant font-medium">por adquirir</span>
-          </div>
-          <div className="flex items-center gap-space-xs font-code-data text-code-data text-on-surface-variant">
-            <span>
-              {pendingCount === 0
-                ? 'Lista semanal completada'
-                : `${pendingCount} insumos pendientes en tu despensa`}
-            </span>
-          </div>
-        </div>
-
-        <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider font-semibold">
-              Origen del Listado
-            </span>
-            <span className="material-symbols-outlined text-lg text-primary">sync_alt</span>
-          </div>
-          <div className="my-space-xs flex items-baseline gap-space-xs">
-            <span className="font-metric-xl text-metric-xl text-on-surface tabular-nums">{planItemsCount}</span>
-            <span className="font-label-md text-label-md text-on-surface-variant font-medium">del menú semanal</span>
-          </div>
-          <div className="flex items-center justify-between font-code-data text-code-data text-on-surface-variant text-[11px] tabular-nums">
-            <span>Manuales: {manualItemsCount}</span>
-            <span className="text-primary font-medium">Semana {weekRange.weekNumber}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Filter and Search Bar */}
-      <div className="bg-surface-container-lowest p-space-sm rounded-xl shadow-xs border border-surface-container/50 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-space-sm">
-        {/* Status Tabs */}
-        <div className="flex items-center bg-surface-container-low p-1 rounded-lg gap-1 shrink-0">
-          <button
-            onClick={() => setActiveFilter('all')}
-            className={`px-space-md py-1.5 rounded-md font-label-md text-label-md transition-all ${
-              activeFilter === 'all'
-                ? 'font-semibold bg-surface-container-lowest text-on-surface shadow-xs'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-            type="button"
-          >
-            Todos <span className="ml-1 text-on-surface-variant font-normal tabular-nums">{totalCount}</span>
-          </button>
-          <button
-            onClick={() => setActiveFilter('pending')}
-            className={`px-space-md py-1.5 rounded-md font-label-md text-label-md transition-all ${
-              activeFilter === 'pending'
-                ? 'font-semibold bg-surface-container-lowest text-on-surface shadow-xs'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-            type="button"
-          >
-            Pendientes{' '}
-            <span className="ml-1 px-1.5 py-0.2 bg-surface-container-highest text-on-surface rounded-full text-[10px] tabular-nums">
-              {pendingCount}
-            </span>
-          </button>
-          <button
-            onClick={() => setActiveFilter('completed')}
-            className={`px-space-md py-1.5 rounded-md font-label-md text-label-md transition-all ${
-              activeFilter === 'completed'
-                ? 'font-semibold bg-surface-container-lowest text-on-surface shadow-xs'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-            type="button"
-          >
-            Comprados{' '}
-            <span className="ml-1 text-on-surface-variant font-normal tabular-nums">{completedCount}</span>
-          </button>
-        </div>
-
-        {/* Search & Department Dropdown */}
-        <div className="flex items-center gap-space-sm flex-1 max-w-xl">
-          <div className="relative flex-1">
-            <span className="material-symbols-outlined absolute left-space-sm top-2 text-lg text-outline">
-              search
+      {/* One-Tap Quick Add Bar */}
+      <section className="bg-surface-container-lowest rounded-2xl border border-surface-container/80 shadow-xs p-3.5 sm:p-4 flex flex-col gap-3">
+        <form onSubmit={handleQuickAddSubmit} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <div className="relative flex-1 min-w-0">
+            <span
+              className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-[20px] text-outline pointer-events-none"
+              aria-hidden="true"
+            >
+              add_shopping_cart
             </span>
             <input
+              ref={quickInputRef}
               type="text"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              placeholder="Buscar por ingrediente (ej. Pollo, Aguacate)..."
-              className="w-full h-9 pl-9 pr-space-sm bg-surface-container-low text-on-surface font-body-md text-body-md rounded-lg focus:outline-none focus:bg-surface-container-lowest border border-surface-container/40 transition-colors"
+              value={quickName}
+              onChange={e => setQuickName(e.target.value)}
+              placeholder="Añadir producto (ej. Pechuga de pollo, Fresas...)"
+              aria-label="Nombre del producto"
+              className="w-full h-11 pl-11 pr-3.5 rounded-xl bg-surface-container-low text-on-surface text-sm placeholder:text-on-surface-variant/70 border border-surface-container focus:outline-none focus:bg-surface-container-lowest focus:border-primary transition-colors"
             />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant/60 hover:text-on-surface"
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center h-11 rounded-xl bg-surface-container-low border border-surface-container overflow-hidden focus-within:border-primary focus-within:bg-surface-container-lowest transition-colors flex-1 sm:flex-initial">
+              <input
+                type="number"
+                inputMode="decimal"
+                step="any"
+                min="0"
+                value={quickQuantity}
+                onChange={e => setQuickQuantity(e.target.value)}
+                placeholder="Cant."
+                aria-label="Cantidad opcional"
+                className="w-20 sm:w-20 h-full px-3 bg-transparent text-on-surface text-sm tabular-nums placeholder:text-on-surface-variant/70 focus:outline-none"
+              />
+              <div className="h-5 w-px bg-outline-variant/50 shrink-0" />
+              <select
+                value={quickUnit}
+                onChange={e =>
+                  setQuickUnit(e.target.value as 'und' | 'g' | 'ml' | 'kg' | 'paq')
+                }
+                aria-label="Unidad"
+                className="h-full px-2.5 bg-transparent text-on-surface text-sm font-medium focus:outline-none cursor-pointer"
               >
-                <span className="material-symbols-outlined text-sm">close</span>
-              </button>
-            )}
-          </div>
+                <option value="und">und</option>
+                <option value="g">g</option>
+                <option value="ml">ml</option>
+                <option value="kg">kg</option>
+                <option value="paq">paq</option>
+              </select>
+            </div>
 
-          <div className="relative shrink-0">
-            <select
-              value={selectedDepartment}
-              onChange={e => setSelectedDepartment(e.target.value)}
-              className="h-9 px-space-md pr-8 bg-surface-container-low text-on-surface font-label-md text-label-md rounded-lg appearance-none cursor-pointer focus:outline-none border border-surface-container/40"
+            <button
+              type="submit"
+              aria-label="Añadir producto a la lista"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-4 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-sm font-semibold transition-colors cursor-pointer shrink-0 active:scale-[0.98]"
             >
-              <option value="all">Todos los departamentos</option>
-              <option value="carnes">Carnes y Pescados</option>
-              <option value="huevos">Huevos y Lácteos</option>
-              <option value="verduras">Verduras y Frutas</option>
-              <option value="carbohidratos">Carbohidratos y Cereales</option>
-              <option value="grasas">Grasas y Suplementos</option>
-            </select>
-            <span className="material-symbols-outlined absolute right-2.5 top-2.5 text-base text-outline pointer-events-none">
-              unfold_more
-            </span>
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                add
+              </span>
+              <span className="hidden sm:inline">Añadir</span>
+            </button>
           </div>
-        </div>
-      </div>
+        </form>
 
-      {/* Grouped Department Sections */}
-      <div className="flex flex-col gap-space-lg">
-        {departmentsList.map(dept => {
-          const deptItems = filteredGroceries.filter(i => i.department === dept);
-          if (deptItems.length === 0 && selectedDepartment !== 'all') return null;
-
-          const meta = departmentMeta[dept];
-
-          return (
-            <div key={dept} className="flex flex-col gap-space-xs">
-              <div className="flex items-center justify-between px-space-xs py-space-xs">
-                <div className="flex items-center gap-space-sm">
-                  <span className="material-symbols-outlined text-primary text-xl">{meta.icon}</span>
-                  <h2 className="font-headline-sm text-headline-sm text-on-surface font-semibold tracking-tight">
-                    {meta.title}
-                  </h2>
-                  <span className="font-label-sm text-label-sm text-on-surface-variant bg-surface-container-high px-space-xs py-0.5 rounded-full font-medium">
-                    {deptItems.length} insumos
-                  </span>
-                </div>
-                <span className="font-code-data text-code-data text-on-surface-variant hidden sm:inline">
-                  {meta.subtitle}
+        {/* Tactile Category Chips */}
+        <div
+          className="flex items-center gap-2 overflow-x-auto pb-0.5"
+          role="group"
+          aria-label="Categoría del producto"
+        >
+          {SUPERMARKET_AISLES.map(aisle => {
+            const isSelected = quickAisle === aisle.id;
+            return (
+              <button
+                key={aisle.id}
+                type="button"
+                onClick={() => setQuickAisle(aisle.id)}
+                aria-pressed={isSelected}
+                className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  isSelected
+                    ? 'bg-primary-fixed text-on-primary-fixed border border-primary/25 font-semibold'
+                    : 'bg-surface-container-low text-on-surface-variant hover:text-on-surface hover:bg-surface-container border border-transparent'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  {aisle.icon}
                 </span>
-              </div>
+                <span>{aisle.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
-              <div className="bg-surface-container-lowest rounded-xl shadow-xs border border-surface-container/50 overflow-hidden flex flex-col divide-y divide-surface-container/40">
-                {deptItems.length === 0 ? (
-                  <div className="p-space-md text-center text-on-surface-variant font-label-md text-label-md">
-                    No hay insumos pendientes en este departamento.
-                  </div>
-                ) : (
-                  deptItems.map(item => {
-                    const isCompleted = item.status === 'completed';
-                    return (
-                      <div
-                        key={item.id}
-                        className={`flex items-center justify-between p-space-md hover:bg-surface-container-low/60 transition-colors group ${
-                          isCompleted ? 'opacity-75' : ''
-                        }`}
-                      >
-                        <div className="flex items-center gap-space-md min-w-0 flex-1">
-                          <input
-                            type="checkbox"
-                            checked={isCompleted}
-                            onChange={() => toggleGroceryStatus(item.id)}
-                            className="w-5 h-5 rounded cursor-pointer accent-primary shrink-0"
-                          />
-                          <div className="flex flex-col min-w-0">
-                            <div className="flex items-center gap-space-sm flex-wrap">
-                              <span
-                                className={`font-body-lg text-body-lg truncate font-medium ${
-                                  isCompleted
-                                    ? 'line-through text-on-surface-variant'
-                                    : 'text-on-surface'
-                                }`}
-                              >
-                                {item.name}
-                              </span>
-                              <span
-                                className={`px-space-xs py-0.5 font-code-data text-code-data font-bold rounded ${
-                                  isCompleted
-                                    ? 'bg-surface-container-high text-on-surface-variant'
-                                    : 'bg-primary-fixed text-on-primary-fixed'
-                                }`}
-                              >
-                                {item.quantity} {item.unit}
-                              </span>
+      {/* Search bar (shown only when list has enough items to benefit from quick lookup) */}
+      {totalCount > 5 && (
+        <div className="relative">
+          <span
+            className="material-symbols-outlined absolute left-3.5 top-1/2 -translate-y-1/2 text-[18px] text-outline pointer-events-none"
+            aria-hidden="true"
+          >
+            search
+          </span>
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            placeholder="Buscar en tu lista..."
+            aria-label="Buscar producto en tu lista"
+            className="w-full h-10 pl-10 pr-9 rounded-xl bg-surface-container-lowest text-on-surface text-sm border border-surface-container/80 focus:outline-none focus:border-primary transition-colors"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Limpiar búsqueda"
+              className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg text-on-surface-variant hover:text-on-surface cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[18px]">close</span>
+            </button>
+          )}
+        </div>
+      )}
 
-                              {/* Origin and State Badges */}
-                              {item.origin === 'manual' ? (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-code-data font-semibold bg-tertiary-fixed text-on-tertiary-fixed">
-                                  Manual
-                                </span>
-                              ) : (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-code-data font-medium bg-surface-container-high text-on-surface-variant">
-                                  Menú Semanal
-                                </span>
-                              )}
-
-                              {item.preparationState && (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-code-data bg-surface-container text-on-surface-variant uppercase">
-                                  {item.preparationState}
-                                </span>
-                              )}
-                            </div>
-
-                            {/* Details, Origin, Warnings & Notes */}
-                            <div className="flex flex-col gap-1 mt-1 text-on-surface-variant">
-                              {(item.recipeSource || item.nutritionInfo || item.notes) && (
-                                <div className="flex items-center gap-space-sm text-on-surface-variant flex-wrap text-xs">
-                                  {item.recipeSource && (
-                                    <span className="font-code-data text-code-data flex items-center gap-1 bg-surface-container-low px-1.5 py-0.5 rounded border border-surface-container/40">
-                                      <span className="material-symbols-outlined text-xs text-primary">
-                                        {isCompleted ? 'done' : 'calculate'}
-                                      </span>
-                                      <span>{item.recipeSource}</span>
-                                    </span>
-                                  )}
-                                  {item.nutritionInfo && (
-                                    <span className="font-code-data text-code-data text-secondary">
-                                      {item.nutritionInfo}
-                                    </span>
-                                  )}
-                                  {item.notes && (
-                                    <span className="font-code-data text-code-data text-on-surface-variant/80 flex items-center gap-1">
-                                      <span className="material-symbols-outlined text-xs">edit_note</span>
-                                      <span>{item.notes}</span>
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-
-                              {item.warning && (
-                                <div className="flex items-center gap-1 text-[11px] font-code-data text-amber-700 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20 max-w-fit">
-                                  <span className="material-symbols-outlined text-xs text-amber-600">info</span>
-                                  <span>{item.warning}</span>
-                                </div>
-                              )}
-
-                              {item.isCustomized && (
-                                <div className="flex items-center gap-1 text-[11px] font-code-data text-primary bg-primary-fixed/20 px-2 py-0.5 rounded border border-primary/30 max-w-fit flex-wrap">
-                                  <span className="material-symbols-outlined text-xs">tune</span>
-                                  <span>
-                                    Cantidad ajustada por ti{' '}
-                                    {item.calculatedQuantity !== undefined
-                                      ? `(Menú calculó: ${item.calculatedQuantity} ${item.unit})`
-                                      : ''}
-                                  </span>
-                                  {item.calculatedQuantity !== undefined && !isCompleted && (
-                                    <button
-                                      type="button"
-                                      onClick={() => resetGroceryToPlan(item.id)}
-                                      className="underline hover:text-primary font-semibold ml-1 cursor-pointer"
-                                      title="Restablecer a la cantidad calculada por el menú"
-                                    >
-                                      Restablecer al menú
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-space-xs opacity-90 group-hover:opacity-100 transition-opacity">
-                          {!isCompleted && (
-                            <button
-                              onClick={() => setSubstitutingGrocery(item)}
-                              className="px-space-xs py-1 text-on-surface-variant hover:text-primary hover:bg-surface-container rounded font-label-sm text-label-sm flex items-center gap-1 transition-colors cursor-pointer"
-                              title="Sustituir ingrediente"
-                              type="button"
-                            >
-                              <span className="material-symbols-outlined text-base">swap_horiz</span>
-                              <span className="hidden sm:inline">Sustituir</span>
-                            </button>
-                          )}
-                          <button
-                            onClick={() => handleOpenEditModal(item)}
-                            className="p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container rounded transition-colors cursor-pointer"
-                            title="Editar cantidad"
-                            type="button"
-                          >
-                            <span className="material-symbols-outlined text-base">edit</span>
-                          </button>
-                          <button
-                            onClick={() => deleteGrocery(item.id)}
-                            className="p-1.5 text-on-surface-variant hover:text-error hover:bg-surface-container rounded transition-colors cursor-pointer"
-                            title="Eliminar"
-                            type="button"
-                          >
-                            <span className="material-symbols-outlined text-base">delete</span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Floating Bottom Command Toolbar */}
-      <div className="fixed bottom-20 md:bottom-4 left-4 right-4 md:left-72 lg:left-80 md:right-6 z-30">
-        <div className="bg-surface-container-lowest/95 backdrop-blur-md rounded-xl p-space-xs shadow-xl border border-surface-container/60 flex flex-wrap items-center justify-between gap-space-sm max-w-4xl mx-auto">
-          <div className="flex items-center gap-space-xs pl-space-xs">
-            <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-primary-fixed text-on-primary-fixed">
-              <span className="material-symbols-outlined text-base">shopping_cart_checkout</span>
+      {/* Empty State when list has 0 items */}
+      {totalCount === 0 ? (
+        <section className="bg-surface-container-lowest rounded-2xl border border-surface-container/80 shadow-xs px-6 py-12 sm:py-14 flex flex-col items-center text-center gap-4">
+          <div className="w-16 h-16 rounded-2xl bg-primary-fixed/50 text-primary flex items-center justify-center">
+            <span className="material-symbols-outlined text-[34px]" aria-hidden="true">
+              shopping_basket
             </span>
-            <div className="flex flex-col">
-              <span className="font-label-md text-label-md text-on-surface font-semibold">
-                {completedCount} de {totalCount} en el carrito
-              </span>
-              <span className="font-code-data text-code-data text-on-surface-variant">
-                Menú Semanal · {planItemsCount} sincronizados
-              </span>
-            </div>
           </div>
-
-          <div className="flex items-center gap-space-xs flex-wrap">
+          <div className="max-w-md flex flex-col gap-1.5">
+            <h2 className="text-lg sm:text-xl font-semibold text-on-surface tracking-tight">
+              Tu lista está vacía por ahora
+            </h2>
+            <p className="text-sm text-on-surface-variant leading-relaxed">
+              Trae automáticamente los ingredientes de tu menú semanal o añade tu primer producto en la barra superior.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 mt-1 w-full sm:w-auto">
             <button
-              onClick={clearCompletedGroceries}
-              className="flex items-center gap-1 px-space-sm py-1.5 bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md text-label-md rounded-lg transition-colors cursor-pointer"
               type="button"
-            >
-              <span className="material-symbols-outlined text-base text-outline">playlist_remove</span>
-              <span>Limpiar comprados</span>
-            </button>
-            <button
-              onClick={handleExportPDF}
-              className="flex items-center gap-1 px-space-sm py-1.5 bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md text-label-md rounded-lg transition-colors cursor-pointer"
-              type="button"
-            >
-              <span className="material-symbols-outlined text-base text-outline">picture_as_pdf</span>
-              <span>Exportar PDF</span>
-            </button>
-            <button
-              onClick={handleShare}
-              className="flex items-center gap-1 px-space-sm py-1.5 bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md text-label-md rounded-lg transition-colors cursor-pointer"
-              type="button"
-            >
-              <span className="material-symbols-outlined text-base text-outline">share</span>
-              <span>Compartir</span>
-            </button>
-            <button
               onClick={handleSyncMenu}
               disabled={isSyncing}
-              className="flex items-center gap-1 px-space-md py-1.5 bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md rounded-lg transition-colors shadow-xs cursor-pointer font-medium disabled:opacity-60"
-              type="button"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-sm font-medium transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
             >
-              <span className={`material-symbols-outlined text-base ${isSyncing ? 'animate-spin' : ''}`}>
-                auto_fix_high
+              <span
+                className={`material-symbols-outlined text-[18px] ${isSyncing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              >
+                sync
               </span>
-              <span>{isSyncing ? 'Sincronizando...' : 'Regenerar desde Menú'}</span>
+              <span>{isSyncing ? 'Sincronizando...' : 'Sincronizar menú semanal'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => quickInputRef.current?.focus()}
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface text-sm font-medium border border-surface-container transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <span className="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">
+                add
+              </span>
+              <span>Añadir primer producto</span>
             </button>
           </div>
-        </div>
-      </div>
+        </section>
+      ) : (
+        <>
+          {/* Completion Banner when all items are in the cart */}
+          {pendingCount === 0 && !normalizedQuery && (
+            <div className="bg-primary-fixed/35 border border-primary/20 rounded-2xl p-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-primary text-on-primary flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+                    task_alt
+                  </span>
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-on-surface">
+                    ¡Compra completada!
+                  </p>
+                  <p className="text-xs text-on-surface-variant">
+                    Ya tienes todos los productos de esta semana en el carrito.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={clearCompletedGroceries}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-surface-container-lowest hover:bg-surface-container text-on-surface text-xs font-semibold border border-surface-container transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Limpiar marcados
+              </button>
+            </div>
+          )}
+
+          {/* No search matches */}
+          {normalizedQuery && visiblePendingItems.length === 0 && visibleCompletedItems.length === 0 && (
+            <div className="bg-surface-container-lowest rounded-2xl border border-surface-container/80 p-8 text-center flex flex-col items-center gap-2">
+              <span className="material-symbols-outlined text-[28px] text-outline" aria-hidden="true">
+                search_off
+              </span>
+              <p className="text-sm font-medium text-on-surface">
+                No encontramos "{searchQuery}" en tu lista
+              </p>
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="text-xs font-semibold text-primary hover:underline cursor-pointer mt-1"
+              >
+                Ver todos los productos
+              </button>
+            </div>
+          )}
+
+          {/* Pending Aisles (Supermarket Mode) */}
+          {aisleGroups.length > 0 && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+              {aisleGroups.map(group => (
+                <section key={group.id} className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between px-1">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="material-symbols-outlined text-[19px] text-primary shrink-0"
+                        aria-hidden="true"
+                      >
+                        {group.icon}
+                      </span>
+                      <h2 className="text-sm font-semibold text-on-surface tracking-tight truncate">
+                        {group.label}
+                      </h2>
+                    </div>
+                    <span className="text-xs font-medium text-on-surface-variant tabular-nums shrink-0">
+                      {group.items.length} {group.items.length === 1 ? 'producto' : 'productos'}
+                    </span>
+                  </div>
+
+                  <ul className="bg-surface-container-lowest rounded-2xl border border-surface-container/80 shadow-xs overflow-hidden divide-y divide-surface-container/50">
+                    {group.items.map(item => (
+                      <li
+                        key={item.id}
+                        className="min-h-12 flex items-center justify-between gap-2 px-3 py-2.5 hover:bg-surface-container-low/60 transition-colors group"
+                      >
+                        {/* Tap area for toggling item */}
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={false}
+                            aria-label={`Marcar ${item.name} como comprado`}
+                            onClick={() => toggleGroceryStatus(item.id)}
+                            className="min-w-[44px] min-h-[44px] -ml-1.5 flex items-center justify-center rounded-xl cursor-pointer shrink-0 active:scale-95 transition-transform"
+                          >
+                            <span className="w-6 h-6 rounded-lg border-2 border-outline/60 bg-surface-container-lowest group-hover:border-primary flex items-center justify-center transition-colors" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleGroceryStatus(item.id)}
+                            className="flex flex-col items-start text-left min-w-0 flex-1 py-1 cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2 flex-wrap w-full">
+                              <span className="text-[15px] font-medium text-on-surface leading-snug break-words">
+                                {item.name}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2 flex-wrap mt-0.5 text-[11px] text-on-surface-variant">
+                              <span className="font-medium">
+                                {item.origin === 'manual' ? 'Manual' : 'Menú'}
+                              </span>
+                              {item.notes && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="truncate max-w-[200px]">{item.notes}</span>
+                                </>
+                              )}
+                              {item.warning && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-amber-700 font-medium">{item.warning}</span>
+                                </>
+                              )}
+                            </div>
+                          </button>
+                        </div>
+
+                        {/* Quantity highlight + quick row actions */}
+                        <div className="flex items-center gap-1 shrink-0">
+                          {item.isCustomized && item.calculatedQuantity !== undefined && (
+                            <button
+                              type="button"
+                              onClick={() => resetGroceryToPlan(item.id)}
+                              title="Volver a la cantidad original del menú"
+                              className="hidden sm:inline-flex items-center px-2 py-1 rounded-lg text-[11px] font-medium text-primary hover:bg-primary-fixed/30 transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              Restaurar
+                            </button>
+                          )}
+
+                          <span className="px-2.5 py-1 rounded-lg bg-primary-fixed/60 text-on-primary-fixed text-xs font-semibold tabular-nums whitespace-nowrap">
+                            {formatQuantityDisplay(item.quantity, item.unit)}
+                          </span>
+
+                          <div className="flex items-center">
+                            <button
+                              type="button"
+                              onClick={() => setSubstitutingGrocery(item)}
+                              title="Sustituir producto"
+                              aria-label={`Sustituir ${item.name}`}
+                              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-on-surface-variant/80 hover:text-primary hover:bg-surface-container transition-colors cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                                swap_horiz
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditModal(item)}
+                              title="Editar producto"
+                              aria-label={`Editar ${item.name}`}
+                              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-on-surface-variant/80 hover:text-on-surface hover:bg-surface-container transition-colors cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                                edit
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteGrocery(item.id)}
+                              title="Eliminar producto"
+                              aria-label={`Eliminar ${item.name}`}
+                              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-on-surface-variant/80 hover:text-error hover:bg-error-container/40 transition-colors cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                                delete_outline
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          )}
+
+          {/* Collapsible Bottom Block: "En el carrito (X)" */}
+          {visibleCompletedItems.length > 0 && (
+            <section className="bg-surface-container-low/80 rounded-2xl border border-surface-container/80 overflow-hidden mt-1">
+              <div className="flex items-center justify-between px-4 py-3">
+                <button
+                  type="button"
+                  onClick={() => setIsCartExpanded(prev => !prev)}
+                  aria-expanded={isCartExpanded}
+                  className="flex items-center gap-2 text-left min-h-[36px] cursor-pointer flex-1"
+                >
+                  <span
+                    className="material-symbols-outlined text-[19px] text-primary"
+                    aria-hidden="true"
+                  >
+                    shopping_cart
+                  </span>
+                  <span className="text-sm font-semibold text-on-surface tabular-nums">
+                    En el carrito ({visibleCompletedItems.length})
+                  </span>
+                  <span
+                    className="material-symbols-outlined text-[20px] text-on-surface-variant ml-auto"
+                    aria-hidden="true"
+                  >
+                    {isCartExpanded ? 'expand_less' : 'expand_more'}
+                  </span>
+                </button>
+              </div>
+
+              {isCartExpanded && (
+                <ul className="divide-y divide-surface-container/60 border-t border-surface-container/70 bg-surface-container-lowest/60">
+                  {visibleCompletedItems.map(item => (
+                    <li
+                      key={item.id}
+                      className="min-h-12 flex items-center justify-between gap-2 px-3 py-2 opacity-75 hover:opacity-95 transition-opacity"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={true}
+                          aria-label={`Desmarcar ${item.name}`}
+                          onClick={() => toggleGroceryStatus(item.id)}
+                          className="min-w-[44px] min-h-[44px] -ml-1.5 flex items-center justify-center rounded-xl cursor-pointer shrink-0 active:scale-95 transition-transform"
+                        >
+                          <span className="w-6 h-6 rounded-lg bg-primary text-on-primary flex items-center justify-center">
+                            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                              check
+                            </span>
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => toggleGroceryStatus(item.id)}
+                          className="flex flex-col items-start text-left min-w-0 flex-1 py-1 cursor-pointer"
+                        >
+                          <span className="text-[15px] font-medium text-on-surface-variant line-through decoration-outline/60 leading-snug break-words">
+                            {item.name}
+                          </span>
+                          <span className="text-[11px] text-on-surface-variant/75">
+                            {item.origin === 'manual' ? 'Manual' : 'Menú'}
+                          </span>
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="px-2.5 py-1 rounded-lg bg-surface-container text-on-surface-variant text-xs font-medium tabular-nums whitespace-nowrap">
+                          {formatQuantityDisplay(item.quantity, item.unit)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => deleteGrocery(item.id)}
+                          title="Eliminar producto"
+                          aria-label={`Eliminar ${item.name}`}
+                          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-on-surface-variant/70 hover:text-error hover:bg-error-container/40 transition-colors cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                            delete_outline
+                          </span>
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+        </>
+      )}
 
       {/* Edit / Add Modal */}
       <EditGroceryModal
@@ -662,6 +825,7 @@ export const ShoppingListView: React.FC = () => {
         initialItem={editingItem}
       />
 
+      {/* Substitution Modal */}
       <FoodSubstitutionModal
         isOpen={Boolean(substitutingGrocery)}
         onClose={() => setSubstitutingGrocery(null)}
