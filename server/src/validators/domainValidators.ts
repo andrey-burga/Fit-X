@@ -515,12 +515,71 @@ export function validateMealPlanPayload(payload: Record<string, unknown>): void 
           throw new DomainValidationError('INVALID_MEAL_PLAN', `Slot '${momentKey}' on '${dateKey}' must be an object.`);
         }
         const slot = rawSlot as Record<string, unknown>;
-        if (!isNonEmptyString(slot.recipeId, 128) || !isNonEmptyString(slot.recipeName, 200)) {
-          throw new DomainValidationError('INVALID_MEAL_PLAN', `Slot '${momentKey}' requires recipeId and recipeName.`);
-        }
-        const servings = coerceLocaleFiniteNumber(slot.servings ?? 1);
-        if (servings === undefined || servings <= 0 || servings > 20) {
-          throw new DomainValidationError('INVALID_MEAL_PLAN', `Slot '${momentKey}' servings must be in (0, 20].`);
+        if (slot.items !== undefined) {
+          if (!Array.isArray(slot.items) || slot.items.length === 0 || slot.items.length > 30) {
+            throw new DomainValidationError(
+              'INVALID_MEAL_PLAN',
+              `Slot '${momentKey}' items must be a non-empty array with at most 30 entries.`
+            );
+          }
+          for (const rawItem of slot.items) {
+            if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+              throw new DomainValidationError('INVALID_MEAL_PLAN', `Each item in '${momentKey}' must be an object.`);
+            }
+            const item = rawItem as Record<string, unknown>;
+            if (!isNonEmptyString(item.id, 128)) {
+              throw new DomainValidationError('INVALID_MEAL_PLAN', `Each item in '${momentKey}' requires a valid id.`);
+            }
+            if (item.kind === 'recipe') {
+              if (!isNonEmptyString(item.recipeId, 128)) {
+                throw new DomainValidationError('INVALID_MEAL_PLAN', `Recipe item in '${momentKey}' requires recipeId.`);
+              }
+              const portions = coerceLocaleFiniteNumber(item.portions ?? 1);
+              if (portions === undefined || portions <= 0 || portions > 20) {
+                throw new DomainValidationError('INVALID_MEAL_PLAN', `Recipe portions in '${momentKey}' must be in (0, 20].`);
+              }
+              if (item.recipeName !== undefined && (typeof item.recipeName !== 'string' || item.recipeName.length > 200)) {
+                throw new DomainValidationError('INVALID_MEAL_PLAN', `Recipe name in '${momentKey}' is too long.`);
+              }
+            } else if (item.kind === 'food') {
+              if (!isNonEmptyString(item.foodId, 128) || !isNonEmptyString(item.foodName, 200)) {
+                throw new DomainValidationError('INVALID_MEAL_PLAN', `Food item in '${momentKey}' requires foodId and foodName.`);
+              }
+              const grams = coerceLocaleFiniteNumber(item.grams);
+              const calories = coerceLocaleFiniteNumber(item.calories);
+              const proteinG = coerceLocaleFiniteNumber(item.proteinG);
+              const carbsG = coerceLocaleFiniteNumber(item.carbsG);
+              const fatsG = coerceLocaleFiniteNumber(item.fatsG);
+              if (
+                grams === undefined || grams <= 0 || grams > 20000 ||
+                calories === undefined || calories < 0 || calories > 50000 ||
+                proteinG === undefined || proteinG < 0 || proteinG > 5000 ||
+                carbsG === undefined || carbsG < 0 || carbsG > 5000 ||
+                fatsG === undefined || fatsG < 0 || fatsG > 5000
+              ) {
+                throw new DomainValidationError('INVALID_MEAL_PLAN', `Food item macros/grams out of valid bounds in '${momentKey}'.`);
+              }
+            } else {
+              throw new DomainValidationError('INVALID_MEAL_PLAN', `Item kind in '${momentKey}' must be 'recipe' or 'food'.`);
+            }
+          }
+          if (slot.recipeName !== undefined && (typeof slot.recipeName !== 'string' || slot.recipeName.length > 400)) {
+            throw new DomainValidationError('INVALID_MEAL_PLAN', `Slot '${momentKey}' summary name is too long.`);
+          }
+          if (slot.servings !== undefined) {
+            const servings = coerceLocaleFiniteNumber(slot.servings);
+            if (servings === undefined || servings <= 0 || servings > 20) {
+              throw new DomainValidationError('INVALID_MEAL_PLAN', `Slot '${momentKey}' servings must be in (0, 20].`);
+            }
+          }
+        } else {
+          if (!isNonEmptyString(slot.recipeId, 128) || !isNonEmptyString(slot.recipeName, 200)) {
+            throw new DomainValidationError('INVALID_MEAL_PLAN', `Slot '${momentKey}' requires recipeId and recipeName.`);
+          }
+          const servings = coerceLocaleFiniteNumber(slot.servings ?? 1);
+          if (servings === undefined || servings <= 0 || servings > 20) {
+            throw new DomainValidationError('INVALID_MEAL_PLAN', `Slot '${momentKey}' servings must be in (0, 20].`);
+          }
         }
       }
     }

@@ -213,13 +213,30 @@ export const TEMPLATE_RECIPES: Recipe[] = buildTemplateRecipes();
 function buildSingleServingSlot(recipe: Recipe | undefined): WeeklyMealPlan['days'][string]['meals']['desayuno'] {
   if (!recipe) return undefined;
   const scale = 1 / Math.max(1, recipe.servings || 1);
+  const calories = Math.round((recipe.totalNutrients.calories || 0) * scale);
+  const protein = Math.round((recipe.totalNutrients.protein || 0) * scale * 10) / 10;
+  const carbs = Math.round((recipe.totalNutrients.carbs || 0) * scale * 10) / 10;
+  const fats = Math.round((recipe.totalNutrients.fats || 0) * scale * 10) / 10;
   return {
+    items: [
+      {
+        id: `tpl_${recipe.id}`,
+        kind: 'recipe',
+        recipeId: recipe.id,
+        recipeName: recipe.name,
+        portions: 1,
+        calories,
+        protein,
+        carbs,
+        fats,
+      },
+    ],
     recipeId: recipe.id,
     recipeName: recipe.name,
-    calories: Math.round((recipe.totalNutrients.calories || 0) * scale),
-    protein: Math.round((recipe.totalNutrients.protein || 0) * scale * 10) / 10,
-    carbs: Math.round((recipe.totalNutrients.carbs || 0) * scale * 10) / 10,
-    fats: Math.round((recipe.totalNutrients.fats || 0) * scale * 10) / 10,
+    calories,
+    protein,
+    carbs,
+    fats,
     servings: 1,
     imageUrl: recipe.imageUrl,
     prepTimeMinutes: recipe.prepTimeMinutes,

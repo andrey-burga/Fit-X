@@ -588,14 +588,57 @@ export function toCleanMealPlan(plan: WeeklyMealPlan): MealPlanRecord {
     const mappedMeals: MealPlanRecord['days'][string]['meals'] = {};
     for (const [momentKey, slot] of Object.entries(day.meals || {})) {
       if (!slot) continue;
+      const normalizedItems = Array.isArray(slot.items) && slot.items.length > 0
+        ? slot.items.map(item =>
+            item.kind === 'recipe'
+              ? {
+                  id: item.id,
+                  kind: 'recipe' as const,
+                  recipeId: item.recipeId,
+                  ...(item.recipeName ? { recipeName: item.recipeName } : {}),
+                  portions: item.portions > 0 ? item.portions : 1,
+                  ...(typeof item.calories === 'number' ? { calories: item.calories } : {}),
+                  ...(typeof item.protein === 'number' ? { protein: item.protein } : {}),
+                  ...(typeof item.carbs === 'number' ? { carbs: item.carbs } : {}),
+                  ...(typeof item.fats === 'number' ? { fats: item.fats } : {}),
+                }
+              : {
+                  id: item.id,
+                  kind: 'food' as const,
+                  foodId: item.foodId,
+                  foodName: item.foodName,
+                  grams: item.grams > 0 ? item.grams : 100,
+                  calories: item.calories || 0,
+                  proteinG: item.proteinG || 0,
+                  carbsG: item.carbsG || 0,
+                  fatsG: item.fatsG || 0,
+                }
+          )
+        : slot.recipeId
+          ? [
+              {
+                id: `legacy_${slot.recipeId}`,
+                kind: 'recipe' as const,
+                recipeId: slot.recipeId,
+                recipeName: slot.recipeName,
+                portions: slot.servings && slot.servings > 0 ? slot.servings : 1,
+                calories: slot.calories,
+                protein: slot.protein,
+                carbs: slot.carbs,
+                fats: slot.fats,
+              },
+            ]
+          : undefined;
+
       mappedMeals[momentKey as MealMoment] = {
-        recipeId: slot.recipeId,
+        ...(normalizedItems && normalizedItems.length > 0 ? { items: normalizedItems } : {}),
+        ...(slot.recipeId ? { recipeId: slot.recipeId } : {}),
         recipeName: slot.recipeName,
         calories: slot.calories,
         protein: slot.protein,
         carbs: slot.carbs,
         fat: slot.fats,
-        servings: slot.servings || 1,
+        servings: slot.servings && slot.servings > 0 ? slot.servings : 1,
         ...(slot.imageUrl && slot.imageUrl.startsWith('https://') ? { imageUrl: slot.imageUrl } : {}),
         ...(typeof slot.prepTimeMinutes === 'number' ? { prepTimeMinutes: slot.prepTimeMinutes } : {}),
         ...(Array.isArray(slot.ingredients) && slot.ingredients.length > 0
@@ -642,13 +685,91 @@ export function fromCleanMealPlan(
     for (const [momentKey, slot] of Object.entries(day.meals || {})) {
       if (!slot) continue;
       const s = slot as any;
-      const linkedRecipe = recipeMap.get(s.recipeId);
+      const linkedRecipe = s.recipeId ? recipeMap.get(s.recipeId) : undefined;
       const slotServings = s.servings || 1;
       const baseServings = linkedRecipe && linkedRecipe.servings > 0 ? linkedRecipe.servings : 1;
       const scale = slotServings / baseServings;
+
+      const adaptedItems =
+        Array.isArray(s.items) && s.items.length > 0
+          ? s.items.map((item: any, idx: number) => {
+              if (item?.kind === 'food') {
+                return {
+                  id: item.id || `food_${idx}_${item.foodId}`,
+                  kind: 'food' as const,
+                  foodId: String(item.foodId || ''),
+                  foodName: String(item.foodName || 'Alimento'),
+                  grams: Number(item.grams) > 0 ? Number(item.grams) : 100,
+                  calories: Number(item.calories) || 0,
+                  proteinG: Number(item.proteinG) || 0,
+                  carbsG: Number(item.carbsG) || 0,
+                  fatsG: Number(item.fatsG) || 0,
+                };
+              }
+              const itemRecipe = item?.recipeId ? recipeMap.get(item.recipeId) : undefined;
+              const portions = Number(item?.portions) > 0 ? Number(item.portions) : 1;
+              const itemScale = itemRecipe ? portions / Math.max(1, itemRecipe.servings || 1) : 1;
+              return {
+                id: item?.id || `rec_${idx}_${item?.recipeId || 'item'}`,
+                kind: 'recipe' as const,
+                recipeId: String(item?.recipeId || ''),
+                recipeName: item?.recipeName || itemRecipe?.name || 'Receta',
+                portions,
+                calories:
+                  typeof item?.calories === 'number'
+                    ? item.calories
+                    : itemRecipe
+                      ? Math.round((itemRecipe.totalNutrients.calories || 0) * itemScale)
+                      : 0,
+                protein:
+                  typeof item?.protein === 'number'
+                    ? item.protein
+                    : itemRecipe
+                      ? Math.round((itemRecipe.totalNutrients.protein || 0) * itemScale * 10) / 10
+                      : 0,
+                carbs:
+                  typeof item?.carbs === 'number'
+                    ? item.carbs
+                    : itemRecipe
+                      ? Math.round((itemRecipe.totalNutrients.carbs || 0) * itemScale * 10) / 10
+                      : 0,
+                fats:
+                  typeof item?.fats === 'number'
+                    ? item.fats
+                    : itemRecipe
+                      ? Math.round((itemRecipe.totalNutrients.fats || 0) * itemScale * 10) / 10
+                      : 0,
+              };
+            })
+          : s.recipeId
+            ? [
+                {
+                  id: `legacy_${s.recipeId}`,
+                  kind: 'recipe' as const,
+                  recipeId: String(s.recipeId),
+                  recipeName: s.recipeName || linkedRecipe?.name || 'Receta',
+                  portions: slotServings,
+                  calories: s.calories ?? 0,
+                  protein: s.protein ?? 0,
+                  carbs: s.carbs ?? 0,
+                  fats: s.fats ?? s.fat ?? 0,
+                },
+              ]
+            : [];
+
+      const firstRecipeItem = adaptedItems.find((it: any) => it.kind === 'recipe');
+
       mappedMeals[momentKey as MealMoment] = {
-        recipeId: s.recipeId,
-        recipeName: s.recipeName,
+        items: adaptedItems,
+        ...(s.recipeId || firstRecipeItem?.recipeId
+          ? { recipeId: s.recipeId || firstRecipeItem?.recipeId }
+          : {}),
+        recipeName:
+          s.recipeName ||
+          adaptedItems
+            .map((it: any) => (it.kind === 'recipe' ? it.recipeName : it.foodName))
+            .join(' + ') ||
+          'Comida planificada',
         calories: s.calories ?? 0,
         protein: s.protein ?? 0,
         carbs: s.carbs ?? 0,

@@ -391,25 +391,48 @@ export function computeIdempotentGrocerySync(
       for (const moment of moments) {
         const slot: PlannedMealSlot | undefined = day.meals?.[moment];
         if (!slot) continue;
-        const recipe = recipeMap.get(slot.recipeId);
-        if (!recipe) continue;
-        const servings = slot.servings > 0 ? slot.servings : 1;
-        for (const ing of recipe.ingredients) {
-          const food = getFoodById(ing.foodId);
-          const key = `${ing.foodId}__${food?.state || 'base'}`;
+
+        const addAggregatedFood = (foodId: string, foodName: string, addGrams: number) => {
+          if (!addGrams || addGrams <= 0) return;
+          const food = getFoodById(foodId);
+          const key = `${foodId}__${food?.state || 'base'}`;
           const prev = aggregated.get(key);
-          const addGrams = ing.grams * servings;
           if (prev) {
             prev.grams += addGrams;
             prev.occurrences += 1;
           } else {
             aggregated.set(key, {
-              foodId: ing.foodId,
-              name: food?.name || ing.foodName,
+              foodId,
+              name: food?.name || foodName,
               grams: addGrams,
               department: mapFoodCategoryToDepartment(food?.category),
               occurrences: 1,
             });
+          }
+        };
+
+        if (Array.isArray(slot.items) && slot.items.length > 0) {
+          for (const item of slot.items) {
+            if (item.kind === 'food') {
+              addAggregatedFood(item.foodId, item.foodName, item.grams);
+            } else if (item.kind === 'recipe') {
+              const recipe = recipeMap.get(item.recipeId);
+              if (!recipe) continue;
+              const baseServings = recipe.servings > 0 ? recipe.servings : 1;
+              const scale = (item.portions > 0 ? item.portions : 1) / baseServings;
+              for (const ing of recipe.ingredients) {
+                addAggregatedFood(ing.foodId, ing.foodName, ing.grams * scale);
+              }
+            }
+          }
+        } else if (slot.recipeId) {
+          const recipe = recipeMap.get(slot.recipeId);
+          if (!recipe) continue;
+          const servings = slot.servings && slot.servings > 0 ? slot.servings : 1;
+          const baseServings = recipe.servings > 0 ? recipe.servings : 1;
+          const scale = servings / baseServings;
+          for (const ing of recipe.ingredients) {
+            addAggregatedFood(ing.foodId, ing.foodName, ing.grams * scale);
           }
         }
       }

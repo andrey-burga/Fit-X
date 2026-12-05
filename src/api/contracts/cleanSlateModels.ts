@@ -246,14 +246,39 @@ export interface RecipeRecord {
   updatedAt: string;
 }
 
+export type MealPlanEntryItem =
+  | {
+      id: string;
+      kind: 'recipe';
+      recipeId: string;
+      recipeName?: string;
+      portions: number;
+      calories?: number;
+      protein?: number;
+      carbs?: number;
+      fats?: number;
+    }
+  | {
+      id: string;
+      kind: 'food';
+      foodId: string;
+      foodName: string;
+      grams: number;
+      calories: number;
+      proteinG: number;
+      carbsG: number;
+      fatsG: number;
+    };
+
 export interface PlannedMealSlot {
-  recipeId: string;
+  items?: MealPlanEntryItem[];
+  recipeId?: string;
   recipeName: string;
   calories: number;
   protein: number;
   carbs: number;
   fat: number;
-  servings: number;
+  servings?: number;
   imageUrl?: string;
   prepTimeMinutes?: number;
   ingredients?: Array<{

@@ -24,6 +24,7 @@ import {
   WeeklyMealPlan,
   PlannedMealSlot,
   DayMealPlan,
+  MealPlanEntryItem,
 } from '../types/nutrition';
 import { NUTRITION_CATALOG } from '../data/nutritionCatalog';
 import {
@@ -45,6 +46,14 @@ import {
   computeIdempotentGrocerySync,
   SyncSummary,
 } from '../services/groceryAggregation';
+import {
+  buildMealSlotFromItems,
+  createDirectFoodPlanItem,
+  createRecipePlanItem,
+  normalizeSlotItems,
+  normalizeWeeklyMealPlan,
+  resolveMealPlanItemDetails,
+} from '../services/mealPlanSlots';
 import {
   getLocalDateString,
   getTodayLocalDateString,
@@ -368,8 +377,17 @@ interface AppContextType {
   activeWeekStart: string;
   setActiveWeekStart: (weekStart: string) => void;
   assignRecipeToSlot: (date: string, moment: MealMoment, recipeId: string, servings?: number) => Promise<void>;
+  addRecipeToMealSlot: (date: string, moment: MealMoment, recipeId: string, portions?: number) => Promise<void>;
+  addFoodToMealSlot: (date: string, moment: MealMoment, food: FoodItem, grams: number) => Promise<void>;
+  updateMealSlotItem: (
+    date: string,
+    moment: MealMoment,
+    itemId: string,
+    updates: { portions?: number; grams?: number }
+  ) => Promise<void>;
+  removeMealSlotItem: (date: string, moment: MealMoment, itemId: string) => Promise<void>;
   removeSlotFromPlan: (date: string, moment: MealMoment) => Promise<void>;
-  logPlannedMeal: (date: string, moment: MealMoment, recipeId: string) => Promise<void>;
+  logPlannedMeal: (date: string, moment: MealMoment, targetId?: string) => Promise<void>;
   logRecipeToday: (recipeId: string, servings?: number, moment?: MealMoment) => Promise<void>;
   logDayMenuToDailyLog: (date: string) => Promise<{ loggedCount: number; skippedCount: number }>;
   syncMealPlanToGroceries: (weekPlan?: WeeklyMealPlan) => Promise<SyncSummary>;
@@ -1242,7 +1260,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       try {
         const parsed = JSON.parse(saved) as Record<string, WeeklyMealPlan>;
         if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
-          return parsed;
+          const normalized: Record<string, WeeklyMealPlan> = {};
+          for (const [k, plan] of Object.entries(parsed)) {
+            if (plan && typeof plan === 'object') {
+              normalized[k] = normalizeWeeklyMealPlan(plan, TEMPLATE_RECIPES);
+            }
+          }
+          return normalized;
         }
       } catch {}
     }
@@ -3615,9 +3639,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const previousRecipes = recipes;
     const previousMealPlans = mealPlans;
-    setRecipes(prev => prev.map(r => (r.id === id ? updatedRecipe : r)));
+    const nextRecipes = recipes.map(r => (r.id === id ? updatedRecipe : r));
+    setRecipes(nextRecipes);
 
-    const baseServings = Math.max(1, updatedRecipe.servings || 1);
     const modifiedPlansByWeek = new Map<string, WeeklyMealPlan>();
     const nextMealPlans = { ...mealPlans };
 
@@ -3632,35 +3656,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         const newMeals = { ...dayPlan.meals };
 
         for (const [mKey, slot] of Object.entries(newMeals)) {
-          if (slot && slot.recipeId === id) {
-            const slotServings = slot.servings || 1;
-            const scale = slotServings / baseServings;
-            newMeals[mKey as MealMoment] = {
-              ...slot,
-              recipeName: updatedRecipe.name,
-              imageUrl: updatedRecipe.imageUrl,
-              prepTimeMinutes: updatedRecipe.prepTimeMinutes,
-              calories: Math.round(updatedRecipe.totalNutrients.calories * scale),
-              protein: Math.round(updatedRecipe.totalNutrients.protein * scale * 10) / 10,
-              carbs: Math.round(updatedRecipe.totalNutrients.carbs * scale * 10) / 10,
-              fats: Math.round(updatedRecipe.totalNutrients.fats * scale * 10) / 10,
-              ingredients: updatedRecipe.ingredients.map(ing => ({
-                foodId: ing.foodId,
-                foodName: ing.foodName,
-                grams: Math.round((ing.grams || 0) * scale * 10) / 10,
-                state: ing.preparationState,
-                nutrients: ing.nutrients
-                  ? {
-                      calories: Math.round((ing.nutrients.calories || 0) * scale * 10) / 10,
-                      protein: Math.round((ing.nutrients.protein || 0) * scale * 10) / 10,
-                      carbs: Math.round((ing.nutrients.carbs || 0) * scale * 10) / 10,
-                      fats: Math.round((ing.nutrients.fats || 0) * scale * 10) / 10,
-                      fiber: Math.round((ing.nutrients.fiber || 0) * scale * 10) / 10,
-                    }
-                  : undefined,
-              })),
-            };
-            dayModified = true;
+          if (!slot) continue;
+          const slotItems = normalizeSlotItems(slot, nextRecipes);
+          const usesUpdatedRecipe =
+            slot.recipeId === id ||
+            slotItems.some(it => it.kind === 'recipe' && it.recipeId === id);
+
+          if (usesUpdatedRecipe && slotItems.length > 0) {
+            const rebuilt = buildMealSlotFromItems(slotItems, nextRecipes, hybridFoods);
+            if (rebuilt) {
+              newMeals[mKey as MealMoment] = rebuilt;
+              dayModified = true;
+            }
           }
         }
 
@@ -3725,11 +3732,43 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast('Receta eliminada de tu biblioteca');
   };
 
-  const assignRecipeToSlot = async (
+  const getOrCreateWeekPlan = useCallback(
+    (date: string): WeeklyMealPlan => {
+      const { weekStart, weekEnd } = getWeekStartEnd(date);
+      return (
+        mealPlans[weekStart] ||
+        (isDemoMode
+          ? createDefaultWeeklyPlan(weekStart, weekEnd, currentUser?.id || 'demo_user', recipes)
+          : createEmptyWeeklyPlan(weekStart, weekEnd, currentUser?.id || ''))
+      );
+    },
+    [mealPlans, isDemoMode, currentUser?.id, recipes]
+  );
+
+  const persistWeekPlanUpdate = async (updatedPlan: WeeklyMealPlan): Promise<void> => {
+    const previousMealPlans = mealPlans;
+    setMealPlans(prev => ({
+      ...prev,
+      [updatedPlan.weekStart]: updatedPlan,
+      [updatedPlan.id]: updatedPlan,
+    }));
+
+    if (sessionUid && !isDemoMode) {
+      try {
+        await athleteRepo.saveMealPlan(sessionUid, toCleanMealPlan(updatedPlan));
+      } catch (err: any) {
+        setMealPlans(previousMealPlans);
+        showToast(err?.message || 'Error al guardar el plan semanal en Neon DB.', 'warning');
+        throw err;
+      }
+    }
+  };
+
+  const addRecipeToMealSlot = async (
     date: string,
     moment: MealMoment,
     recipeId: string,
-    servings: number = 1
+    portions: number = 1
   ): Promise<void> => {
     const recipe = recipes.find(r => r.id === recipeId);
     if (!recipe) {
@@ -3739,47 +3778,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const { weekStart, weekEnd } = getWeekStartEnd(date);
     const planId = `plan_${weekStart.replace(/-/g, '_')}`;
-
-    const existingPlan =
-      mealPlans[weekStart] ||
-      (isDemoMode
-        ? createDefaultWeeklyPlan(weekStart, weekEnd, currentUser?.id || 'demo_user', recipes)
-        : createEmptyWeeklyPlan(weekStart, weekEnd, currentUser?.id || ''));
-
+    const existingPlan = getOrCreateWeekPlan(date);
     const existingDayPlan = existingPlan.days[date] || {
       date,
       dayLabel: date,
       meals: {},
     };
 
-    const scale = servings / Math.max(1, recipe.servings || 1);
-
-    const slot: PlannedMealSlot = {
-      recipeId: recipe.id,
-      recipeName: recipe.name,
-      calories: Math.round(recipe.totalNutrients.calories * scale),
-      protein: Math.round(recipe.totalNutrients.protein * scale * 10) / 10,
-      carbs: Math.round(recipe.totalNutrients.carbs * scale * 10) / 10,
-      fats: Math.round(recipe.totalNutrients.fats * scale * 10) / 10,
-      servings,
-      imageUrl: recipe.imageUrl,
-      prepTimeMinutes: recipe.prepTimeMinutes,
-      ingredients: recipe.ingredients.map(ing => ({
-        foodId: ing.foodId,
-        foodName: ing.foodName,
-        grams: Math.round((ing.grams || 0) * scale * 10) / 10,
-        state: ing.preparationState,
-        nutrients: ing.nutrients
-          ? {
-              calories: Math.round((ing.nutrients.calories || 0) * scale * 10) / 10,
-              protein: Math.round((ing.nutrients.protein || 0) * scale * 10) / 10,
-              carbs: Math.round((ing.nutrients.carbs || 0) * scale * 10) / 10,
-              fats: Math.round((ing.nutrients.fats || 0) * scale * 10) / 10,
-              fiber: Math.round((ing.nutrients.fiber || 0) * scale * 10) / 10,
-            }
-          : undefined,
-      })),
-    };
+    const existingItems = normalizeSlotItems(existingDayPlan.meals?.[moment], recipes);
+    const nextItems: MealPlanEntryItem[] = [...existingItems, createRecipePlanItem(recipe, portions)];
+    const nextSlot = buildMealSlotFromItems(nextItems, recipes, hybridFoods);
+    if (!nextSlot) return;
 
     const updatedPlan: WeeklyMealPlan = {
       ...existingPlan,
@@ -3794,42 +3803,191 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           ...existingDayPlan,
           meals: {
             ...existingDayPlan.meals,
-            [moment]: slot,
+            [moment]: nextSlot,
           },
         },
       },
     };
 
-    const previousMealPlans = mealPlans;
-    setMealPlans(prev => ({
-      ...prev,
-      [weekStart]: updatedPlan,
-      [planId]: updatedPlan,
-    }));
+    await persistWeekPlanUpdate(updatedPlan);
+    showToast(`"${recipe.name}" añadida a ${moment}`, 'success');
+  };
 
-    if (sessionUid && !isDemoMode) {
-      try {
-        await athleteRepo.saveMealPlan(sessionUid, toCleanMealPlan(updatedPlan));
-      } catch (err: any) {
-        setMealPlans(previousMealPlans);
-        showToast(err?.message || 'Error al guardar el plan semanal en Neon DB.', 'warning');
-        throw err;
-      }
+  const addFoodToMealSlot = async (
+    date: string,
+    moment: MealMoment,
+    food: FoodItem,
+    grams: number
+  ): Promise<void> => {
+    const safeGrams = Number(grams);
+    if (!Number.isFinite(safeGrams) || safeGrams <= 0) {
+      showToast('Ingresa una cantidad válida en gramos', 'warning');
+      return;
     }
 
-    showToast(`"${recipe.name}" asignada a ${moment}`, 'success');
+    const { weekStart, weekEnd } = getWeekStartEnd(date);
+    const planId = `plan_${weekStart.replace(/-/g, '_')}`;
+    const existingPlan = getOrCreateWeekPlan(date);
+    const existingDayPlan = existingPlan.days[date] || {
+      date,
+      dayLabel: date,
+      meals: {},
+    };
+
+    const existingItems = normalizeSlotItems(existingDayPlan.meals?.[moment], recipes);
+    const nextItems: MealPlanEntryItem[] = [...existingItems, createDirectFoodPlanItem(food, safeGrams)];
+    const nextSlot = buildMealSlotFromItems(nextItems, recipes, hybridFoods);
+    if (!nextSlot) return;
+
+    const updatedPlan: WeeklyMealPlan = {
+      ...existingPlan,
+      id: planId,
+      userId: currentUser?.id || 'demo_user',
+      weekStart,
+      weekEnd,
+      updatedAt: new Date().toISOString(),
+      days: {
+        ...existingPlan.days,
+        [date]: {
+          ...existingDayPlan,
+          meals: {
+            ...existingDayPlan.meals,
+            [moment]: nextSlot,
+          },
+        },
+      },
+    };
+
+    await persistWeekPlanUpdate(updatedPlan);
+    showToast(`"${food.name}" (${safeGrams}g) añadido a ${moment}`, 'success');
+  };
+
+  const updateMealSlotItem = async (
+    date: string,
+    moment: MealMoment,
+    itemId: string,
+    updates: { portions?: number; grams?: number }
+  ): Promise<void> => {
+    const { weekStart, weekEnd } = getWeekStartEnd(date);
+    const planId = `plan_${weekStart.replace(/-/g, '_')}`;
+    const existingPlan = getOrCreateWeekPlan(date);
+    const existingDayPlan = existingPlan.days[date];
+    const existingSlot = existingDayPlan?.meals?.[moment];
+    if (!existingDayPlan || !existingSlot) return;
+
+    const currentItems = normalizeSlotItems(existingSlot, recipes);
+    const nextItems = currentItems.map(item => {
+      if (item.id !== itemId) return item;
+      if (item.kind === 'recipe' && typeof updates.portions === 'number' && updates.portions > 0) {
+        return {
+          ...item,
+          portions: Math.round(updates.portions * 100) / 100,
+        };
+      }
+      if (item.kind === 'food' && typeof updates.grams === 'number' && updates.grams > 0) {
+        const linkedFood = hybridFoods.find(f => f.id === item.foodId);
+        const nextGrams = Math.round(updates.grams * 10) / 10;
+        if (linkedFood) {
+          return {
+            ...createDirectFoodPlanItem(linkedFood, nextGrams),
+            id: item.id,
+          };
+        }
+        const ratio = item.grams > 0 ? nextGrams / item.grams : 1;
+        return {
+          ...item,
+          grams: nextGrams,
+          calories: Math.round((item.calories || 0) * ratio),
+          proteinG: Math.round((item.proteinG || 0) * ratio * 10) / 10,
+          carbsG: Math.round((item.carbsG || 0) * ratio * 10) / 10,
+          fatsG: Math.round((item.fatsG || 0) * ratio * 10) / 10,
+        };
+      }
+      return item;
+    });
+
+    const nextSlot = buildMealSlotFromItems(nextItems, recipes, hybridFoods);
+    const nextMeals = { ...existingDayPlan.meals };
+    if (nextSlot) {
+      nextMeals[moment] = nextSlot;
+    } else {
+      delete nextMeals[moment];
+    }
+
+    const updatedPlan: WeeklyMealPlan = {
+      ...existingPlan,
+      id: planId,
+      userId: currentUser?.id || 'demo_user',
+      weekStart,
+      weekEnd,
+      updatedAt: new Date().toISOString(),
+      days: {
+        ...existingPlan.days,
+        [date]: {
+          ...existingDayPlan,
+          meals: nextMeals,
+        },
+      },
+    };
+
+    await persistWeekPlanUpdate(updatedPlan);
+  };
+
+  const removeMealSlotItem = async (
+    date: string,
+    moment: MealMoment,
+    itemId: string
+  ): Promise<void> => {
+    const { weekStart, weekEnd } = getWeekStartEnd(date);
+    const planId = `plan_${weekStart.replace(/-/g, '_')}`;
+    const existingPlan = getOrCreateWeekPlan(date);
+    const existingDayPlan = existingPlan.days[date];
+    const existingSlot = existingDayPlan?.meals?.[moment];
+    if (!existingDayPlan || !existingSlot) return;
+
+    const currentItems = normalizeSlotItems(existingSlot, recipes);
+    const remainingItems = currentItems.filter(it => it.id !== itemId);
+    const nextSlot = buildMealSlotFromItems(remainingItems, recipes, hybridFoods);
+    const nextMeals = { ...existingDayPlan.meals };
+    if (nextSlot) {
+      nextMeals[moment] = nextSlot;
+    } else {
+      delete nextMeals[moment];
+    }
+
+    const updatedPlan: WeeklyMealPlan = {
+      ...existingPlan,
+      id: planId,
+      userId: currentUser?.id || 'demo_user',
+      weekStart,
+      weekEnd,
+      updatedAt: new Date().toISOString(),
+      days: {
+        ...existingPlan.days,
+        [date]: {
+          ...existingDayPlan,
+          meals: nextMeals,
+        },
+      },
+    };
+
+    await persistWeekPlanUpdate(updatedPlan);
+    showToast('Elemento quitado del horario');
+  };
+
+  const assignRecipeToSlot = async (
+    date: string,
+    moment: MealMoment,
+    recipeId: string,
+    servings: number = 1
+  ): Promise<void> => {
+    await addRecipeToMealSlot(date, moment, recipeId, servings);
   };
 
   const removeSlotFromPlan = async (date: string, moment: MealMoment): Promise<void> => {
     const { weekStart, weekEnd } = getWeekStartEnd(date);
     const planId = `plan_${weekStart.replace(/-/g, '_')}`;
-
-    const existingPlan =
-      mealPlans[weekStart] ||
-      (isDemoMode
-        ? createDefaultWeeklyPlan(weekStart, weekEnd, currentUser?.id || 'demo_user', recipes)
-        : createEmptyWeeklyPlan(weekStart, weekEnd, currentUser?.id || ''));
-
+    const existingPlan = getOrCreateWeekPlan(date);
     const existingDayPlan = existingPlan.days[date];
     if (!existingDayPlan) return;
 
@@ -3852,44 +4010,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       },
     };
 
-    const previousMealPlans = mealPlans;
-    setMealPlans(prev => ({
-      ...prev,
-      [weekStart]: updatedPlan,
-      [planId]: updatedPlan,
-    }));
-
-    if (sessionUid && !isDemoMode) {
-      try {
-        await athleteRepo.saveMealPlan(sessionUid, toCleanMealPlan(updatedPlan));
-      } catch (err: any) {
-        setMealPlans(previousMealPlans);
-        showToast(err?.message || 'Error al actualizar el plan semanal en Neon DB.', 'warning');
-        throw err;
-      }
-    }
-
+    await persistWeekPlanUpdate(updatedPlan);
     showToast(`Horario ${moment} desasignado`);
   };
 
-  const logPlannedMeal = async (date: string, moment: MealMoment, recipeId: string): Promise<void> => {
-    const recipe = recipes.find(r => r.id === recipeId);
+  const logPlannedMeal = async (
+    date: string,
+    moment: MealMoment,
+    targetId?: string
+  ): Promise<void> => {
     const { weekStart } = getWeekStartEnd(date);
-    const slot = mealPlans[weekStart]?.days?.[date]?.meals?.[moment] || currentMealPlan?.days?.[date]?.meals?.[moment];
-
-    if (!recipe && !slot) {
-      showToast('Receta no encontrada en la biblioteca', 'warning');
-      return;
-    }
-
-    const title = slot?.recipeName || recipe?.name || 'Comida del plan';
-    const isAlreadyLogged = mealLogs.some(
-      m => getLocalDateString(m.dateTime) === date && m.moment === moment && m.title === title
-    );
-    if (isAlreadyLogged) {
-      showToast(`"${title}" ya se encuentra registrada como consumida en tu diario para ${moment}.`, 'info');
-      return;
-    }
+    const slot =
+      mealPlans[weekStart]?.days?.[date]?.meals?.[moment] ||
+      currentMealPlan?.days?.[date]?.meals?.[moment];
 
     const defaultTimes: Record<MealMoment, string> = {
       desayuno: '08:00',
@@ -3898,46 +4031,102 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       cena: '20:30',
       snack: '11:00',
     };
-
     const dateTime = `${date}T${defaultTimes[moment] || '12:00'}`;
-    const slotServings = slot?.servings || 1;
-    const scale = recipe ? slotServings / Math.max(1, recipe.servings || 1) : 1;
 
-    const calories = slot
-      ? Math.round(slot.calories)
-      : Math.round((recipe?.totalNutrients.calories || 0) * scale);
-    const protein = slot
-      ? Math.round(slot.protein * 10) / 10
-      : Math.round((recipe?.totalNutrients.protein || 0) * scale * 10) / 10;
-    const carbs = slot
-      ? Math.round(slot.carbs * 10) / 10
-      : Math.round((recipe?.totalNutrients.carbs || 0) * scale * 10) / 10;
-    const fats = slot
-      ? Math.round(slot.fats * 10) / 10
-      : Math.round((recipe?.totalNutrients.fats || 0) * scale * 10) / 10;
-    const fiber = recipe
-      ? Math.round((recipe.totalNutrients.fiber || 0) * scale * 10) / 10
-      : undefined;
+    const slotItems = normalizeSlotItems(slot, recipes);
+    const matchingTarget = targetId
+      ? slotItems.filter(it => it.id === targetId || (it.kind === 'recipe' && it.recipeId === targetId))
+      : [];
+    const itemsToLog = matchingTarget.length > 0 ? matchingTarget : slotItems;
 
-    const totalGrams = slot?.ingredients?.length
-      ? Math.round(slot.ingredients.reduce((acc, i) => acc + (i.grams || 0), 0))
-      : Math.round((recipe?.ingredients.reduce((acc, i) => acc + (i.grams || 0), 0) || 0) * scale);
+    if (itemsToLog.length === 0) {
+      const fallbackRecipe = targetId ? recipes.find(r => r.id === targetId) : undefined;
+      if (!fallbackRecipe) {
+        showToast('Comida no encontrada en el plan semanal', 'warning');
+        return;
+      }
+      const fallbackPortions = 1;
+      const scale = fallbackPortions / Math.max(1, fallbackRecipe.servings || 1);
+      const totalGrams = Math.round(
+        fallbackRecipe.ingredients.reduce((acc, i) => acc + (i.grams || 0), 0) * scale
+      );
+      await addMealLog({
+        dateTime,
+        moment,
+        title: fallbackRecipe.name,
+        description: fallbackRecipe.description || `Preparación de receta: ${fallbackRecipe.name}`,
+        portion: totalGrams > 0 ? `${fallbackPortions} porción (${totalGrams} g)` : `${fallbackPortions} porción`,
+        calories: Math.round((fallbackRecipe.totalNutrients.calories || 0) * scale),
+        protein: Math.round((fallbackRecipe.totalNutrients.protein || 0) * scale * 10) / 10,
+        carbs: Math.round((fallbackRecipe.totalNutrients.carbs || 0) * scale * 10) / 10,
+        fats: Math.round((fallbackRecipe.totalNutrients.fats || 0) * scale * 10) / 10,
+        fiber: Math.round((fallbackRecipe.totalNutrients.fiber || 0) * scale * 10) / 10,
+        source: 'Receta',
+        verified: true,
+        grams: totalGrams > 0 ? totalGrams : undefined,
+      });
+      return;
+    }
 
-    await addMealLog({
-      dateTime,
-      moment,
-      title,
-      description: recipe?.description || `Preparación de receta: ${title}`,
-      portion: totalGrams > 0 ? `${slotServings} porción (${totalGrams} g)` : `${slotServings} porción`,
-      calories,
-      protein,
-      carbs,
-      fats,
-      fiber,
-      source: 'Receta',
-      verified: true,
-      grams: totalGrams > 0 ? totalGrams : undefined,
-    });
+    let loggedCount = 0;
+    let skippedCount = 0;
+
+    for (const item of itemsToLog) {
+      const details = resolveMealPlanItemDetails(item, recipes, hybridFoods);
+      const isAlreadyLogged = mealLogs.some(
+        m =>
+          getLocalDateString(m.dateTime) === date &&
+          m.moment === moment &&
+          m.title.trim().toLowerCase() === details.title.trim().toLowerCase()
+      );
+      if (isAlreadyLogged) {
+        skippedCount += 1;
+        continue;
+      }
+
+      if (details.kind === 'food') {
+        const grams = details.grams || 100;
+        const created = await addMealLog({
+          dateTime,
+          moment,
+          title: details.title,
+          description: `Alimento del plan semanal (${grams} g)`,
+          portion: `${grams} g`,
+          calories: details.calories,
+          protein: details.protein,
+          carbs: details.carbs,
+          fats: details.fats,
+          source: 'Manual',
+          verified: true,
+          foodId: details.foodId,
+          grams,
+        });
+        if (created) loggedCount += 1;
+      } else {
+        const portions = details.portions || 1;
+        const totalGrams = details.grams || 0;
+        const created = await addMealLog({
+          dateTime,
+          moment,
+          title: details.title,
+          description: details.recipe?.description || `Preparación de receta: ${details.title}`,
+          portion: totalGrams > 0 ? `${portions} porción (${totalGrams} g)` : `${portions} porción`,
+          calories: details.calories,
+          protein: details.protein,
+          carbs: details.carbs,
+          fats: details.fats,
+          fiber: details.fiber,
+          source: 'Receta',
+          verified: true,
+          grams: totalGrams > 0 ? totalGrams : undefined,
+        });
+        if (created) loggedCount += 1;
+      }
+    }
+
+    if (loggedCount === 0 && skippedCount > 0) {
+      showToast(`Estas comidas ya están registradas en tu diario para ${moment}.`, 'info');
+    }
   };
 
   const logRecipeToday = async (
@@ -3987,12 +4176,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const logDayMenuToDailyLog = async (
     date: string
   ): Promise<{ loggedCount: number; skippedCount: number }> => {
-    const { weekStart, weekEnd } = getWeekStartEnd(date);
-    const plan =
-      mealPlans[weekStart] ||
-      (isDemoMode
-        ? createDefaultWeeklyPlan(weekStart, weekEnd, currentUser?.id || 'demo_user', recipes)
-        : createEmptyWeeklyPlan(weekStart, weekEnd, currentUser?.id || ''));
+    const plan = getOrCreateWeekPlan(date);
     const dayPlan = plan.days?.[date];
     if (!dayPlan?.meals) {
       showToast('No hay comidas planificadas para ese día.', 'info');
@@ -4010,49 +4194,71 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     let loggedCount = 0;
     let skippedCount = 0;
+    const loggedKeysThisRun = new Set<string>();
 
     for (const m of momentsOrder) {
       const slot = dayPlan.meals[m];
       if (!slot) continue;
 
-      const alreadyLogged = mealLogs.some(
-        log =>
-          getLocalDateString(log.dateTime) === date &&
-          log.moment === m &&
-          log.title.trim().toLowerCase() === slot.recipeName.trim().toLowerCase()
-      );
-      if (alreadyLogged) {
-        skippedCount += 1;
-        continue;
-      }
+      const slotItems = normalizeSlotItems(slot, recipes);
+      for (const item of slotItems) {
+        const details = resolveMealPlanItemDetails(item, recipes, hybridFoods);
+        const normalizedKey = `${m}__${details.title.trim().toLowerCase()}`;
 
-      const linkedRecipe = recipes.find(r => r.id === slot.recipeId);
-      const slotServings = slot.servings || 1;
-      const scale = linkedRecipe ? slotServings / Math.max(1, linkedRecipe.servings || 1) : 1;
-      const totalGrams = slot.ingredients?.length
-        ? Math.round(slot.ingredients.reduce((acc, i) => acc + (i.grams || 0), 0))
-        : Math.round((linkedRecipe?.ingredients.reduce((acc, i) => acc + (i.grams || 0), 0) || 0) * scale);
+        const alreadyLogged =
+          loggedKeysThisRun.has(normalizedKey) ||
+          mealLogs.some(
+            log =>
+              getLocalDateString(log.dateTime) === date &&
+              log.moment === m &&
+              log.title.trim().toLowerCase() === details.title.trim().toLowerCase()
+          );
 
-      const saved = await addMealLog({
-        dateTime: `${date}T${defaultTimes[m]}`,
-        moment: m,
-        title: slot.recipeName,
-        description: linkedRecipe?.description || `Menú planificado · ${slot.recipeName}`,
-        portion: totalGrams > 0 ? `${slotServings} porción (${totalGrams} g)` : `${slotServings} porción`,
-        calories: Math.round(slot.calories || 0),
-        protein: Math.round((slot.protein || 0) * 10) / 10,
-        carbs: Math.round((slot.carbs || 0) * 10) / 10,
-        fats: Math.round((slot.fats || 0) * 10) / 10,
-        fiber: linkedRecipe
-          ? Math.round((linkedRecipe.totalNutrients.fiber || 0) * scale * 10) / 10
-          : undefined,
-        source: 'Receta',
-        verified: true,
-        grams: totalGrams > 0 ? totalGrams : undefined,
-      });
+        if (alreadyLogged) {
+          skippedCount += 1;
+          continue;
+        }
 
-      if (saved) {
-        loggedCount += 1;
+        const saved =
+          details.kind === 'food'
+            ? await addMealLog({
+                dateTime: `${date}T${defaultTimes[m]}`,
+                moment: m,
+                title: details.title,
+                description: `Alimento del plan semanal (${details.grams || 100} g)`,
+                portion: `${details.grams || 100} g`,
+                calories: details.calories,
+                protein: details.protein,
+                carbs: details.carbs,
+                fats: details.fats,
+                source: 'Manual',
+                verified: true,
+                foodId: details.foodId,
+                grams: details.grams,
+              })
+            : await addMealLog({
+                dateTime: `${date}T${defaultTimes[m]}`,
+                moment: m,
+                title: details.title,
+                description: details.recipe?.description || `Menú planificado · ${details.title}`,
+                portion:
+                  details.grams && details.grams > 0
+                    ? `${details.portions || 1} porción (${details.grams} g)`
+                    : `${details.portions || 1} porción`,
+                calories: details.calories,
+                protein: details.protein,
+                carbs: details.carbs,
+                fats: details.fats,
+                fiber: details.fiber,
+                source: 'Receta',
+                verified: true,
+                grams: details.grams && details.grams > 0 ? details.grams : undefined,
+              });
+
+        if (saved) {
+          loggedKeysThisRun.add(normalizedKey);
+          loggedCount += 1;
+        }
       }
     }
 
@@ -4085,7 +4291,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       };
     }
 
-    const aggregated = aggregateWeeklyMealPlan(targetPlan, recipes);
+    const aggregated = aggregateWeeklyMealPlan(targetPlan, recipes, hybridFoods);
     const { updatedGroceries, syncSummary } = computeIdempotentGrocerySync(groceries, aggregated);
 
     const previousGroceries = groceries;
@@ -5808,6 +6014,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         activeWeekStart,
         setActiveWeekStart,
         assignRecipeToSlot,
+        addRecipeToMealSlot,
+        addFoodToMealSlot,
+        updateMealSlotItem,
+        removeMealSlotItem,
         removeSlotFromPlan,
         logPlannedMeal,
         logRecipeToday,

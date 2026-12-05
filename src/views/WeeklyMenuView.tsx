@@ -9,6 +9,10 @@ import {
   getLocalDateString,
   getTodayLocalDateString,
 } from '../services/dateUtils';
+import {
+  normalizeSlotItems,
+  resolveMealPlanItemDetails,
+} from '../services/mealPlanSlots';
 import { FoodSubstitutionModal } from '../components/modals/FoodSubstitutionModal';
 
 const MOMENT_ICONS: Record<MealMoment, string> = {
@@ -48,6 +52,8 @@ export const WeeklyMenuView: React.FC = () => {
     setActiveWeekStart,
     openRecipeModal,
     openAssignModal,
+    updateMealSlotItem,
+    removeMealSlotItem,
     removeSlotFromPlan,
     deleteRecipe,
     logPlannedMeal,
@@ -235,9 +241,9 @@ export const WeeklyMenuView: React.FC = () => {
     }
   };
 
-  const handleLogPlannedMealClick = async (moment: MealMoment, slot: PlannedMealSlot) => {
+  const handleLogPlannedMealClick = async (moment: MealMoment, _slot: PlannedMealSlot) => {
     try {
-      await logPlannedMeal(selectedDayDate, moment, slot.recipeId);
+      await logPlannedMeal(selectedDayDate, moment);
       setSelectedDate(selectedDayDate);
     } catch (err: any) {
       showToast(err?.message || 'Error al registrar comida', 'warning');
@@ -275,14 +281,23 @@ export const WeeklyMenuView: React.FC = () => {
     setConfirmDeleteRecipeId(null);
   };
 
-  // Helper to test if a moment was already logged on this day
-  const isMomentLoggedOnDay = (date: string, moment: MealMoment, title?: string) => {
+  // Helper to test if a specific item title or entire slot was already logged on this day
+  const isItemLoggedOnDay = (date: string, moment: MealMoment, title: string) => {
     return mealLogs.some(
       m =>
         getLocalDateString(m.dateTime) === date &&
         m.moment === moment &&
-        (!title || m.title.trim().toLowerCase() === title.trim().toLowerCase())
+        m.title.trim().toLowerCase() === title.trim().toLowerCase()
     );
+  };
+
+  const isSlotFullyLoggedOnDay = (date: string, moment: MealMoment, slot: PlannedMealSlot) => {
+    const items = normalizeSlotItems(slot, recipes);
+    if (items.length === 0) return false;
+    return items.every(item => {
+      const details = resolveMealPlanItemDetails(item, recipes, hybridFoods);
+      return isItemLoggedOnDay(date, moment, details.title);
+    });
   };
 
   // Helper for daily target vs planned progress bar
@@ -334,7 +349,7 @@ export const WeeklyMenuView: React.FC = () => {
             Plan Semanal y Biblioteca de Recetas
           </h1>
           <p className="font-body-md text-body-md text-on-surface-variant">
-            Diseña tus recetas con catálogo USDA o valores manuales, organiza tu menú de lunes a domingo y sincroniza tu despensa en Neon DB.
+            Diseña tus recetas con tu catálogo global o personal, combina platos o alimentos directos en cada horario y sincroniza tu despensa en Neon DB.
           </p>
         </div>
 
@@ -697,12 +712,10 @@ export const WeeklyMenuView: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter-desktop">
             {STANDARD_MOMENTS.map(moment => {
               const slot = currentDayPlan?.meals?.[moment];
-              const isLogged = slot
-                ? isMomentLoggedOnDay(selectedDayDate, moment, slot.recipeName)
-                : false;
-              const fullRecipe = slot ? recipes.find(r => r.id === slot.recipeId) : undefined;
+              const slotItems = normalizeSlotItems(slot, recipes);
+              const isLogged = slot ? isSlotFullyLoggedOnDay(selectedDayDate, moment, slot) : false;
 
-              if (!slot) {
+              if (!slot || slotItems.length === 0) {
                 return (
                   <article
                     key={moment}
@@ -723,15 +736,15 @@ export const WeeklyMenuView: React.FC = () => {
                     </div>
 
                     <div className="flex flex-col items-center justify-center my-auto gap-space-sm p-4">
-                      <div className="w-12 h-12 rounded-full bg-surface-container flex items-center justify-center text-on-surface-variant">
+                      <div className="w-12 h-12 rounded-xl bg-surface-container flex items-center justify-center text-on-surface-variant">
                         <span className="material-symbols-outlined text-2xl">restaurant</span>
                       </div>
                       <div>
                         <h4 className="font-headline-sm text-sm font-semibold text-on-surface">
                           Sin comida asignada
                         </h4>
-                        <p className="font-body-md text-xs text-on-surface-variant mt-1 max-w-[220px]">
-                          Asigna una receta de tu biblioteca para sumar sus calorías y macros a este día.
+                        <p className="font-body-md text-xs text-on-surface-variant mt-1 max-w-[230px]">
+                          Añade una receta o un alimento directo para sumar sus calorías y macros a este horario.
                         </p>
                       </div>
                     </div>
@@ -739,10 +752,10 @@ export const WeeklyMenuView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => openAssignModal(selectedDayDate, moment)}
-                      className="w-full py-2.5 px-space-md bg-surface-container hover:bg-surface-container-high text-primary font-label-md text-label-md font-semibold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="w-full min-h-10 py-2.5 px-space-md bg-surface-container hover:bg-surface-container-high text-primary font-label-md text-label-md font-semibold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
                       <span className="material-symbols-outlined text-base">add</span>
-                      <span>Asignar {MOMENT_LABELS[moment]}</span>
+                      <span>Añadir plato o alimento</span>
                     </button>
                   </article>
                 );
@@ -771,46 +784,150 @@ export const WeeklyMenuView: React.FC = () => {
                       </div>
                       <div className="flex items-baseline justify-between mt-1 tabular-nums">
                         <span className="font-metric-md text-metric-md font-bold text-on-surface">
-                          {slot.calories} kcal
+                          {Math.round(slot.calories)} kcal
                         </span>
                         <span className="font-label-sm text-label-sm text-on-surface-variant">
-                          {slot.servings} porc. · {Math.round(slot.protein)}g P
+                          {slotItems.length} {slotItems.length === 1 ? 'ítem' : 'ítems'} · {Math.round(slot.protein)}g P
                         </span>
                       </div>
                     </div>
 
-                    {/* Recipe Details */}
-                    <div className="p-space-lg flex flex-col gap-space-md">
-                      <div>
-                        <h3 className="font-headline-sm text-headline-sm text-on-surface font-semibold leading-snug line-clamp-2">
-                          {slot.recipeName}
-                        </h3>
-                        <p className="font-label-sm text-label-sm text-on-surface-variant mt-0.5 tabular-nums">
-                          Prep. {slot.prepTimeMinutes || 15} mins ·{' '}
-                          {fullRecipe?.isCustom ? 'Receta propia' : 'Receta base'}
-                          {isLogged ? ' · Ya registrada hoy' : ''}
-                        </p>
+                    {/* Multi-Item List */}
+                    <div className="p-space-lg flex flex-col gap-2.5">
+                      <div className="flex flex-col divide-y divide-surface-container/60">
+                        {slotItems.map(item => {
+                          const details = resolveMealPlanItemDetails(item, recipes, hybridFoods);
+                          const itemLogged = isItemLoggedOnDay(selectedDayDate, moment, details.title);
+
+                          return (
+                            <div
+                              key={item.id}
+                              className="py-2.5 first:pt-0 last:pb-0 flex flex-col gap-2"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-baseline gap-1.5 flex-wrap">
+                                    <h3 className="font-headline-sm text-sm font-semibold text-on-surface leading-snug">
+                                      {details.title}
+                                    </h3>
+                                  </div>
+                                  <p className="font-label-sm text-[11px] text-on-surface-variant mt-0.5 tabular-nums">
+                                    {details.kind === 'recipe' ? 'Receta' : 'Alimento directo'} ·{' '}
+                                    <strong className="text-on-surface">{details.calories} kcal</strong> · P{' '}
+                                    {details.protein}g · C {details.carbs}g · G {details.fats}g
+                                    {itemLogged ? ' · Registrado' : ''}
+                                  </p>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => removeMealSlotItem(selectedDayDate, moment, item.id)}
+                                  className="min-h-8 min-w-8 p-1 rounded-lg text-on-surface-variant hover:text-error hover:bg-error-container/15 transition-colors flex items-center justify-center shrink-0 cursor-pointer"
+                                  title={`Quitar ${details.title}`}
+                                  aria-label={`Quitar ${details.title}`}
+                                >
+                                  <span className="material-symbols-outlined text-base">close</span>
+                                </button>
+                              </div>
+
+                              {/* Inline quantity control */}
+                              <div className="flex items-center justify-between gap-2">
+                                {details.kind === 'recipe' ? (
+                                  <div className="inline-flex items-center gap-1 bg-surface-container-low border border-surface-container/70 rounded-lg px-1.5 py-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const nextPortions = Math.max(0.5, (details.portions || 1) - 0.5);
+                                        updateMealSlotItem(selectedDayDate, moment, item.id, {
+                                          portions: nextPortions,
+                                        });
+                                      }}
+                                      disabled={(details.portions || 1) <= 0.5}
+                                      className="w-7 h-7 rounded-md hover:bg-surface-container text-on-surface font-bold text-sm flex items-center justify-center cursor-pointer disabled:opacity-40"
+                                      aria-label="Reducir porción"
+                                    >
+                                      -
+                                    </button>
+                                    <span className="px-2 text-xs font-code-data font-semibold text-on-surface tabular-nums whitespace-nowrap">
+                                      {details.portions || 1} porc.
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const nextPortions = Math.min(20, (details.portions || 1) + 0.5);
+                                        updateMealSlotItem(selectedDayDate, moment, item.id, {
+                                          portions: nextPortions,
+                                        });
+                                      }}
+                                      className="w-7 h-7 rounded-md hover:bg-surface-container text-on-surface font-bold text-sm flex items-center justify-center cursor-pointer"
+                                      aria-label="Aumentar porción"
+                                    >
+                                      +
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="inline-flex items-center gap-1 bg-surface-container-low border border-surface-container/70 rounded-lg px-1.5 py-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const nextGrams = Math.max(10, (details.grams || 100) - 25);
+                                        updateMealSlotItem(selectedDayDate, moment, item.id, {
+                                          grams: nextGrams,
+                                        });
+                                      }}
+                                      disabled={(details.grams || 100) <= 10}
+                                      className="w-7 h-7 rounded-md hover:bg-surface-container text-on-surface font-bold text-sm flex items-center justify-center cursor-pointer disabled:opacity-40"
+                                      aria-label="Reducir gramos"
+                                    >
+                                      -
+                                    </button>
+                                    <span className="px-2 text-xs font-code-data font-semibold text-on-surface tabular-nums whitespace-nowrap">
+                                      {details.grams || 100} g
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const nextGrams = Math.min(5000, (details.grams || 100) + 25);
+                                        updateMealSlotItem(selectedDayDate, moment, item.id, {
+                                          grams: nextGrams,
+                                        });
+                                      }}
+                                      className="w-7 h-7 rounded-md hover:bg-surface-container text-on-surface font-bold text-sm flex items-center justify-center cursor-pointer"
+                                      aria-label="Aumentar gramos"
+                                    >
+                                      +
+                                    </button>
+                                  </div>
+                                )}
+
+                                {details.recipe && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openRecipeModal({
+                                        mode: details.recipe!.isCustom ? 'edit' : 'clone',
+                                        recipe: details.recipe!,
+                                      })
+                                    }
+                                    className="text-[11px] font-semibold text-primary hover:underline cursor-pointer whitespace-nowrap"
+                                  >
+                                    {details.recipe.isCustom ? 'Editar receta' : 'Clonar receta'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
 
-                      {/* Exact Ingredients Table */}
-                      <div className="flex flex-col gap-space-xs">
-                        <span className="font-label-sm text-label-sm uppercase text-on-surface-variant font-semibold tracking-wider">
-                          Ingredientes ({slot.ingredients?.length || 0})
-                        </span>
-                        <ul className="flex flex-col gap-1.5 text-body-md font-body-md text-on-surface max-h-36 overflow-y-auto pr-1">
-                          {slot.ingredients?.map((ing, iIdx) => (
-                            <li
-                              key={`${ing.foodId}-${iIdx}`}
-                              className="flex items-center justify-between text-[13px] py-1 border-b border-surface-container/60 last:border-b-0"
-                            >
-                              <span className="truncate pr-2">{ing.foodName}</span>
-                              <span className="font-code-data text-code-data text-on-surface-variant font-semibold shrink-0 tabular-nums">
-                                {ing.grams}g
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openAssignModal(selectedDayDate, moment)}
+                        className="w-full min-h-10 py-2 px-3 border border-dashed border-primary/40 hover:border-primary hover:bg-primary/5 text-primary rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap mt-1"
+                      >
+                        <span className="material-symbols-outlined text-base">add</span>
+                        <span>Añadir plato o alimento</span>
+                      </button>
                     </div>
                   </div>
 
@@ -843,12 +960,12 @@ export const WeeklyMenuView: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="flex flex-col gap-space-xs pt-space-xs">
+                    <div className="flex items-center gap-space-xs pt-space-xs">
                       <button
                         type="button"
                         onClick={() => handleLogPlannedMealClick(moment, slot)}
                         disabled={isLogged}
-                        className={`w-full py-2 px-space-md rounded-xl text-label-sm font-label-sm font-semibold transition-all flex items-center justify-center gap-1.5 ${
+                        className={`flex-1 min-h-10 py-2 px-space-md rounded-xl text-label-sm font-label-sm font-semibold transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
                           isLogged
                             ? 'bg-primary/10 text-primary border border-primary/30 cursor-default opacity-90'
                             : 'bg-primary hover:bg-primary-container text-on-primary shadow-xs cursor-pointer'
@@ -860,42 +977,15 @@ export const WeeklyMenuView: React.FC = () => {
                         <span>{isLogged ? 'Registrada en Diario' : 'Registrar en Diario'}</span>
                       </button>
 
-                      <div className="flex items-center justify-between gap-space-xs">
-                        <button
-                          onClick={() => openAssignModal(selectedDayDate, moment, slot.recipeId)}
-                          className="flex-1 py-1.5 px-space-xs bg-surface-container hover:bg-surface-container-high rounded-lg text-label-sm font-label-sm font-semibold text-on-surface transition-colors flex items-center justify-center gap-1 cursor-pointer"
-                          type="button"
-                        >
-                          <span className="material-symbols-outlined text-sm">swap_horiz</span>
-                          <span>Cambiar</span>
-                        </button>
-                        <button
-                          onClick={() => {
-                            if (fullRecipe) {
-                              openRecipeModal({
-                                mode: fullRecipe.isCustom ? 'edit' : 'clone',
-                                recipe: fullRecipe,
-                              });
-                            } else {
-                              openRecipeModal();
-                            }
-                          }}
-                          className="flex-1 py-1.5 px-space-xs bg-surface-container hover:bg-surface-container-high rounded-lg text-label-sm font-label-sm font-semibold text-on-surface transition-colors flex items-center justify-center gap-1 cursor-pointer"
-                          type="button"
-                        >
-                          <span className="material-symbols-outlined text-sm">edit</span>
-                          <span>{fullRecipe?.isCustom ? 'Editar' : 'Clonar'}</span>
-                        </button>
-                        <button
-                          onClick={() => handleRemoveSlot(selectedDayDate, moment)}
-                          className="py-1.5 px-2.5 bg-surface-container hover:bg-error-container/20 hover:text-error rounded-lg text-label-sm font-label-sm font-semibold text-on-surface-variant transition-colors flex items-center justify-center cursor-pointer"
-                          type="button"
-                          title="Quitar comida de este horario"
-                          aria-label={`Quitar ${slot.recipeName}`}
-                        >
-                          <span className="material-symbols-outlined text-sm">delete</span>
-                        </button>
-                      </div>
+                      <button
+                        onClick={() => handleRemoveSlot(selectedDayDate, moment)}
+                        className="min-h-10 py-2 px-3 bg-surface-container hover:bg-error-container/20 hover:text-error rounded-xl text-label-sm font-label-sm font-semibold text-on-surface-variant transition-colors flex items-center justify-center cursor-pointer shrink-0"
+                        type="button"
+                        title="Vaciar este horario"
+                        aria-label={`Vaciar ${MOMENT_LABELS[moment]}`}
+                      >
+                        <span className="material-symbols-outlined text-base">delete</span>
+                      </button>
                     </div>
                   </div>
                 </article>
@@ -915,7 +1005,7 @@ export const WeeklyMenuView: React.FC = () => {
                   Matriz Semanal de Planificación (Lunes a Domingo)
                 </h3>
                 <p className="font-body-md text-xs text-on-surface-variant">
-                  Haz clic en cualquier celda para asignar, cambiar o quitar una receta del menú semanal.
+                  Haz clic en cualquier celda para añadir recetas o alimentos directos al menú semanal.
                 </p>
               </div>
               <span className="font-code-data text-xs text-primary font-semibold tabular-nums">
@@ -963,30 +1053,40 @@ export const WeeklyMenuView: React.FC = () => {
                     </td>
                     {computedWeekDays.map(d => {
                       const slot = currentMealPlan?.days?.[d.dateStr]?.meals?.[moment];
+                      const cellItems = normalizeSlotItems(slot, recipes);
                       return (
                         <td key={d.dateStr} className="p-1.5 text-center align-top">
-                          {slot ? (
+                          {slot && cellItems.length > 0 ? (
                             <div className="w-full p-2 rounded-xl bg-surface-container-low border border-surface-container/60 text-left flex flex-col gap-1 group">
                               <button
                                 type="button"
                                 onClick={() => openAssignModal(d.dateStr, moment, slot.recipeId)}
                                 className="w-full text-left cursor-pointer"
+                                title={slot.recipeName}
                               >
                                 <span className="font-label-sm text-xs font-semibold text-on-surface block truncate group-hover:text-primary">
                                   {slot.recipeName}
                                 </span>
                                 <span className="font-code-data text-[10px] text-on-surface-variant block mt-0.5 tabular-nums">
-                                  {slot.calories} kcal · {Math.round(slot.protein)}g P
+                                  {Math.round(slot.calories)} kcal · {Math.round(slot.protein)}g P
+                                  {cellItems.length > 1 ? ` · ${cellItems.length} ítems` : ''}
                                 </span>
                               </button>
-                              <div className="flex items-center justify-end gap-1 pt-0.5">
+                              <div className="flex items-center justify-between gap-1 pt-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openAssignModal(d.dateStr, moment)}
+                                  className="text-[10px] font-semibold text-primary hover:underline cursor-pointer"
+                                >
+                                  + Añadir
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveSlot(d.dateStr, moment)}
                                   className="text-[10px] font-semibold text-on-surface-variant hover:text-error cursor-pointer"
                                   title="Quitar de este horario"
                                 >
-                                  Quitar
+                                  Vaciar
                                 </button>
                               </div>
                             </div>

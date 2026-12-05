@@ -1,6 +1,7 @@
-import { WeeklyMealPlan, FoodCategory, DayMealPlan, PlannedMealSlot, Recipe, RecipeIngredient } from '../types/nutrition';
+import { WeeklyMealPlan, FoodCategory, FoodItem, DayMealPlan, PlannedMealSlot, Recipe } from '../types/nutrition';
 import { GroceryDepartment, GroceryItem } from '../types';
 import { getFoodById } from './nutritionMath';
+import { normalizeSlotItems } from './mealPlanSlots';
 
 export interface AggregatedIngredient {
   key: string;
@@ -112,23 +113,27 @@ export function formatGroceryQuantityAndUnit(
 /**
  * Función pura de agregación: recorre los 7 días del plan semanal,
  * agrupa los ingredientes equivalentes respetando estrictamente su estado de preparación
- * (crudo vs cocido) y calcula las cantidades netas acumuladas.
+ * (crudo vs cocido) y calcula las cantidades netas acumuladas tanto de recetas como de alimentos directos.
  */
 export function aggregateWeeklyMealPlan(
   plan: WeeklyMealPlan,
-  recipesList?: Recipe[]
+  recipesList?: Recipe[],
+  hybridFoodsList?: FoodItem[]
 ): AggregatedIngredient[] {
   if (!plan || !plan.days) {
     return [];
   }
 
-  // Mapa de recetas para lookup si un slot carece de array de ingredientes directo
   const recipeMap = new Map<string, Recipe>();
   if (recipesList && recipesList.length > 0) {
     recipesList.forEach(r => recipeMap.set(r.id, r));
   }
 
-  // Map acumulador por clave compuesta: foodId (o nombre normalizado) + estado
+  const hybridFoodMap = new Map<string, FoodItem>();
+  if (hybridFoodsList && hybridFoodsList.length > 0) {
+    hybridFoodsList.forEach(f => hybridFoodMap.set(f.id, f));
+  }
+
   const map = new Map<
     string,
     {
@@ -157,9 +162,9 @@ export function aggregateWeeklyMealPlan(
       if (!slot) return;
 
       const momentLabel = `${day.dayLabel || day.date} (${m})`;
-      const servings = slot.servings && slot.servings > 0 ? slot.servings : 1;
+      const slotItems = normalizeSlotItems(slot, recipesList);
 
-      let ingredientsToProcess: Array<{
+      const ingredientsToProcess: Array<{
         foodId: string;
         foodName: string;
         grams: number;
@@ -172,49 +177,78 @@ export function aggregateWeeklyMealPlan(
         };
       }> = [];
 
-      if (slot.recipeId && recipeMap.has(slot.recipeId)) {
-        const recipe = recipeMap.get(slot.recipeId)!;
-        const baseServings = recipe.servings > 0 ? recipe.servings : 1;
-        const scale = servings / baseServings;
-        ingredientsToProcess = recipe.ingredients.map(ing => ({
-          foodId: ing.foodId,
-          foodName: ing.foodName,
-          grams: ing.grams * scale,
-          state: ing.preparationState,
-          nutrients: ing.nutrients
-            ? {
-                calories: (ing.nutrients.calories || 0) * scale,
-                protein: (ing.nutrients.protein || 0) * scale,
-                carbs: (ing.nutrients.carbs || 0) * scale,
-                fats: (ing.nutrients.fats || 0) * scale,
-              }
-            : undefined,
-        }));
+      if (slotItems.length > 0) {
+        slotItems.forEach(item => {
+          if (item.kind === 'food') {
+            ingredientsToProcess.push({
+              foodId: item.foodId,
+              foodName: item.foodName,
+              grams: item.grams,
+              nutrients: {
+                calories: item.calories || 0,
+                protein: item.proteinG || 0,
+                carbs: item.carbsG || 0,
+                fats: item.fatsG || 0,
+              },
+            });
+          } else if (item.kind === 'recipe') {
+            const recipe = recipeMap.get(item.recipeId);
+            if (recipe) {
+              const baseServings = recipe.servings > 0 ? recipe.servings : 1;
+              const scale = (item.portions > 0 ? item.portions : 1) / baseServings;
+              recipe.ingredients.forEach(ing => {
+                ingredientsToProcess.push({
+                  foodId: ing.foodId,
+                  foodName: ing.foodName,
+                  grams: ing.grams * scale,
+                  state: ing.preparationState,
+                  nutrients: ing.nutrients
+                    ? {
+                        calories: (ing.nutrients.calories || 0) * scale,
+                        protein: (ing.nutrients.protein || 0) * scale,
+                        carbs: (ing.nutrients.carbs || 0) * scale,
+                        fats: (ing.nutrients.fats || 0) * scale,
+                      }
+                    : undefined,
+                });
+              });
+            } else if (slotItems.length === 1 && slot.ingredients && slot.ingredients.length > 0) {
+              slot.ingredients.forEach(ing => {
+                ingredientsToProcess.push({
+                  foodId: ing.foodId,
+                  foodName: ing.foodName,
+                  grams: ing.grams,
+                  state: ing.state,
+                  nutrients: ing.nutrients,
+                });
+              });
+            }
+          }
+        });
       } else if (slot.ingredients && slot.ingredients.length > 0) {
-        ingredientsToProcess = slot.ingredients.map(ing => ({
-          foodId: ing.foodId,
-          foodName: ing.foodName,
-          grams: ing.grams,
-          state: ing.state,
-          nutrients: ing.nutrients,
-        }));
+        slot.ingredients.forEach(ing => {
+          ingredientsToProcess.push({
+            foodId: ing.foodId,
+            foodName: ing.foodName,
+            grams: ing.grams,
+            state: ing.state,
+            nutrients: ing.nutrients,
+          });
+        });
       }
 
       ingredientsToProcess.forEach(ing => {
         if (!ing || ing.grams <= 0) return;
 
-        const food = getFoodById(ing.foodId);
+        const food = hybridFoodMap.get(ing.foodId) || getFoodById(ing.foodId);
         const state = ing.state || food?.state || 'cocido';
         const foodName = food?.name || ing.foodName;
         const category = food?.category;
 
-        // Clave única estable: id de alimento + estado de preparación
-        // Evita mezclar pollo crudo con pollo asado
         const key = food?.id
           ? `${food.id}__${state}`
           : `${ing.foodName.toLowerCase().trim()}__${state}`;
 
-        // Cálculo de macronutrientes acumulados para el insumo
         let protG = 0;
         let carbG = 0;
         let fatG = 0;
