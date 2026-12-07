@@ -14,7 +14,7 @@ export interface PersistedRestTimerState {
 export const DEFAULT_REST_TIMER_STATE: PersistedRestTimerState = {
   restTargetEndAt: null,
   restRemainingOnPauseMs: 0,
-  restDurationSeconds: 120,
+  restDurationSeconds: 90,
   isRestTimerRunning: false,
   alertFiredForTargetAt: null,
 };
@@ -101,7 +101,7 @@ export function loadPersistedRestTimerState(): PersistedRestTimerState {
         Number.isFinite(parsed.restDurationSeconds) &&
         parsed.restDurationSeconds > 0
           ? Math.round(parsed.restDurationSeconds)
-          : 120,
+          : 90,
       isRestTimerRunning: Boolean(parsed?.isRestTimerRunning),
       alertFiredForTargetAt:
         typeof parsed?.alertFiredForTargetAt === 'number' && Number.isFinite(parsed.alertFiredForTargetAt)
@@ -144,8 +144,8 @@ export function computeRestRemainingSeconds(
 
 export function playRestCompletionAlert(): void {
   try {
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate([180, 90, 180]);
+    if (typeof navigator !== 'undefined') {
+      navigator.vibrate?.([200, 100, 200]);
     }
   } catch {
     // Ignore vibration restrictions

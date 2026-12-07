@@ -46,7 +46,14 @@ import type {
   UserProfile,
 } from '../types/auth';
 import type { UserRole } from '../types/admin';
-import type { DayMealPlan, Recipe, RecipeIngredient, WeeklyMealPlan } from '../types/nutrition';
+import {
+  type DayMealPlan,
+  type NutritionDayType,
+  type Recipe,
+  type RecipeIngredient,
+  type WeeklyMealPlan,
+  normalizeDayTypeMacroAdjustments,
+} from '../types/nutrition';
 import type {
   EquipmentRequired,
   ExecutedWorkout,
@@ -207,6 +214,9 @@ export function fromCleanBiometrics(payload: BiometricsPayload): BiometricConfig
     targetProteinG: payload.targetProteinG,
     targetFatG: payload.targetFatG,
     targetCarbsG: payload.targetCarbsG,
+    ...(payload.dayTypeMacroAdjustments
+      ? { dayTypeMacroAdjustments: normalizeDayTypeMacroAdjustments(payload.dayTypeMacroAdjustments) }
+      : {}),
     lastAppliedPeriodization: payload.lastAppliedPeriodization,
   };
 }
@@ -228,6 +238,9 @@ export function toCleanBiometrics(bio: BiometricConfig): BiometricsPayload {
     targetProteinG: Math.round(Number(bio.targetProteinG) || 150),
     targetFatG: Math.round(Number(bio.targetFatG) || 60),
     targetCarbsG: Math.max(0, Math.round(Number(bio.targetCarbsG) || 250)),
+    ...(bio.dayTypeMacroAdjustments
+      ? { dayTypeMacroAdjustments: normalizeDayTypeMacroAdjustments(bio.dayTypeMacroAdjustments) }
+      : {}),
     ...(bio.lastAppliedPeriodization
       ? {
           lastAppliedPeriodization: {
@@ -414,11 +427,16 @@ export function toCleanDailyLog(entry: DailyLogEntry): DailyLogRecord {
   const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(entry.date || '')
     ? entry.date
     : getTodayLocalDateString();
+  const safeDayType: NutritionDayType | undefined =
+    entry.dayType === 'base' || entry.dayType === 'strength' || entry.dayType === 'long_run'
+      ? entry.dayType
+      : undefined;
   return {
     id: safeDate,
     date: safeDate,
     waterLiters: Math.max(0, Math.min(20, Math.round((Number(entry.waterLiters) || 0) * 100) / 100)),
     ...(entry.fastingDeclared !== undefined ? { fastingDeclared: Boolean(entry.fastingDeclared) } : {}),
+    ...(safeDayType ? { dayType: safeDayType } : {}),
     ...(typeof entry.notes === 'string' && entry.notes.trim()
       ? { notes: entry.notes.trim().slice(0, 1000) }
       : typeof entry.notes === 'string'
@@ -431,10 +449,13 @@ export function toCleanDailyLog(entry: DailyLogEntry): DailyLogRecord {
 export function fromCleanDailyLog(rec: DailyLogRecord & Record<string, any>): DailyLogEntry {
   const safeDate = String(rec.date || rec.id || '').slice(0, 10) || getTodayLocalDateString();
   const parsedWater = Number(rec.waterLiters);
+  const safeDayType: NutritionDayType =
+    rec.dayType === 'strength' || rec.dayType === 'long_run' ? rec.dayType : 'base';
   return {
     date: safeDate,
     waterLiters: Number.isFinite(parsedWater) ? Math.max(0, Math.min(20, Math.round(parsedWater * 100) / 100)) : 0,
     ...(typeof rec.fastingDeclared === 'boolean' ? { fastingDeclared: rec.fastingDeclared } : {}),
+    dayType: safeDayType,
     ...(typeof rec.notes === 'string' ? { notes: rec.notes } : {}),
     ...(typeof rec.updatedAt === 'string' ? { updatedAt: rec.updatedAt } : {}),
   };

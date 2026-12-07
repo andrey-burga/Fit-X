@@ -10,8 +10,11 @@ import {
   sanitizeNumber,
 } from '../utils/numberInput';
 import {
+  LastExerciseSetRecord,
+  evaluateSetOverloadBadge,
   formatRoutineGoalLabel,
   getLastExerciseLift,
+  getLastExerciseSetsByNumber,
   resolvePlannedExerciseDisplay,
 } from '../utils/workoutHistoryHelpers';
 
@@ -45,7 +48,10 @@ export const WorkoutLogView: React.FC = () => {
     adjustRestTimer,
     resetRestTimer,
     toggleRestTimer,
+    skipRestTimer,
+    dismissRestCompletedAlert,
     isRestTimerRunning,
+    isRestCompletedAlert,
     isDemoMode,
     saveCompletedWorkoutOffline,
     pendingOfflineSetsCount,
@@ -66,6 +72,7 @@ export const WorkoutLogView: React.FC = () => {
   const [isSubmittingSet, setIsSubmittingSet] = useState(false);
   const [finishError, setFinishError] = useState<string | null>(null);
   const [isSyncingOffline, setIsSyncingOffline] = useState(false);
+  const [copiedSetId, setCopiedSetId] = useState<string | null>(null);
 
   // Elapsed Session Timer (derived from absolute timestamps)
   const [sessionSeconds, setSessionSeconds] = useState<number>(() =>
@@ -164,11 +171,28 @@ export const WorkoutLogView: React.FC = () => {
     );
   }, [currentExercise, executedWorkoutsHistory, workoutHistory, activeLiveWorkout?.id]);
 
+  // Per-set previous session benchmark (Serie 1, Serie 2, ...) for progressive overload
+  const liveLastSetsSummary = useMemo(() => {
+    if (!currentExercise) return null;
+    return getLastExerciseSetsByNumber(
+      currentExercise.exerciseId,
+      currentExercise.exerciseName,
+      executedWorkoutsHistory,
+      workoutHistory,
+      activeLiveWorkout?.id
+    );
+  }, [currentExercise, executedWorkoutsHistory, workoutHistory, activeLiveWorkout?.id]);
+
   // Next incomplete set for current exercise
   const nextIncompleteSet = useMemo(() => {
     if (!currentExercise) return null;
     return currentExercise.sets.find(s => !s.completed) || null;
   }, [currentExercise]);
+
+  const nextSetPrevRecord = useMemo(() => {
+    if (!nextIncompleteSet || !liveLastSetsSummary) return undefined;
+    return liveLastSetsSummary.setsByNumber[nextIncompleteSet.setNumber];
+  }, [nextIncompleteSet, liveLastSetsSummary]);
 
   // Sync working inputs with next incomplete set target values when switching exercises or completing a set
   useEffect(() => {
@@ -176,6 +200,8 @@ export const WorkoutLogView: React.FC = () => {
       const nextWeight =
         nextIncompleteSet.weightKg > 0
           ? sanitizeNumber(nextIncompleteSet.weightKg, 0, { min: 0, max: 1000, roundTo: 2 })
+          : nextSetPrevRecord && nextSetPrevRecord.weightKg > 0
+          ? sanitizeNumber(nextSetPrevRecord.weightKg, 0, { min: 0, max: 1000, roundTo: 2 })
           : liveLastLift && liveLastLift.weightKg > 0
           ? sanitizeNumber(liveLastLift.weightKg, 0, { min: 0, max: 1000, roundTo: 2 })
           : 0;
@@ -190,13 +216,17 @@ export const WorkoutLogView: React.FC = () => {
         const safeReps = sanitizeNumber(nextIncompleteSet.targetRepsMin, 1, { min: 1, max: 1000, integer: true });
         setCurrentReps(safeReps);
         setRepsInput(String(safeReps));
+      } else if (nextSetPrevRecord && nextSetPrevRecord.reps > 0) {
+        const safeReps = sanitizeNumber(nextSetPrevRecord.reps, 1, { min: 1, max: 1000, integer: true });
+        setCurrentReps(safeReps);
+        setRepsInput(String(safeReps));
       }
       if (nextIncompleteSet.targetRir !== undefined) {
         setSelectedRir(sanitizeNumber(nextIncompleteSet.targetRir, 2, { min: 0, max: 10, roundTo: 1 }));
       }
       setSelectedSetType(nextIncompleteSet.type || 'effective');
     }
-  }, [nextIncompleteSet, selectedExerciseIndex, liveLastLift]);
+  }, [nextIncompleteSet, selectedExerciseIndex, liveLastLift, nextSetPrevRecord]);
 
   // Sync elapsed session timer from absolute timestamps + immediate resync on unlock/focus
   const syncSessionSeconds = useCallback(() => {
@@ -325,10 +355,23 @@ export const WorkoutLogView: React.FC = () => {
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
-  // Rest Timer progress circle (aligned with active rest target duration)
-  const maxRest = Math.max(1, restTargetSeconds || currentExercise?.restSeconds || 120);
+  // Rest Timer progress circle (aligned with active rest target duration, 90s fallback)
+  const defaultExerciseRest = currentExercise?.restSeconds || 90;
+  const maxRest = Math.max(1, restTargetSeconds || defaultExerciseRest);
   const circumference = 175.929;
   const strokeOffset = circumference - (Math.min(maxRest, restTimerSeconds) / maxRest) * circumference;
+
+  // Real-time overload evaluation for the active working set
+  const liveWorkingOverloadBadge = useMemo(() => {
+    if (!nextIncompleteSet) return null;
+    return evaluateSetOverloadBadge(
+      currentWeight,
+      currentReps,
+      nextSetPrevRecord,
+      liveLastSetsSummary,
+      selectedSetType
+    );
+  }, [nextIncompleteSet, currentWeight, currentReps, nextSetPrevRecord, liveLastSetsSummary, selectedSetType]);
 
   // Real-time Epley 1RM calculation for the quick calculator
   const epleyCalcResult = useMemo(() => {
@@ -345,6 +388,15 @@ export const WorkoutLogView: React.FC = () => {
     const safe = sanitizeNumber(nextVal, 1, { min: 1, max: 1000, integer: true });
     setCurrentReps(safe);
     setRepsInput(String(safe));
+  };
+
+  const handleCopyPreviousSet = (prev: LastExerciseSetRecord, setId: string) => {
+    updateWeightValue(prev.weightKg);
+    updateRepsValue(prev.reps);
+    setCopiedSetId(setId);
+    window.setTimeout(() => {
+      setCopiedSetId(curr => (curr === setId ? null : curr));
+    }, 1400);
   };
 
   // Handle set commitment
@@ -1104,9 +1156,17 @@ export const WorkoutLogView: React.FC = () => {
   const totalCompletedSets = allCompletedSets.length;
   const sessionTonnage = activeLiveWorkout.totalTonnageKg;
   const estimatedCaloriesBurned = Math.round(sessionTonnage * 0.02 + (sessionSeconds / 60) * 5);
+  const showFloatingRestBar = isRestTimerRunning || restTimerSeconds > 0 || isRestCompletedAlert;
+  const restProgressPct = Math.min(100, Math.max(0, Math.round((restTimerSeconds / maxRest) * 100)));
 
   return (
-    <div className="flex flex-col w-full overflow-x-hidden animate-in fade-in duration-150 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-8">
+    <div
+      className={`flex flex-col w-full overflow-x-hidden animate-in fade-in duration-150 ${
+        showFloatingRestBar
+          ? 'pb-[calc(11.5rem+env(safe-area-inset-bottom))] md:pb-28'
+          : 'pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-8'
+      }`}
+    >
       {/* Top Gym Session Header */}
       <section className="w-full bg-surface-container-lowest px-3.5 sm:px-gutter-desktop py-3.5 sm:py-space-lg shadow-xs border-b border-surface-container/40">
         <div className="max-w-[1400px] mx-auto flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 sm:gap-space-lg">
@@ -1253,7 +1313,13 @@ export const WorkoutLogView: React.FC = () => {
       <section className="w-full bg-surface-container-low/60 px-3.5 sm:px-gutter-desktop py-3 sm:py-space-md shadow-xs border-b border-surface-container/40">
         <div className="max-w-[1400px] mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-3 sm:gap-space-md items-center">
           {/* Rest Timer */}
-          <div className="lg:col-span-5 bg-surface-container-lowest p-3.5 sm:p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col sm:flex-row items-center gap-3 sm:gap-space-md">
+          <div
+            className={`lg:col-span-5 p-3.5 sm:p-space-md rounded-xl shadow-xs border flex flex-col sm:flex-row items-center gap-3 sm:gap-space-md transition-colors ${
+              isRestCompletedAlert
+                ? 'bg-emerald-500/10 border-emerald-500/40'
+                : 'bg-surface-container-lowest border-surface-container/50'
+            }`}
+          >
             <div className="relative w-16 h-16 shrink-0 flex items-center justify-center cursor-pointer" onClick={toggleRestTimer}>
               <svg className="w-16 h-16 transform -rotate-90" viewBox="0 0 64 64">
                 <circle
@@ -1266,7 +1332,7 @@ export const WorkoutLogView: React.FC = () => {
                   strokeWidth="4"
                 />
                 <circle
-                  className="text-primary transition-all duration-300"
+                  className={`${isRestCompletedAlert ? 'text-emerald-500' : 'text-primary'} transition-all duration-300`}
                   cx="32"
                   cy="32"
                   fill="none"
@@ -1279,20 +1345,36 @@ export const WorkoutLogView: React.FC = () => {
                 />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="material-symbols-outlined text-primary text-xl">
-                  {isRestTimerRunning ? 'hourglass_top' : restTimerSeconds === 0 ? 'play_arrow' : 'pause'}
+                <span className={`material-symbols-outlined text-xl ${isRestCompletedAlert ? 'text-emerald-600 dark:text-emerald-400' : 'text-primary'}`}>
+                  {isRestCompletedAlert
+                    ? 'notifications_active'
+                    : isRestTimerRunning
+                    ? 'hourglass_top'
+                    : restTimerSeconds === 0
+                    ? 'play_arrow'
+                    : 'pause'}
                 </span>
               </div>
             </div>
 
-            <div className="flex-1 flex flex-col gap-1 w-full text-center sm:text-left">
-              <div className="flex items-center justify-between">
+            <div className="flex-1 flex flex-col gap-1.5 w-full text-center sm:text-left min-w-0">
+              <div className="flex items-center justify-between gap-2">
                 <span className="font-label-sm text-label-sm uppercase tracking-wider text-secondary font-semibold">
                   Descanso Entre Series
                 </span>
-                <span className="font-code-data text-code-data text-primary font-semibold flex items-center gap-0.5">
+                <span
+                  className={`font-code-data text-code-data font-semibold flex items-center gap-0.5 ${
+                    isRestCompletedAlert ? 'text-emerald-600 dark:text-emerald-400' : 'text-primary'
+                  }`}
+                >
                   <span className="material-symbols-outlined text-sm">vibration</span>
-                  {isRestTimerRunning ? 'Alerta ON' : restTimerSeconds === 0 ? 'Listo' : 'Pausado'}
+                  {isRestCompletedAlert
+                    ? '¡Siguiente serie!'
+                    : isRestTimerRunning
+                    ? 'Activo'
+                    : restTimerSeconds === 0
+                    ? 'Listo'
+                    : 'Pausado'}
                 </span>
               </div>
               <div className="flex items-baseline justify-center sm:justify-start gap-1.5">
@@ -1303,7 +1385,23 @@ export const WorkoutLogView: React.FC = () => {
                   / {formatTime(maxRest)} min
                 </span>
               </div>
-              <div className="flex items-center justify-center sm:justify-start gap-1.5 pt-1">
+              <div className="flex flex-nowrap items-center justify-center sm:justify-start gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {[60, 90, 120, 180].map(preset => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => resetRestTimer(preset)}
+                    className={`shrink-0 min-h-9 sm:min-h-0 px-2.5 py-1 sm:py-0.5 rounded-lg text-[11px] font-code-data font-semibold transition-colors cursor-pointer ${
+                      restTargetSeconds === preset && isRestTimerRunning
+                        ? 'bg-primary text-on-primary'
+                        : 'bg-surface-container-low hover:bg-surface-container text-secondary hover:text-on-surface'
+                    }`}
+                  >
+                    {preset}s
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 pt-0.5">
                 <button
                   onClick={() => adjustRestTimer(-15)}
                   className="min-h-10 sm:min-h-0 px-3 sm:px-2 py-1 sm:py-0.5 rounded-lg sm:rounded bg-surface-container-low hover:bg-surface-container text-on-surface-variant font-code-data text-code-data transition-colors cursor-pointer"
@@ -1312,18 +1410,25 @@ export const WorkoutLogView: React.FC = () => {
                   -15s
                 </button>
                 <button
-                  onClick={() => adjustRestTimer(30)}
+                  onClick={() => adjustRestTimer(15)}
                   className="min-h-10 sm:min-h-0 px-3 sm:px-2 py-1 sm:py-0.5 rounded-lg sm:rounded bg-surface-container-low hover:bg-surface-container text-on-surface-variant font-code-data text-code-data transition-colors cursor-pointer"
                   type="button"
                 >
-                  +30s
+                  +15s
                 </button>
                 <button
-                  onClick={() => resetRestTimer(currentExercise?.restSeconds || 120)}
-                  className="min-h-10 sm:min-h-0 px-3 sm:px-2 py-1 sm:py-0.5 rounded-lg sm:rounded bg-surface-container-low hover:bg-surface-container text-secondary font-code-data text-code-data transition-colors ml-auto flex items-center gap-0.5 cursor-pointer"
+                  onClick={() => resetRestTimer(defaultExerciseRest)}
+                  className="min-h-10 sm:min-h-0 px-3 sm:px-2 py-1 sm:py-0.5 rounded-lg sm:rounded bg-surface-container-low hover:bg-surface-container text-secondary font-code-data text-code-data transition-colors flex items-center gap-0.5 cursor-pointer"
                   type="button"
                 >
-                  <span className="material-symbols-outlined text-xs">restart_alt</span> Reset
+                  <span className="material-symbols-outlined text-xs">restart_alt</span> Reiniciar
+                </button>
+                <button
+                  onClick={skipRestTimer}
+                  className="min-h-10 sm:min-h-0 px-3 sm:px-2 py-1 sm:py-0.5 rounded-lg sm:rounded bg-surface-container-low hover:bg-surface-container text-secondary hover:text-on-surface font-code-data text-code-data transition-colors ml-auto cursor-pointer"
+                  type="button"
+                >
+                  Omitir
                 </button>
               </div>
             </div>
@@ -1549,61 +1654,113 @@ export const WorkoutLogView: React.FC = () => {
                   </div>
 
                   {/* List of sets */}
-                  {currentExercise.sets.map((set, setIdx) => {
+                  {currentExercise.sets.map((set, _setIdx) => {
                     const isSetCompleted = set.completed;
                     const isWorkingSet = !isSetCompleted && set.id === nextIncompleteSet?.id;
+                    const prevSet = liveLastSetsSummary?.setsByNumber[set.setNumber];
 
                     if (isSetCompleted) {
+                      const completedBadge = evaluateSetOverloadBadge(
+                        set.weightKg,
+                        set.reps,
+                        prevSet,
+                        liveLastSetsSummary,
+                        set.type
+                      );
                       return (
                         <div
                           key={set.id}
-                          className="grid grid-cols-12 items-center px-space-sm py-2 rounded-xl bg-surface-container-low/50 text-on-surface font-label-md text-label-md border border-surface-container/30"
+                          className="flex flex-col gap-1 px-space-sm py-2 rounded-xl bg-surface-container-low/50 text-on-surface font-label-md text-label-md border border-surface-container/30"
                         >
-                          <div className="col-span-3 sm:col-span-2 flex items-center gap-1.5">
-                            <span className="w-5 h-5 rounded-full bg-primary/20 text-primary flex items-center justify-center font-code-data text-[10px] font-bold">
-                              {set.setNumber}
-                            </span>
-                            <span className="text-xs text-primary font-semibold capitalize">
-                              {set.type === 'warmup' ? 'Aprox' : `Efectiva ${set.setNumber}`}
-                            </span>
+                          <div className="grid grid-cols-12 items-center gap-1">
+                            <div className="col-span-3 sm:col-span-2 flex items-center gap-1.5">
+                              <span className="w-5 h-5 rounded-full bg-primary/20 text-primary flex items-center justify-center font-code-data text-[10px] font-bold shrink-0">
+                                {set.setNumber}
+                              </span>
+                              <span className="text-xs text-primary font-semibold capitalize truncate">
+                                {set.type === 'warmup' ? 'Aprox' : `Efectiva ${set.setNumber}`}
+                              </span>
+                            </div>
+                            <div className="col-span-3 sm:col-span-3 text-center font-semibold tabular-nums">
+                              {set.weightKg.toFixed(1)} kg
+                            </div>
+                            <div className="col-span-2 sm:col-span-2 text-center font-bold tabular-nums">{set.reps}</div>
+                            <div className="col-span-2 sm:col-span-2 text-center">
+                              <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary font-semibold text-xs">
+                                RIR {set.rir}
+                              </span>
+                            </div>
+                            <div className="col-span-2 sm:col-span-3 text-right">
+                              <span className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-0.5 rounded-full bg-primary/15 text-primary text-[11px] sm:text-xs font-bold tabular-nums">
+                                <span className="material-symbols-outlined text-xs">check_circle</span>{' '}
+                                <span className="hidden sm:inline">{set.estimated1RM} kg 1RM</span>
+                                <span className="sm:hidden">{set.estimated1RM}</span>
+                              </span>
+                            </div>
                           </div>
-                          <div className="col-span-3 sm:col-span-3 text-center font-semibold">
-                            {set.weightKg.toFixed(1)} kg
-                          </div>
-                          <div className="col-span-2 sm:col-span-2 text-center font-bold">{set.reps}</div>
-                          <div className="col-span-2 sm:col-span-2 text-center">
-                            <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary font-semibold text-xs">
-                              RIR {set.rir}
+                          <div className="flex items-center justify-between gap-2 pl-6 text-[11px] text-secondary font-code-data tabular-nums">
+                            <span>
+                              Ant: {prevSet ? `${prevSet.weightKg} kg × ${prevSet.reps}` : '—'}
                             </span>
-                          </div>
-                          <div className="col-span-2 sm:col-span-3 text-right">
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-primary/15 text-primary text-xs font-bold">
-                              <span className="material-symbols-outlined text-xs">check_circle</span>{' '}
-                              {set.estimated1RM} kg 1RM
-                            </span>
+                            {completedBadge && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 text-[10px] font-bold">
+                                <span className="material-symbols-outlined text-[12px]">trending_up</span>
+                                {completedBadge.label}
+                              </span>
+                            )}
                           </div>
                         </div>
                       );
                     }
 
                     if (isWorkingSet) {
+                      const isCopied = copiedSetId === set.id;
                       return (
                         <div
                           key={set.id}
                           className="rounded-2xl p-3.5 sm:p-space-md shadow-xs bg-gradient-to-br from-surface-container-lowest to-surface-container-low flex flex-col gap-3 sm:gap-space-md border border-primary/40 mt-1"
                         >
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                              <span className="w-6 h-6 rounded-full bg-primary text-on-primary flex items-center justify-center font-code-data text-xs font-bold shadow-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="w-6 h-6 rounded-full bg-primary text-on-primary flex items-center justify-center font-code-data text-xs font-bold shadow-xs shrink-0">
                                 {set.setNumber}
                               </span>
-                              <span className="font-headline-sm text-headline-sm text-on-surface font-bold">
+                              <span className="font-headline-sm text-headline-sm text-on-surface font-bold truncate">
                                 Serie {set.setNumber} (Actual en curso)
                               </span>
+                              {liveWorkingOverloadBadge && (
+                                <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 text-[11px] font-bold shrink-0">
+                                  <span className="material-symbols-outlined text-[13px]">trending_up</span>
+                                  {liveWorkingOverloadBadge.label}
+                                </span>
+                              )}
                             </div>
-                            <span className="hidden sm:inline-flex items-center gap-1 font-label-sm text-label-sm text-primary font-bold">
-                              Listo para registrar
-                            </span>
+
+                            {prevSet ? (
+                              <button
+                                type="button"
+                                onClick={() => handleCopyPreviousSet(prevSet, set.id)}
+                                title="Copiar peso y repeticiones de tu última sesión"
+                                className={`min-h-10 sm:min-h-8 px-2.5 py-1 rounded-lg border text-xs font-code-data font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer tabular-nums shrink-0 ${
+                                  isCopied
+                                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-400'
+                                    : 'bg-surface-container-lowest hover:bg-surface-container border-surface-container text-on-surface'
+                                }`}
+                              >
+                                <span className="material-symbols-outlined text-[15px] text-primary">
+                                  {isCopied ? 'check' : 'content_copy'}
+                                </span>
+                                <span>
+                                  {isCopied
+                                    ? 'Copiado'
+                                    : `Ant: ${prevSet.weightKg} kg × ${prevSet.reps}`}
+                                </span>
+                              </button>
+                            ) : (
+                              <span className="px-2 py-1 rounded-lg bg-surface-container/60 text-secondary text-xs font-code-data shrink-0">
+                                Ant: —
+                              </span>
+                            )}
                           </div>
 
                           {/* Set Type Switcher (Effective vs Warm-up vs Drop set) */}
@@ -1795,7 +1952,7 @@ export const WorkoutLogView: React.FC = () => {
                             <span>
                               {isSubmittingSet
                                 ? 'Guardando serie...'
-                                : `Registrar Serie ${set.setNumber} (${currentExercise.restSeconds}s)`}
+                                : `Registrar Serie ${set.setNumber} (${defaultExerciseRest}s)`}
                             </span>
                           </button>
                         </div>
@@ -1803,29 +1960,53 @@ export const WorkoutLogView: React.FC = () => {
                     }
 
                     // Upcoming queued set
+                    const isCopiedQueued = copiedSetId === set.id;
                     return (
                       <div
                         key={set.id}
-                        className="grid grid-cols-12 items-center px-space-sm py-2 rounded-xl bg-surface-container-low/20 text-secondary font-label-md text-label-md border border-surface-container/20 opacity-70"
+                        className="flex flex-col gap-1 px-space-sm py-2 rounded-xl bg-surface-container-low/20 text-secondary font-label-md text-label-md border border-surface-container/20"
                       >
-                        <div className="col-span-3 sm:col-span-2 flex items-center gap-1.5">
-                          <span className="w-5 h-5 rounded-full bg-surface-container text-secondary flex items-center justify-center font-code-data text-[10px]">
-                            {set.setNumber}
-                          </span>
-                          <span className="text-xs">Serie {set.setNumber}</span>
+                        <div className="grid grid-cols-12 items-center gap-1 opacity-80">
+                          <div className="col-span-3 sm:col-span-2 flex items-center gap-1.5">
+                            <span className="w-5 h-5 rounded-full bg-surface-container text-secondary flex items-center justify-center font-code-data text-[10px]">
+                              {set.setNumber}
+                            </span>
+                            <span className="text-xs">Serie {set.setNumber}</span>
+                          </div>
+                          <div className="col-span-3 sm:col-span-3 text-center tabular-nums">
+                            {set.weightKg > 0 ? `${set.weightKg} kg` : '—'}
+                          </div>
+                          <div className="col-span-2 sm:col-span-2 text-center tabular-nums">
+                            {set.targetRepsMin || 8}
+                            {set.targetRepsMax && set.targetRepsMax !== set.targetRepsMin ? `-${set.targetRepsMax}` : ''} reps
+                          </div>
+                          <div className="col-span-2 sm:col-span-2 text-center text-xs tabular-nums">
+                            RIR {set.targetRir ?? 2}
+                          </div>
+                          <div className="col-span-2 sm:col-span-3 text-right text-xs">
+                            <span>En cola</span>
+                          </div>
                         </div>
-                        <div className="col-span-3 sm:col-span-3 text-center tabular-nums">
-                          {set.weightKg > 0 ? `${set.weightKg} kg` : '—'}
-                        </div>
-                        <div className="col-span-2 sm:col-span-2 text-center tabular-nums">
-                          {set.targetRepsMin || 8}
-                          {set.targetRepsMax && set.targetRepsMax !== set.targetRepsMin ? `-${set.targetRepsMax}` : ''} reps
-                        </div>
-                        <div className="col-span-2 sm:col-span-2 text-center text-xs tabular-nums">
-                          RIR {set.targetRir ?? 2}
-                        </div>
-                        <div className="col-span-2 sm:col-span-3 text-right text-xs">
-                          <span>En cola</span>
+                        <div className="flex items-center justify-between gap-2 pl-6 text-[11px] font-code-data tabular-nums">
+                          {prevSet ? (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyPreviousSet(prevSet, set.id)}
+                              className="inline-flex items-center gap-1 text-secondary hover:text-primary transition-colors cursor-pointer py-0.5"
+                              title="Copiar esta carga previa a la serie en curso"
+                            >
+                              <span className="material-symbols-outlined text-[13px] text-primary">
+                                {isCopiedQueued ? 'check' : 'content_copy'}
+                              </span>
+                              <span>
+                                {isCopiedQueued
+                                  ? 'Copiado a serie actual'
+                                  : `Ant: ${prevSet.weightKg} kg × ${prevSet.reps}`}
+                              </span>
+                            </button>
+                          ) : (
+                            <span className="text-secondary/75">Ant: —</span>
+                          )}
                         </div>
                       </div>
                     );
@@ -2272,6 +2453,163 @@ export const WorkoutLogView: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+      {/* COMPACT FLOATING REST TIMER BAR (positioned cleanly above MobileBottomNav) */}
+      {showFloatingRestBar && (
+        <aside
+          aria-label="Temporizador de descanso"
+          className={`fixed inset-x-3 bottom-[calc(4.35rem+env(safe-area-inset-bottom))] md:inset-x-auto md:right-6 md:bottom-6 md:w-[430px] z-30 rounded-2xl shadow-xl border backdrop-blur-xl overflow-hidden transition-colors ${
+            isRestCompletedAlert
+              ? 'bg-emerald-950/95 text-white border-emerald-400/60'
+              : 'bg-surface-container-lowest/95 text-on-surface border-outline-variant/60'
+          }`}
+        >
+          <div className="w-full h-1 bg-surface-container-highest overflow-hidden">
+            <div
+              className={`h-full transition-all duration-300 ${
+                isRestCompletedAlert ? 'bg-emerald-400 w-full' : 'bg-primary'
+              }`}
+              style={!isRestCompletedAlert ? { width: `${restProgressPct}%` } : undefined}
+            />
+          </div>
+
+          <div className="p-2.5 sm:p-3 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={isRestCompletedAlert ? dismissRestCompletedAlert : toggleRestTimer}
+                  aria-label={
+                    isRestCompletedAlert
+                      ? 'Confirmar descanso completado'
+                      : isRestTimerRunning
+                      ? 'Pausar descanso'
+                      : 'Reanudar descanso'
+                  }
+                  className={`w-10 h-10 min-w-10 rounded-xl flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                    isRestCompletedAlert
+                      ? 'bg-emerald-500 text-white'
+                      : 'bg-primary/15 text-primary hover:bg-primary/25'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-xl">
+                    {isRestCompletedAlert
+                      ? 'notifications_active'
+                      : isRestTimerRunning
+                      ? 'pause'
+                      : 'play_arrow'}
+                  </span>
+                </button>
+                <div className="flex flex-col min-w-0 leading-tight">
+                  <span
+                    className={`text-[10px] font-bold uppercase tracking-wider truncate ${
+                      isRestCompletedAlert ? 'text-emerald-300' : 'text-secondary'
+                    }`}
+                  >
+                    {isRestCompletedAlert
+                      ? '¡Descanso terminado! Siguiente serie'
+                      : 'Descanso automático'}
+                  </span>
+                  <div className="flex items-baseline gap-1.5 tabular-nums">
+                    <span className="font-mono text-lg font-extrabold tracking-tight">
+                      {formatTime(restTimerSeconds)}
+                    </span>
+                    <span
+                      className={`font-mono text-[11px] ${
+                        isRestCompletedAlert ? 'text-emerald-200/80' : 'text-secondary'
+                      }`}
+                    >
+                      / {formatTime(maxRest)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => adjustRestTimer(-15)}
+                  className={`min-h-10 px-2.5 rounded-lg text-xs font-code-data font-semibold cursor-pointer transition-colors ${
+                    isRestCompletedAlert
+                      ? 'bg-white/10 hover:bg-white/20 text-white'
+                      : 'bg-surface-container-low hover:bg-surface-container text-on-surface'
+                  }`}
+                >
+                  -15s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => adjustRestTimer(15)}
+                  className={`min-h-10 px-2.5 rounded-lg text-xs font-code-data font-semibold cursor-pointer transition-colors ${
+                    isRestCompletedAlert
+                      ? 'bg-white/10 hover:bg-white/20 text-white'
+                      : 'bg-surface-container-low hover:bg-surface-container text-on-surface'
+                  }`}
+                >
+                  +15s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => resetRestTimer(defaultExerciseRest)}
+                  aria-label="Reiniciar descanso"
+                  title="Reiniciar"
+                  className={`min-h-10 min-w-10 px-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center cursor-pointer transition-colors ${
+                    isRestCompletedAlert
+                      ? 'bg-white/10 hover:bg-white/20 text-white'
+                      : 'bg-surface-container-low hover:bg-surface-container text-secondary hover:text-on-surface'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-base">restart_alt</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={isRestCompletedAlert ? dismissRestCompletedAlert : skipRestTimer}
+                  className={`min-h-10 px-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                    isRestCompletedAlert
+                      ? 'bg-emerald-500 hover:bg-emerald-400 text-white'
+                      : 'bg-surface-container text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {isRestCompletedAlert ? 'Listo' : 'Omitir'}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {[60, 90, 120, 180].map(preset => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => resetRestTimer(preset)}
+                  className={`shrink-0 min-h-8 px-2.5 rounded-lg text-[11px] font-code-data font-semibold cursor-pointer transition-colors ${
+                    restTargetSeconds === preset && isRestTimerRunning
+                      ? 'bg-primary text-on-primary'
+                      : isRestCompletedAlert
+                      ? 'bg-white/10 hover:bg-white/20 text-emerald-100'
+                      : 'bg-surface-container-low hover:bg-surface-container text-secondary hover:text-on-surface'
+                  }`}
+                >
+                  {preset}s
+                </button>
+              ))}
+              {![60, 90, 120, 180].includes(defaultExerciseRest) && (
+                <button
+                  type="button"
+                  onClick={() => resetRestTimer(defaultExerciseRest)}
+                  className={`shrink-0 min-h-8 px-2.5 rounded-lg text-[11px] font-code-data font-semibold cursor-pointer transition-colors ${
+                    restTargetSeconds === defaultExerciseRest && isRestTimerRunning
+                      ? 'bg-primary text-on-primary'
+                      : isRestCompletedAlert
+                      ? 'bg-white/10 hover:bg-white/20 text-emerald-100'
+                      : 'bg-surface-container-low hover:bg-surface-container text-secondary hover:text-on-surface'
+                  }`}
+                >
+                  {defaultExerciseRest}s (rutina)
+                </button>
+              )}
+            </div>
+          </div>
+        </aside>
       )}
     </div>
   );

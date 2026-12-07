@@ -1,3 +1,5 @@
+import type { DayTypeMacroAdjustments, NutritionDayType } from './nutrition';
+
 export type AuthStatus = 'initializing' | 'authenticated' | 'unauthenticated' | 'email_verification_required' | 'error';
 
 export type NavigationPath =
@@ -113,6 +115,7 @@ export interface DailyLogEntry {
   date: string; // YYYY-MM-DD
   waterLiters: number;
   fastingDeclared?: boolean;
+  dayType?: NutritionDayType;
   notes?: string;
   updatedAt?: string;
 }
@@ -144,6 +147,7 @@ export interface BiometricConfig {
   targetProteinG: number;
   targetFatG: number;
   targetCarbsG: number;
+  dayTypeMacroAdjustments?: DayTypeMacroAdjustments;
   // Metadatos de auditoría y reversibilidad (Incremento 7C.1)
   lastAppliedPeriodization?: {
     phase: string;

@@ -108,6 +108,26 @@ function normalizeAndEnrichBiometrics(payload: Record<string, unknown>): Record<
     typeof payload.targetCarbsG === 'number' &&
     Number.isFinite(payload.targetCarbsG);
 
+  const normalizedDayTypeAdjustments = (() => {
+    const raw = payload.dayTypeMacroAdjustments;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const obj = raw as Record<string, any>;
+    const clamp = (val: unknown, min: number, max: number, fallback: number) => {
+      const n = Number(val);
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fallback;
+    };
+    return {
+      strength: {
+        carbsDeltaG: clamp(obj.strength?.carbsDeltaG, -300, 400, 30),
+        fatsDeltaG: clamp(obj.strength?.fatsDeltaG, -100, 150, 0),
+      },
+      longRun: {
+        carbsDeltaG: clamp(obj.longRun?.carbsDeltaG, -300, 400, 90),
+        fatsDeltaG: clamp(obj.longRun?.fatsDeltaG, -100, 150, 0),
+      },
+    };
+  })();
+
   if (hasExplicitMacros) {
     return {
       ...payload,
@@ -116,6 +136,7 @@ function normalizeAndEnrichBiometrics(payload: Record<string, unknown>): Record<
       fatPerKg,
       bmr,
       tdee,
+      ...(normalizedDayTypeAdjustments ? { dayTypeMacroAdjustments: normalizedDayTypeAdjustments } : {}),
     };
   }
 
@@ -148,6 +169,7 @@ function normalizeAndEnrichBiometrics(payload: Record<string, unknown>): Record<
     targetProteinG,
     targetFatG,
     targetCarbsG,
+    ...(normalizedDayTypeAdjustments ? { dayTypeMacroAdjustments: normalizedDayTypeAdjustments } : {}),
   };
 }
 
@@ -554,6 +576,12 @@ export class AthleteDataService {
         : typeof prevPayload.notes === 'string'
           ? prevPayload.notes
           : '';
+    const dayType =
+      payload.dayType === 'base' || payload.dayType === 'strength' || payload.dayType === 'long_run'
+        ? payload.dayType
+        : prevPayload.dayType === 'strength' || prevPayload.dayType === 'long_run'
+          ? prevPayload.dayType
+          : 'base';
 
     const item: UserDataItem = {
       pk,
@@ -568,6 +596,7 @@ export class AthleteDataService {
         date: safeDate,
         waterLiters,
         fastingDeclared,
+        dayType,
         notes,
         updatedAt: nowIso,
       },

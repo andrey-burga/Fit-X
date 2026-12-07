@@ -59,6 +59,7 @@ export const WeeklyMenuView: React.FC = () => {
     logPlannedMeal,
     logRecipeToday,
     logDayMenuToDailyLog,
+    copyWeeklyPlanDayToDays,
     syncMealPlanToGroceries,
     biometrics,
     hasBiometricsConfigured,
@@ -68,6 +69,9 @@ export const WeeklyMenuView: React.FC = () => {
   } = useApp();
 
   const [isSubstitutionModalOpen, setIsSubstitutionModalOpen] = useState(false);
+  const [isCopyDayModalOpen, setIsCopyDayModalOpen] = useState(false);
+  const [copyTargetDates, setCopyTargetDates] = useState<string[]>([]);
+  const [isCopyingDayPlan, setIsCopyingDayPlan] = useState(false);
 
   const [viewMode, setViewMode] = useState<'detail' | 'matrix' | 'recipes'>('detail');
   const [isSyncingGroceries, setIsSyncingGroceries] = useState(false);
@@ -256,6 +260,33 @@ export const WeeklyMenuView: React.FC = () => {
       await logDayMenuToDailyLog(selectedDayDate);
     } finally {
       setIsLoggingDayMenu(false);
+    }
+  };
+
+  const openCopyDayModal = () => {
+    const emptyTargets = computedWeekDays
+      .filter(d => d.dateStr !== selectedDayDate && !d.hasMeals)
+      .map(d => d.dateStr);
+    setCopyTargetDates(emptyTargets);
+    setIsCopyDayModalOpen(true);
+  };
+
+  const toggleCopyTargetDate = (dateStr: string) => {
+    setCopyTargetDates(prev =>
+      prev.includes(dateStr) ? prev.filter(d => d !== dateStr) : [...prev, dateStr]
+    );
+  };
+
+  const handleConfirmCopyDay = async () => {
+    if (copyTargetDates.length === 0 || isCopyingDayPlan) return;
+    setIsCopyingDayPlan(true);
+    try {
+      const copied = await copyWeeklyPlanDayToDays(selectedDayDate, copyTargetDates);
+      if (copied > 0) {
+        setIsCopyDayModalOpen(false);
+      }
+    } finally {
+      setIsCopyingDayPlan(false);
     }
   };
 
@@ -663,6 +694,15 @@ export const WeeklyMenuView: React.FC = () => {
                       ? 'Registrando menú...'
                       : 'Pasar menú al Registro'}
                   </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openCopyDayModal}
+                  disabled={currentDayInfo.mealCount === 0}
+                  className="min-h-11 sm:min-h-0 px-space-md py-2 bg-surface-container-low hover:bg-surface-container text-on-surface rounded-xl font-label-md text-label-md font-medium border border-surface-container transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  <span className="material-symbols-outlined text-base text-primary">content_copy</span>
+                  <span>Copiar día a...</span>
                 </button>
                 <button
                   type="button"
@@ -1478,6 +1518,132 @@ export const WeeklyMenuView: React.FC = () => {
         onClose={() => setIsSubstitutionModalOpen(false)}
         mode="daily-log"
       />
+
+      {isCopyDayModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4 animate-in fade-in duration-150"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="copy-week-day-title"
+        >
+          <div className="bg-surface-container-lowest w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-surface-container shadow-xl overflow-hidden flex flex-col max-h-[85vh]">
+            <div className="px-5 py-4 border-b border-surface-container flex items-center justify-between gap-3">
+              <div>
+                <h2 id="copy-week-day-title" className="font-headline-sm text-base font-bold text-on-surface">
+                  Copiar menú a otros días
+                </h2>
+                <p className="text-xs text-on-surface-variant tabular-nums">
+                  Origen: {currentDayInfo.dayFull} ({currentDayInfo.mealCount} momentos · {currentDayInfo.kcal} kcal)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCopyDayModalOpen(false)}
+                className="min-h-10 min-w-10 rounded-lg text-on-surface-variant hover:bg-surface-container flex items-center justify-center cursor-pointer"
+                aria-label="Cerrar"
+              >
+                <span className="material-symbols-outlined text-xl">close</span>
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-on-surface-variant uppercase tracking-wider">
+                  Días de destino
+                </span>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCopyTargetDates(
+                        computedWeekDays
+                          .filter(d => d.dateStr !== selectedDayDate && !d.hasMeals)
+                          .map(d => d.dateStr)
+                      )
+                    }
+                    className="font-semibold text-primary hover:underline cursor-pointer"
+                  >
+                    Solo vacíos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCopyTargetDates(
+                        computedWeekDays
+                          .filter(d => d.dateStr !== selectedDayDate)
+                          .map(d => d.dateStr)
+                      )
+                    }
+                    className="font-semibold text-primary hover:underline cursor-pointer"
+                  >
+                    Todos
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                {computedWeekDays
+                  .filter(d => d.dateStr !== selectedDayDate)
+                  .map(day => {
+                    const checked = copyTargetDates.includes(day.dateStr);
+                    return (
+                      <button
+                        key={day.dateStr}
+                        type="button"
+                        onClick={() => toggleCopyTargetDate(day.dateStr)}
+                        className={`w-full min-h-11 px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          checked
+                            ? 'bg-primary/10 border-primary'
+                            : 'bg-surface-container-low/60 border-surface-container hover:border-primary/40'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`material-symbols-outlined text-lg shrink-0 ${
+                              checked ? 'text-primary' : 'text-on-surface-variant'
+                            }`}
+                          >
+                            {checked ? 'check_box' : 'check_box_outline_blank'}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-on-surface truncate">
+                              {day.dayFull}
+                            </p>
+                            <p className="text-xs text-on-surface-variant tabular-nums">
+                              {day.hasMeals
+                                ? `Ya tiene ${day.kcal} kcal (${day.mealCount} momentos) · se reemplazará`
+                                : 'Día sin comidas asignadas'}
+                            </p>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+
+            <div className="px-5 py-4 border-t border-surface-container flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsCopyDayModalOpen(false)}
+                className="min-h-11 px-4 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container text-sm font-semibold text-on-surface cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={copyTargetDates.length === 0 || isCopyingDayPlan}
+                onClick={handleConfirmCopyDay}
+                className="min-h-11 px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-sm font-bold cursor-pointer disabled:opacity-50"
+              >
+                {isCopyingDayPlan
+                  ? 'Copiando...'
+                  : `Copiar a ${copyTargetDates.length} ${copyTargetDates.length === 1 ? 'día' : 'días'}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

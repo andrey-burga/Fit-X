@@ -107,6 +107,10 @@ export interface BiometricsPayload {
   targetProteinG: number;
   targetFatG: number;
   targetCarbsG: number;
+  dayTypeMacroAdjustments?: {
+    strength: { carbsDeltaG: number; fatsDeltaG: number };
+    longRun: { carbsDeltaG: number; fatsDeltaG: number };
+  };
   lastAppliedPeriodization?: {
     phase: string;
     athleteGoal: AthleteGoal;
@@ -180,6 +184,7 @@ export interface DailyLogRecord {
   date: string; // YYYY-MM-DD
   waterLiters: number;
   fastingDeclared?: boolean;
+  dayType?: 'base' | 'strength' | 'long_run';
   notes?: string;
   updatedAt?: string;
 }

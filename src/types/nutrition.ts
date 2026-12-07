@@ -200,3 +200,141 @@ export interface WeeklyMealPlan {
   createdAt: string;
   updatedAt: string;
 }
+
+export type NutritionDayType = 'base' | 'strength' | 'long_run';
+
+export interface DayTypeMacroDelta {
+  carbsDeltaG: number;
+  fatsDeltaG: number;
+}
+
+export interface DayTypeMacroAdjustments {
+  strength: DayTypeMacroDelta;
+  longRun: DayTypeMacroDelta;
+}
+
+export const DEFAULT_DAY_TYPE_MACRO_ADJUSTMENTS: DayTypeMacroAdjustments = {
+  strength: { carbsDeltaG: 30, fatsDeltaG: 0 },
+  longRun: { carbsDeltaG: 90, fatsDeltaG: 0 },
+};
+
+export const NUTRITION_DAY_TYPE_META: Record<
+  NutritionDayType,
+  { id: NutritionDayType; label: string; shortLabel: string; description: string }
+> = {
+  base: {
+    id: 'base',
+    label: 'Base',
+    shortLabel: 'Base',
+    description: 'Metas estándar de tu protocolo nutricional',
+  },
+  strength: {
+    id: 'strength',
+    label: 'Fuerza',
+    shortLabel: 'Fuerza',
+    description: 'Ajuste para sesiones de fuerza e hipertrofia',
+  },
+  long_run: {
+    id: 'long_run',
+    label: 'Fondo Running',
+    shortLabel: 'Fondo Running',
+    description: 'Carga energética para running largo o alto volumen aeróbico',
+  },
+};
+
+export function normalizeDayTypeMacroAdjustments(
+  raw?: Partial<DayTypeMacroAdjustments> | null
+): DayTypeMacroAdjustments {
+  const clampCarbs = (val: unknown, fallback: number) => {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(-300, Math.min(400, Math.round(n)));
+  };
+  const clampFats = (val: unknown, fallback: number) => {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(-100, Math.min(150, Math.round(n)));
+  };
+  return {
+    strength: {
+      carbsDeltaG: clampCarbs(
+        raw?.strength?.carbsDeltaG,
+        DEFAULT_DAY_TYPE_MACRO_ADJUSTMENTS.strength.carbsDeltaG
+      ),
+      fatsDeltaG: clampFats(
+        raw?.strength?.fatsDeltaG,
+        DEFAULT_DAY_TYPE_MACRO_ADJUSTMENTS.strength.fatsDeltaG
+      ),
+    },
+    longRun: {
+      carbsDeltaG: clampCarbs(
+        raw?.longRun?.carbsDeltaG,
+        DEFAULT_DAY_TYPE_MACRO_ADJUSTMENTS.longRun.carbsDeltaG
+      ),
+      fatsDeltaG: clampFats(
+        raw?.longRun?.fatsDeltaG,
+        DEFAULT_DAY_TYPE_MACRO_ADJUSTMENTS.longRun.fatsDeltaG
+      ),
+    },
+  };
+}
+
+export function computeAdjustedMacroTargets(
+  base: {
+    targetCalories: number;
+    targetProteinG: number;
+    targetFatG: number;
+    targetCarbsG: number;
+    dayTypeMacroAdjustments?: Partial<DayTypeMacroAdjustments>;
+  },
+  dayType: NutritionDayType = 'base'
+): {
+  dayType: NutritionDayType;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fats: number;
+  carbsDeltaG: number;
+  fatsDeltaG: number;
+  caloriesDelta: number;
+} {
+  const baseCalories = base.targetCalories > 0 ? Math.round(base.targetCalories) : 2300;
+  const baseProtein = base.targetProteinG > 0 ? Math.round(base.targetProteinG) : 150;
+  const baseCarbs = base.targetCarbsG >= 0 ? Math.round(base.targetCarbsG) : 250;
+  const baseFats = base.targetFatG > 0 ? Math.round(base.targetFatG) : 65;
+
+  if (dayType === 'base') {
+    return {
+      dayType: 'base',
+      calories: baseCalories,
+      protein: baseProtein,
+      carbs: baseCarbs,
+      fats: baseFats,
+      carbsDeltaG: 0,
+      fatsDeltaG: 0,
+      caloriesDelta: 0,
+    };
+  }
+
+  const normalized = normalizeDayTypeMacroAdjustments(base.dayTypeMacroAdjustments);
+  const delta = dayType === 'strength' ? normalized.strength : normalized.longRun;
+
+  const carbs = Math.max(0, Math.round(baseCarbs + delta.carbsDeltaG));
+  const fats = Math.max(0, Math.round(baseFats + delta.fatsDeltaG));
+  const actualCarbsDelta = carbs - baseCarbs;
+  const actualFatsDelta = fats - baseFats;
+  const caloriesDelta = actualCarbsDelta * 4 + actualFatsDelta * 9;
+  const calories = Math.max(500, Math.round(baseCalories + caloriesDelta));
+
+  return {
+    dayType,
+    calories,
+    protein: baseProtein,
+    carbs,
+    fats,
+    carbsDeltaG: actualCarbsDelta,
+    fatsDeltaG: actualFatsDelta,
+    caloriesDelta,
+  };
+}
+

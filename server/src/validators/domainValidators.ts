@@ -163,6 +163,31 @@ export function validateBiometricsPayload(payload: Record<string, unknown>): voi
   if (payload.targetCalories !== undefined && !isFiniteNumber(payload.targetCalories, 500, 15000)) {
     throw new DomainValidationError('INVALID_BIOMETRICS', 'targetCalories must be in [500, 15000].');
   }
+  if (payload.dayTypeMacroAdjustments !== undefined) {
+    if (
+      typeof payload.dayTypeMacroAdjustments !== 'object' ||
+      payload.dayTypeMacroAdjustments === null ||
+      Array.isArray(payload.dayTypeMacroAdjustments)
+    ) {
+      throw new DomainValidationError('INVALID_BIOMETRICS', 'dayTypeMacroAdjustments must be an object.');
+    }
+    const adj = payload.dayTypeMacroAdjustments as Record<string, unknown>;
+    for (const key of ['strength', 'longRun'] as const) {
+      const entry = adj[key];
+      if (entry !== undefined) {
+        if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+          throw new DomainValidationError('INVALID_BIOMETRICS', `dayTypeMacroAdjustments.${key} must be an object.`);
+        }
+        const e = entry as Record<string, unknown>;
+        if (!isFiniteNumber(e.carbsDeltaG, -300, 400)) {
+          throw new DomainValidationError('INVALID_BIOMETRICS', `${key}.carbsDeltaG must be in [-300, 400].`);
+        }
+        if (!isFiniteNumber(e.fatsDeltaG, -100, 150)) {
+          throw new DomainValidationError('INVALID_BIOMETRICS', `${key}.fatsDeltaG must be in [-100, 150].`);
+        }
+      }
+    }
+  }
 }
 
 export function validatePreferencesPayload(payload: Record<string, unknown>): void {
@@ -301,6 +326,14 @@ export function validateDailyLogPayload(payload: Record<string, unknown>): void 
   }
   if (payload.fastingDeclared !== undefined && typeof payload.fastingDeclared !== 'boolean') {
     throw new DomainValidationError('INVALID_DAILY_LOG', 'fastingDeclared must be a boolean.');
+  }
+  if (
+    payload.dayType !== undefined &&
+    payload.dayType !== 'base' &&
+    payload.dayType !== 'strength' &&
+    payload.dayType !== 'long_run'
+  ) {
+    throw new DomainValidationError('INVALID_DAILY_LOG', "dayType must be 'base', 'strength', or 'long_run'.");
   }
   if (payload.notes !== undefined && (typeof payload.notes !== 'string' || payload.notes.length > 1000)) {
     throw new DomainValidationError('INVALID_DAILY_LOG', 'notes must be <= 1000 characters.');

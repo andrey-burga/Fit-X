@@ -2,7 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { MobileActionMenu } from '../components/common/MobileActionMenu';
 import { MealLogItem, MealMoment } from '../types';
-import { FoodItem, HYBRID_FOOD_CATEGORIES, HybridFoodCategory } from '../types/nutrition';
+import {
+  FoodItem,
+  HYBRID_FOOD_CATEGORIES,
+  HybridFoodCategory,
+  NUTRITION_DAY_TYPE_META,
+  NutritionDayType,
+  computeAdjustedMacroTargets,
+} from '../types/nutrition';
 import {
   calculateNutrients,
   getFoodById,
@@ -123,9 +130,10 @@ export const DailyLogView: React.FC = () => {
   const [customCarbs, setCustomCarbs] = useState('');
   const [customFats, setCustomFats] = useState('');
 
-  // Frequent meals toggle
+  // Frequent meals toggle & copy yesterday modal
   const [showFrequentPanel, setShowFrequentPanel] = useState(false);
   const [isCopyingPrevDay, setIsCopyingPrevDay] = useState(false);
+  const [isCopyYesterdayModalOpen, setIsCopyYesterdayModalOpen] = useState(false);
 
   // Inline editing & delete confirmation state
   const [editingMeal, setEditingMeal] = useState<EditingMealState | null>(null);
@@ -180,20 +188,29 @@ export const DailyLogView: React.FC = () => {
     }
   }, [hybridFoods, selectedFood]);
 
-  // Targets synchronized directly with Protocolo Nutricional (biometrics + athletePreferences)
+  const activeDayType: NutritionDayType = dailyLogsByDate[selectedDate]?.dayType ?? 'base';
+
+  // Targets synchronized with Protocolo Nutricional + dynamic day-type adjustment
+  const adjustedMacroTargets = useMemo(
+    () => computeAdjustedMacroTargets(biometrics, activeDayType),
+    [biometrics, activeDayType]
+  );
+
   const targets = useMemo(() => {
-    const calories = biometrics.targetCalories > 0 ? Math.round(biometrics.targetCalories) : 2300;
-    const protein = biometrics.targetProteinG > 0 ? Math.round(biometrics.targetProteinG) : 150;
-    const carbs = biometrics.targetCarbsG >= 0 ? Math.round(biometrics.targetCarbsG) : 250;
-    const fats = biometrics.targetFatG > 0 ? Math.round(biometrics.targetFatG) : 65;
     const water =
       typeof athletePreferences.dailyWaterLiters === 'number' &&
       Number.isFinite(athletePreferences.dailyWaterLiters) &&
       athletePreferences.dailyWaterLiters > 0
         ? athletePreferences.dailyWaterLiters
         : 3.0;
-    return { calories, protein, carbs, fats, water };
-  }, [biometrics, athletePreferences.dailyWaterLiters]);
+    return {
+      calories: adjustedMacroTargets.calories,
+      protein: adjustedMacroTargets.protein,
+      carbs: adjustedMacroTargets.carbs,
+      fats: adjustedMacroTargets.fats,
+      water,
+    };
+  }, [adjustedMacroTargets, athletePreferences.dailyWaterLiters]);
 
   // Real day meals grouped by moment
   const dayMeals = useMemo(() => {
@@ -480,10 +497,50 @@ export const DailyLogView: React.FC = () => {
     }
   };
 
-  const handleCopyPreviousDay = async () => {
+  const yesterdayDate = useMemo(() => shiftDate(selectedDate, -1), [selectedDate]);
+
+  const yesterdayMealsSummary = useMemo(() => {
+    const prevMeals = mealLogs.filter(m => getLocalDateString(m.dateTime) === yesterdayDate);
+    const totalKcal = Math.round(prevMeals.reduce((acc, m) => acc + (m.calories || 0), 0));
+    const totalProtein = Math.round(prevMeals.reduce((acc, m) => acc + (m.protein || 0), 0) * 10) / 10;
+    const byMoment = MEAL_MOMENTS.map(m => {
+      const list = prevMeals.filter(item => item.moment === m.id);
+      return {
+        ...m,
+        items: list,
+        kcal: Math.round(list.reduce((acc, item) => acc + (item.calories || 0), 0)),
+        protein: Math.round(list.reduce((acc, item) => acc + (item.protein || 0), 0) * 10) / 10,
+      };
+    }).filter(group => group.items.length > 0);
+    return {
+      totalCount: prevMeals.length,
+      totalKcal,
+      totalProtein,
+      byMoment,
+    };
+  }, [mealLogs, yesterdayDate]);
+
+  const handleChangeDayType = async (nextType: NutritionDayType) => {
+    if (nextType === activeDayType) return;
+    setIsSavingMeta(true);
+    try {
+      const ok = await updateDailyLogMeta(selectedDate, { dayType: nextType });
+      if (ok) {
+        const metaLabel = NUTRITION_DAY_TYPE_META[nextType].label;
+        showToast(`Metas del día actualizadas a modo ${metaLabel}`, 'info');
+      }
+    } finally {
+      setIsSavingMeta(false);
+    }
+  };
+
+  const handleCopyFromYesterday = async (momentFilter?: MealMoment) => {
     setIsCopyingPrevDay(true);
     try {
-      await copyMealsFromPreviousDay(selectedDate);
+      const count = await copyMealsFromPreviousDay(selectedDate, momentFilter);
+      if (count > 0) {
+        setIsCopyYesterdayModalOpen(false);
+      }
     } finally {
       setIsCopyingPrevDay(false);
     }
@@ -852,6 +909,44 @@ export const DailyLogView: React.FC = () => {
               );
             })}
           </div>
+          {/* Day Type Dynamic Selector (Base / Fuerza / Fondo Running) */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-surface-container/60">
+            <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              <span className="hidden sm:inline font-label-sm text-xs font-semibold text-on-surface-variant mr-1 shrink-0">
+                Tipo de día:
+              </span>
+              {(['base', 'strength', 'long_run'] as NutritionDayType[]).map(typeKey => {
+                const meta = NUTRITION_DAY_TYPE_META[typeKey];
+                const isSelected = activeDayType === typeKey;
+                return (
+                  <button
+                    key={typeKey}
+                    type="button"
+                    disabled={isSavingMeta}
+                    onClick={() => handleChangeDayType(typeKey)}
+                    className={`shrink-0 min-h-10 sm:min-h-[32px] px-3.5 py-1.5 rounded-xl font-label-sm text-xs font-semibold transition-all cursor-pointer whitespace-nowrap border ${
+                      isSelected
+                        ? 'bg-primary text-on-primary border-primary shadow-xs'
+                        : 'bg-surface-container-low text-on-surface-variant border-surface-container hover:border-primary/40 hover:text-on-surface'
+                    }`}
+                  >
+                    {meta.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeDayType !== 'base' && (
+              <span className="font-mono text-[11px] font-semibold text-primary tabular-nums">
+                Ajuste {NUTRITION_DAY_TYPE_META[activeDayType].label}:{' '}
+                {adjustedMacroTargets.carbsDeltaG >= 0 ? `+${adjustedMacroTargets.carbsDeltaG}` : adjustedMacroTargets.carbsDeltaG}g C
+                {adjustedMacroTargets.fatsDeltaG !== 0
+                  ? ` · ${adjustedMacroTargets.fatsDeltaG >= 0 ? `+${adjustedMacroTargets.fatsDeltaG}` : adjustedMacroTargets.fatsDeltaG}g G`
+                  : ''}
+                {' '}({adjustedMacroTargets.caloriesDelta >= 0 ? `+${adjustedMacroTargets.caloriesDelta}` : adjustedMacroTargets.caloriesDelta} kcal)
+              </span>
+            )}
+          </div>
         </div>
       </header>
 
@@ -1078,10 +1173,10 @@ export const DailyLogView: React.FC = () => {
               },
               {
                 id: 'copy-prev',
-                label: isCopyingPrevDay ? 'Copiando...' : 'Copiar del día anterior',
+                label: 'Copiar de ayer',
                 icon: 'content_copy',
                 disabled: isCopyingPrevDay,
-                onClick: handleCopyPreviousDay,
+                onClick: () => setIsCopyYesterdayModalOpen(true),
               },
               {
                 id: 'frequent-meals',
@@ -1133,12 +1228,12 @@ export const DailyLogView: React.FC = () => {
 
             <button
               type="button"
-              onClick={handleCopyPreviousDay}
+              onClick={() => setIsCopyYesterdayModalOpen(true)}
               disabled={isCopyingPrevDay}
               className="px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface font-label-md text-label-md font-medium flex items-center gap-1.5 border border-surface-container transition-colors cursor-pointer disabled:opacity-50"
             >
               <span className="material-symbols-outlined text-base text-primary">content_copy</span>
-              <span>{isCopyingPrevDay ? 'Copiando...' : 'Copiar del día anterior'}</span>
+              <span>Copiar de ayer</span>
             </button>
 
             <button
@@ -2145,6 +2240,96 @@ export const DailyLogView: React.FC = () => {
           setCatalogGrams('100');
         }}
       />
+
+      {isCopyYesterdayModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4 animate-in fade-in duration-150"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="copy-yesterday-title"
+        >
+          <div className="bg-surface-container-lowest w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-surface-container shadow-xl overflow-hidden flex flex-col max-h-[85vh]">
+            <div className="px-5 py-4 border-b border-surface-container flex items-center justify-between gap-3">
+              <div>
+                <h2 id="copy-yesterday-title" className="font-headline-sm text-base font-bold text-on-surface">
+                  Copiar comidas de ayer
+                </h2>
+                <p className="text-xs text-on-surface-variant tabular-nums">
+                  Origen: {yesterdayDate} → Destino: {selectedDate}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCopyYesterdayModalOpen(false)}
+                className="min-h-10 min-w-10 rounded-lg text-on-surface-variant hover:bg-surface-container flex items-center justify-center cursor-pointer"
+                aria-label="Cerrar"
+              >
+                <span className="material-symbols-outlined text-xl">close</span>
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto flex flex-col gap-3">
+              {yesterdayMealsSummary.totalCount === 0 ? (
+                <div className="p-4 rounded-xl bg-surface-container-low text-center flex flex-col items-center gap-2">
+                  <span className="material-symbols-outlined text-3xl text-on-surface-variant">event_busy</span>
+                  <p className="text-sm text-on-surface-variant">
+                    No hay comidas registradas ayer ({yesterdayDate}).
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={isCopyingPrevDay}
+                    onClick={() => handleCopyFromYesterday()}
+                    className="w-full min-h-12 px-4 py-3 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-sm font-bold shadow-xs transition-colors flex items-center justify-between gap-3 cursor-pointer disabled:opacity-60"
+                  >
+                    <span className="flex items-center gap-2">
+                      <span className="material-symbols-outlined text-lg">content_copy</span>
+                      <span>{isCopyingPrevDay ? 'Importando...' : 'Importar todo el día'}</span>
+                    </span>
+                    <span className="font-mono text-xs tabular-nums opacity-90">
+                      {yesterdayMealsSummary.totalCount} comidas · {yesterdayMealsSummary.totalKcal} kcal
+                    </span>
+                  </button>
+
+                  <div className="flex flex-col gap-2 pt-1">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">
+                      O elige un momento específico
+                    </span>
+                    {yesterdayMealsSummary.byMoment.map(group => (
+                      <button
+                        key={group.id}
+                        type="button"
+                        disabled={isCopyingPrevDay}
+                        onClick={() => handleCopyFromYesterday(group.id)}
+                        className="w-full min-h-11 px-3.5 py-2.5 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container text-left flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="material-symbols-outlined text-primary text-lg shrink-0">
+                            {group.icon}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-on-surface truncate">
+                              {group.label}
+                            </p>
+                            <p className="text-xs text-on-surface-variant tabular-nums">
+                              {group.items.length} {group.items.length === 1 ? 'alimento' : 'alimentos'} · {group.kcal} kcal · {group.protein}g P
+                            </p>
+                          </div>
+                        </div>
+                        <span className="material-symbols-outlined text-primary text-base shrink-0">
+                          add_circle
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

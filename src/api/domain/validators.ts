@@ -111,6 +111,32 @@ export function validateBiometricsInput(payload: Record<string, unknown>): void 
   if (payload.fatPerKg !== undefined && !isFiniteNumber(payload.fatPerKg, 0.3, 3.0)) {
     throw new CleanSlateRepositoryError('INVALID_BIOMETRICS', 'La grasa por kg debe estar entre 0.3 y 3.0 g/kg.', 400);
   }
+  if (payload.dayTypeMacroAdjustments !== undefined) {
+    if (
+      typeof payload.dayTypeMacroAdjustments !== 'object' ||
+      payload.dayTypeMacroAdjustments === null ||
+      Array.isArray(payload.dayTypeMacroAdjustments)
+    ) {
+      throw new CleanSlateRepositoryError('INVALID_BIOMETRICS', 'dayTypeMacroAdjustments debe ser un objeto.', 400);
+    }
+    const adj = payload.dayTypeMacroAdjustments as Record<string, unknown>;
+    for (const key of ['strength', 'longRun'] as const) {
+      const entry = adj[key];
+      if (entry !== undefined) {
+        if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+          throw new CleanSlateRepositoryError('INVALID_BIOMETRICS', `Ajuste ${key} inválido.`, 400);
+        }
+        const e = entry as Record<string, unknown>;
+        if (!isFiniteNumber(e.carbsDeltaG, -300, 400) || !isFiniteNumber(e.fatsDeltaG, -100, 150)) {
+          throw new CleanSlateRepositoryError(
+            'INVALID_BIOMETRICS',
+            'Los deltas por tipo de día deben estar en [-300, 400]g carbos y [-100, 150]g grasas.',
+            400
+          );
+        }
+      }
+    }
+  }
 }
 
 export function validateBiometricLogInput(payload: Record<string, unknown>): void {
@@ -171,6 +197,18 @@ export function validateDailyLogInput(payload: Record<string, unknown>): void {
   }
   if (payload.fastingDeclared !== undefined && typeof payload.fastingDeclared !== 'boolean') {
     throw new CleanSlateRepositoryError('INVALID_DAILY_LOG', 'fastingDeclared debe ser booleano.', 400);
+  }
+  if (
+    payload.dayType !== undefined &&
+    payload.dayType !== 'base' &&
+    payload.dayType !== 'strength' &&
+    payload.dayType !== 'long_run'
+  ) {
+    throw new CleanSlateRepositoryError(
+      'INVALID_DAILY_LOG',
+      'dayType debe ser base, strength o long_run.',
+      400
+    );
   }
   if (payload.notes !== undefined && (typeof payload.notes !== 'string' || payload.notes.length > 1000)) {
     throw new CleanSlateRepositoryError('INVALID_DAILY_LOG', 'La nota diaria no puede superar 1000 caracteres.', 400);

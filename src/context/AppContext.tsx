@@ -25,6 +25,7 @@ import {
   PlannedMealSlot,
   DayMealPlan,
   MealPlanEntryItem,
+  NutritionDayType,
 } from '../types/nutrition';
 import { NUTRITION_CATALOG } from '../data/nutritionCatalog';
 import {
@@ -257,13 +258,13 @@ interface AppContextType {
   updateMealLog: (id: string, updates: Partial<Omit<MealLogItem, 'id'>>) => Promise<boolean>;
   deleteMealLog: (id: string) => Promise<boolean>;
   duplicateMealLog: (id: string, targetDate?: string) => Promise<MealLogItem | null>;
-  copyMealsFromPreviousDay: (targetDate: string) => Promise<number>;
+  copyMealsFromPreviousDay: (targetDate: string, momentFilter?: MealMoment) => Promise<number>;
   dailyLogsByDate: Record<string, DailyLogEntry>;
   setDayWaterLiters: (date: string, liters: number) => Promise<boolean>;
   adjustWaterLiters: (date: string, deltaLiters: number) => Promise<boolean>;
   updateDailyLogMeta: (
     date: string,
-    patch: { waterLiters?: number; fastingDeclared?: boolean; notes?: string }
+    patch: { waterLiters?: number; fastingDeclared?: boolean; dayType?: NutritionDayType; notes?: string }
   ) => Promise<boolean>;
   selectedDate: string;
   setSelectedDate: (date: string) => void;
@@ -276,6 +277,7 @@ interface AppContextType {
     waterLiters: number;
     mealCount: number;
     fastingDeclared?: boolean;
+    dayType?: NutritionDayType;
     notes?: string;
   };
   todaySummary: {
@@ -315,9 +317,12 @@ interface AppContextType {
   restTimerSeconds: number;
   restTargetSeconds: number;
   isRestTimerRunning: boolean;
+  isRestCompletedAlert: boolean;
   adjustRestTimer: (delta: number) => void;
   resetRestTimer: (customSeconds?: number) => void;
   toggleRestTimer: () => void;
+  skipRestTimer: () => void;
+  dismissRestCompletedAlert: () => void;
   cardioSessions: CardioSession[];
   addCardioSession: (session: Omit<CardioSession, 'id'>) => Promise<void>;
   updateCardioSession: (id: string, updates: Omit<CardioSession, 'id'>) => Promise<void>;
@@ -390,6 +395,7 @@ interface AppContextType {
   logPlannedMeal: (date: string, moment: MealMoment, targetId?: string) => Promise<void>;
   logRecipeToday: (recipeId: string, servings?: number, moment?: MealMoment) => Promise<void>;
   logDayMenuToDailyLog: (date: string) => Promise<{ loggedCount: number; skippedCount: number }>;
+  copyWeeklyPlanDayToDays: (sourceDate: string, targetDates: string[]) => Promise<number>;
   syncMealPlanToGroceries: (weekPlan?: WeeklyMealPlan) => Promise<SyncSummary>;
 
   // Modals for Recipes & Assigning
@@ -1039,11 +1045,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     computeRestRemainingSeconds(restTimerMetaRef.current)
   );
   const [restTargetSeconds, setRestTargetSeconds] = useState<number>(
-    () => restTimerMetaRef.current.restDurationSeconds || 120
+    () => restTimerMetaRef.current.restDurationSeconds || 90
   );
   const [isRestTimerRunning, setIsRestTimerRunning] = useState<boolean>(
     () => restTimerMetaRef.current.isRestTimerRunning
   );
+  const [isRestCompletedAlert, setIsRestCompletedAlert] = useState<boolean>(false);
   const [cardioSessions, setCardioSessions] = useState<CardioSession[]>(() => {
     const isDemo = localStorage.getItem('vigor_is_demo') === 'true';
     if (!isDemo) return [];
@@ -1893,9 +1900,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, []);
 
   const startRestTimer = useCallback(
-    (durationSeconds: number = 120) => {
-      const clampedDuration = Math.max(5, Math.min(600, Math.round(durationSeconds || 120)));
+    (durationSeconds: number = 90) => {
+      const clampedDuration = Math.max(5, Math.min(600, Math.round(durationSeconds || 90)));
       const now = Date.now();
+      setIsRestCompletedAlert(false);
       persistAndApplyRestState({
         restTargetEndAt: now + clampedDuration * 1000,
         restRemainingOnPauseMs: null,
@@ -1926,6 +1934,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         alertFiredForTargetAt: completedTargetAt,
       });
       if (shouldNotify) {
+        setIsRestCompletedAlert(true);
         playRestCompletionAlert();
         showToast('¡Descanso completado! Hora de tu siguiente serie.', 'success');
       }
@@ -2416,6 +2425,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       localStorage.removeItem('vigor_demo_user');
       localStorage.removeItem(LIVE_SESSION_STORAGE_KEY);
       clearPersistedRestTimerState();
+      setIsRestCompletedAlert(false);
       persistAndApplyRestState({ ...DEFAULT_REST_TIMER_STATE });
 
       setGroceries([]);
@@ -3391,11 +3401,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return created;
   };
 
-  const copyMealsFromPreviousDay = async (targetDate: string): Promise<number> => {
+  const copyMealsFromPreviousDay = async (
+    targetDate: string,
+    momentFilter?: MealMoment
+  ): Promise<number> => {
     const prevDate = shiftDate(targetDate, -1);
-    const sourceMeals = mealLogs.filter(m => getLocalDateString(m.dateTime) === prevDate);
+    const sourceMeals = mealLogs.filter(
+      m =>
+        getLocalDateString(m.dateTime) === prevDate &&
+        (!momentFilter || m.moment === momentFilter)
+    );
     if (sourceMeals.length === 0) {
-      showToast(`No hay comidas registradas el día anterior (${prevDate}).`, 'info');
+      showToast(
+        momentFilter
+          ? `No hay comidas en ${momentFilter} el día anterior (${prevDate}).`
+          : `No hay comidas registradas el día anterior (${prevDate}).`,
+        'info'
+      );
       return 0;
     }
 
@@ -3446,7 +3468,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const updateDailyLogMeta = async (
     date: string,
-    patch: { waterLiters?: number; fastingDeclared?: boolean; notes?: string }
+    patch: { waterLiters?: number; fastingDeclared?: boolean; dayType?: NutritionDayType; notes?: string }
   ): Promise<boolean> => {
     const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : getTodayLocalDateString();
     const previous = dailyLogsByDate[safeDate];
@@ -3462,6 +3484,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         patch.fastingDeclared !== undefined
           ? patch.fastingDeclared
           : previous?.fastingDeclared ?? false,
+      dayType: patch.dayType !== undefined ? patch.dayType : previous?.dayType ?? 'base',
       notes: patch.notes !== undefined ? patch.notes : previous?.notes ?? '',
       updatedAt: new Date().toISOString(),
     };
@@ -3525,6 +3548,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       waterLiters: currentDailyEntry?.waterLiters ?? 0,
       mealCount: dayLogs.length,
       fastingDeclared: Boolean(currentDailyEntry?.fastingDeclared),
+      dayType: currentDailyEntry?.dayType ?? 'base',
       notes: currentDailyEntry?.notes ?? '',
     };
   })();
@@ -4014,6 +4038,93 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast(`Horario ${moment} desasignado`);
   };
 
+  const copyWeeklyPlanDayToDays = async (
+    sourceDate: string,
+    targetDates: string[]
+  ): Promise<number> => {
+    const sourcePlan = getOrCreateWeekPlan(sourceDate);
+    const sourceDay = sourcePlan.days?.[sourceDate];
+    const sourceMeals = sourceDay?.meals || {};
+    const activeMoments = (Object.keys(sourceMeals) as MealMoment[]).filter(m => {
+      const slot = sourceMeals[m];
+      return Boolean(slot && normalizeSlotItems(slot, recipes).length > 0);
+    });
+
+    if (!sourceDay || activeMoments.length === 0) {
+      showToast('Este día no tiene comidas planificadas para copiar.', 'info');
+      return 0;
+    }
+
+    const cleanTargets = Array.from(
+      new Set(targetDates.filter(d => d !== sourceDate && /^\d{4}-\d{2}-\d{2}$/.test(d)))
+    );
+    if (cleanTargets.length === 0) {
+      showToast('Selecciona al menos un día distinto como destino.', 'warning');
+      return 0;
+    }
+
+    const cloneMealsForDay = (): DayMealPlan['meals'] => {
+      const cloned: DayMealPlan['meals'] = {};
+      for (const moment of activeMoments) {
+        const slot = sourceMeals[moment];
+        if (!slot) continue;
+        const rawItems = normalizeSlotItems(slot, recipes);
+        const clonedItems: MealPlanEntryItem[] = rawItems.map((it, idx) => ({
+          ...it,
+          id: `mp_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        }));
+        const rebuilt = buildMealSlotFromItems(clonedItems, recipes, hybridFoods);
+        if (rebuilt) {
+          cloned[moment] = rebuilt;
+        }
+      }
+      return cloned;
+    };
+
+    const targetsByWeek = new Map<string, string[]>();
+    for (const targetDate of cleanTargets) {
+      const { weekStart } = getWeekStartEnd(targetDate);
+      const bucket = targetsByWeek.get(weekStart) || [];
+      bucket.push(targetDate);
+      targetsByWeek.set(weekStart, bucket);
+    }
+
+    const nowIso = new Date().toISOString();
+    for (const [weekStart, datesInWeek] of targetsByWeek.entries()) {
+      const { weekEnd } = getWeekStartEnd(weekStart);
+      const basePlan = getOrCreateWeekPlan(datesInWeek[0]);
+      const nextDays = { ...basePlan.days };
+      for (const targetDate of datesInWeek) {
+        const existingTarget = nextDays[targetDate] || {
+          date: targetDate,
+          dayLabel: targetDate,
+          meals: {},
+        };
+        nextDays[targetDate] = {
+          ...existingTarget,
+          ...(sourceDay.dayType ? { dayType: sourceDay.dayType } : {}),
+          meals: cloneMealsForDay(),
+        };
+      }
+      const updatedPlan: WeeklyMealPlan = {
+        ...basePlan,
+        id: `plan_${weekStart.replace(/-/g, '_')}`,
+        userId: currentUser?.id || 'demo_user',
+        weekStart,
+        weekEnd,
+        updatedAt: nowIso,
+        days: nextDays,
+      };
+      await persistWeekPlanUpdate(updatedPlan);
+    }
+
+    showToast(
+      `Menú copiado a ${cleanTargets.length} ${cleanTargets.length === 1 ? 'día' : 'días'} de la semana.`,
+      'success'
+    );
+    return cleanTargets.length;
+  };
+
   const logPlannedMeal = async (
     date: string,
     moment: MealMoment,
@@ -4500,6 +4611,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     (delta: number) => {
       const current = restTimerMetaRef.current;
       const now = Date.now();
+      setIsRestCompletedAlert(false);
 
       if (current.isRestTimerRunning && current.restTargetEndAt !== null) {
         const currentRemainingMs = Math.max(0, current.restTargetEndAt - now);
@@ -4538,8 +4650,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const nextRemainingMs = Math.max(0, Math.min(600_000, baseMs + delta * 1000));
       const nextDurationSeconds = Math.max(
         current.restDurationSeconds,
-        Math.ceil(nextRemainingMs / 1000) || 120
+        Math.ceil(nextRemainingMs / 1000) || 90
       );
+
+      if (baseMs <= 0 && nextRemainingMs > 0 && delta > 0) {
+        persistAndApplyRestState({
+          ...current,
+          restTargetEndAt: now + nextRemainingMs,
+          restRemainingOnPauseMs: null,
+          restDurationSeconds: nextDurationSeconds,
+          isRestTimerRunning: true,
+          alertFiredForTargetAt: null,
+        });
+        return;
+      }
 
       persistAndApplyRestState({
         ...current,
@@ -4553,15 +4677,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   );
 
   const resetRestTimer = useCallback(
-    (customSeconds: number = 180) => {
+    (customSeconds: number = 90) => {
       startRestTimer(customSeconds);
     },
     [startRestTimer]
   );
 
+  const skipRestTimer = useCallback(() => {
+    const current = restTimerMetaRef.current;
+    setIsRestCompletedAlert(false);
+    persistAndApplyRestState({
+      ...current,
+      restTargetEndAt: null,
+      restRemainingOnPauseMs: 0,
+      isRestTimerRunning: false,
+      alertFiredForTargetAt: current.restTargetEndAt,
+    });
+  }, [persistAndApplyRestState]);
+
+  const dismissRestCompletedAlert = useCallback(() => {
+    setIsRestCompletedAlert(false);
+  }, []);
+
   const toggleRestTimer = useCallback(() => {
     const current = restTimerMetaRef.current;
     const now = Date.now();
+    setIsRestCompletedAlert(false);
 
     if (current.isRestTimerRunning && current.restTargetEndAt !== null) {
       const remainingMs = Math.max(0, current.restTargetEndAt - now);
@@ -4579,7 +4720,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         ? current.restRemainingOnPauseMs
         : restTimerSeconds > 0
         ? restTimerSeconds * 1000
-        : (current.restDurationSeconds || 120) * 1000;
+        : (current.restDurationSeconds || 90) * 1000;
 
     persistAndApplyRestState({
       ...current,
@@ -5200,7 +5341,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setActiveLiveWorkout(updatedWorkout);
     localStorage.setItem(LIVE_SESSION_STORAGE_KEY, JSON.stringify(updatedWorkout));
 
-    startRestTimer(targetEx.restSeconds || 120);
+    startRestTimer(targetEx.restSeconds || 90);
 
     const sessionRecord: WorkoutSessionRecord = {
       id: setId,
@@ -5258,7 +5399,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const typeLabel = setType === 'warmup' ? 'Aproximación' : `Serie ${updatedSet.setNumber}`;
     showToast(
-      `${typeLabel} registrada: ${safeWeightKg} kg × ${safeReps} reps (1RM: ${epley.value} kg) • Descanso ${targetEx.restSeconds || 120}s`,
+      `${typeLabel} registrada: ${safeWeightKg} kg × ${safeReps} reps (1RM: ${epley.value} kg) • Descanso ${targetEx.restSeconds || 90}s`,
       'success'
     );
   };
@@ -5435,6 +5576,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
     localStorage.removeItem(LIVE_SESSION_STORAGE_KEY);
     clearPersistedRestTimerState();
+    setIsRestCompletedAlert(false);
     persistAndApplyRestState({ ...DEFAULT_REST_TIMER_STATE });
     setActiveLiveWorkout(null);
     setHasRecoveredLiveSession(false);
@@ -5687,6 +5829,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     localStorage.removeItem(LIVE_SESSION_STORAGE_KEY);
     clearPersistedRestTimerState();
+    setIsRestCompletedAlert(false);
     persistAndApplyRestState({ ...DEFAULT_REST_TIMER_STATE });
     setActiveLiveWorkout(null);
     setHasRecoveredLiveSession(false);
@@ -5703,6 +5846,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const discardRecoveredLiveSession = () => {
     localStorage.removeItem(LIVE_SESSION_STORAGE_KEY);
     clearPersistedRestTimerState();
+    setIsRestCompletedAlert(false);
     persistAndApplyRestState({ ...DEFAULT_REST_TIMER_STATE });
     setActiveLiveWorkout(null);
     setHasRecoveredLiveSession(false);
@@ -5963,9 +6107,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         restTimerSeconds,
         restTargetSeconds,
         isRestTimerRunning,
+        isRestCompletedAlert,
         adjustRestTimer,
         resetRestTimer,
         toggleRestTimer,
+        skipRestTimer,
+        dismissRestCompletedAlert,
         cardioSessions,
         addCardioSession,
         updateCardioSession,
@@ -6022,6 +6169,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         logPlannedMeal,
         logRecipeToday,
         logDayMenuToDailyLog,
+        copyWeeklyPlanDayToDays,
         syncMealPlanToGroceries,
 
         isRecipeModalOpen,

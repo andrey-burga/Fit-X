@@ -1,6 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { AthleteGoal } from '../types/auth';
+import {
+  DayTypeMacroAdjustments,
+  DEFAULT_DAY_TYPE_MACRO_ADJUSTMENTS,
+  computeAdjustedMacroTargets,
+  normalizeDayTypeMacroAdjustments,
+} from '../types/nutrition';
 
 type ProtocolGoal = 'definicion' | 'mantenimiento' | 'volumen';
 type BiologicalSex = 'male' | 'female';
@@ -183,6 +189,10 @@ export const GuideSettingsView: React.FC = () => {
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [openGuideIds, setOpenGuideIds] = useState<string[]>([]);
+  const [isDayTypeSectionOpen, setIsDayTypeSectionOpen] = useState(false);
+  const [dayTypeAdjustments, setDayTypeAdjustments] = useState<DayTypeMacroAdjustments>(() =>
+    normalizeDayTypeMacroAdjustments(biometrics.dayTypeMacroAdjustments)
+  );
 
   // Sync draft when remote biometrics/preferences hydrate (unless user has unsaved edits)
   useEffect(() => {
@@ -200,6 +210,7 @@ export const GuideSettingsView: React.FC = () => {
     setTargetCalories(biometrics.targetCalories || nextTdee + GOAL_PRESETS[inferred].deltaKcal);
     setProteinG(biometrics.targetProteinG || Math.round(nextWeight * GOAL_PRESETS[inferred].proteinPerKg));
     setFatG(biometrics.targetFatG || Math.round(nextWeight * GOAL_PRESETS[inferred].fatPerKg));
+    setDayTypeAdjustments(normalizeDayTypeMacroAdjustments(biometrics.dayTypeMacroAdjustments));
     setMealsPerDay(athletePreferences.mealsPerDay || 4);
     setDailyWaterLiters(
       athletePreferences.dailyWaterLiters ?? Math.max(2.0, Math.round(nextWeight * 0.04 * 4) / 4)
@@ -305,6 +316,38 @@ export const GuideSettingsView: React.FC = () => {
     setIsDirty(true);
   };
 
+  const dayTypePreviews = useMemo(() => {
+    const baseInput = {
+      targetCalories,
+      targetProteinG: proteinG,
+      targetFatG: fatG,
+      targetCarbsG: carbsG,
+      dayTypeMacroAdjustments: dayTypeAdjustments,
+    };
+    return {
+      strength: computeAdjustedMacroTargets(baseInput, 'strength'),
+      longRun: computeAdjustedMacroTargets(baseInput, 'long_run'),
+    };
+  }, [targetCalories, proteinG, fatG, carbsG, dayTypeAdjustments]);
+
+  const updateDayTypeDelta = (
+    kind: 'strength' | 'longRun',
+    macro: 'carbsDeltaG' | 'fatsDeltaG',
+    rawVal: number
+  ) => {
+    const min = macro === 'carbsDeltaG' ? -300 : -100;
+    const max = macro === 'carbsDeltaG' ? 400 : 150;
+    const safeVal = Number.isFinite(rawVal) ? Math.max(min, Math.min(max, Math.round(rawVal))) : 0;
+    setDayTypeAdjustments(prev => ({
+      ...prev,
+      [kind]: {
+        ...prev[kind],
+        [macro]: safeVal,
+      },
+    }));
+    setIsDirty(true);
+  };
+
   const handleSaveSettings = async () => {
     if (isSaving) return;
 
@@ -315,6 +358,7 @@ export const GuideSettingsView: React.FC = () => {
       const fatPerKg = Math.max(0.3, Math.min(3.0, Math.round((fatG / cleanWeight) * 100) / 100));
       const targetDeltaKcal = Math.max(-2000, Math.min(2000, Math.round(targetCalories - liveTdee)));
       const preset = GOAL_PRESETS[selectedGoal];
+      const normalizedDayAdjustments = normalizeDayTypeMacroAdjustments(dayTypeAdjustments);
 
       const [bioRes, prefRes, profileRes] = await Promise.all([
         updateBiometrics(
@@ -328,6 +372,7 @@ export const GuideSettingsView: React.FC = () => {
             targetProteinG: proteinG,
             targetFatG: fatG,
             targetCarbsG: carbsG,
+            dayTypeMacroAdjustments: normalizedDayAdjustments,
           },
           { silent: true }
         ),
@@ -748,6 +793,178 @@ export const GuideSettingsView: React.FC = () => {
               />
             </div>
           </div>
+        </div>
+
+        {/* 1.5 Ajuste por Tipo de Día (Opcional) */}
+        <div className="border border-surface-container rounded-xl overflow-hidden bg-surface-container-low/30">
+          <button
+            type="button"
+            aria-expanded={isDayTypeSectionOpen}
+            onClick={() => setIsDayTypeSectionOpen(prev => !prev)}
+            className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-surface-container-low/70 transition-colors cursor-pointer min-h-[54px]"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="material-symbols-outlined text-xl text-primary shrink-0">tune</span>
+              <div className="flex flex-col min-w-0">
+                <span className="text-sm font-bold text-on-surface">
+                  Ajuste por Tipo de Día (Opcional)
+                </span>
+                <span className="text-xs text-on-surface-variant truncate tabular-nums">
+                  Fuerza: {dayTypeAdjustments.strength.carbsDeltaG >= 0 ? `+${dayTypeAdjustments.strength.carbsDeltaG}` : dayTypeAdjustments.strength.carbsDeltaG}g C
+                  {dayTypeAdjustments.strength.fatsDeltaG !== 0
+                    ? ` / ${dayTypeAdjustments.strength.fatsDeltaG >= 0 ? `+${dayTypeAdjustments.strength.fatsDeltaG}` : dayTypeAdjustments.strength.fatsDeltaG}g G`
+                    : ''}
+                  {' · '}
+                  Fondo: {dayTypeAdjustments.longRun.carbsDeltaG >= 0 ? `+${dayTypeAdjustments.longRun.carbsDeltaG}` : dayTypeAdjustments.longRun.carbsDeltaG}g C
+                  {dayTypeAdjustments.longRun.fatsDeltaG !== 0
+                    ? ` / ${dayTypeAdjustments.longRun.fatsDeltaG >= 0 ? `+${dayTypeAdjustments.longRun.fatsDeltaG}` : dayTypeAdjustments.longRun.fatsDeltaG}g G`
+                    : ''}
+                </span>
+              </div>
+            </div>
+            <span
+              className={`material-symbols-outlined text-xl text-on-surface-variant shrink-0 transition-transform duration-150 ${
+                isDayTypeSectionOpen ? 'rotate-180 text-primary' : ''
+              }`}
+            >
+              expand_more
+            </span>
+          </button>
+
+          {isDayTypeSectionOpen && (
+            <div className="p-4 pt-3 border-t border-surface-container/70 bg-surface-container-lowest flex flex-col gap-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <p className="text-xs text-on-surface-variant">
+                  Suma o resta carbohidratos y grasas según tu carga del día. La proteína base ({proteinG} g) se mantiene constante y las calorías se recalculan automáticamente.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDayTypeAdjustments(DEFAULT_DAY_TYPE_MACRO_ADJUSTMENTS);
+                    setIsDirty(true);
+                  }}
+                  className="self-start sm:self-auto text-xs font-semibold text-primary hover:underline cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Restablecer sugeridos
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {(
+                  [
+                    {
+                      key: 'strength' as const,
+                      title: 'Día de Fuerza',
+                      subtitle: 'Sesiones de pesas / hipertrofia',
+                      preview: dayTypePreviews.strength,
+                      delta: dayTypeAdjustments.strength,
+                    },
+                    {
+                      key: 'longRun' as const,
+                      title: 'Día de Fondo / Running Largo',
+                      subtitle: 'Tiradas largas o alto volumen aeróbico',
+                      preview: dayTypePreviews.longRun,
+                      delta: dayTypeAdjustments.longRun,
+                    },
+                  ] as const
+                ).map(card => (
+                  <div
+                    key={card.key}
+                    className="p-4 rounded-xl bg-surface-container-low/50 border border-surface-container flex flex-col gap-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-on-surface">{card.title}</h3>
+                        <p className="text-[11px] text-on-surface-variant">{card.subtitle}</p>
+                      </div>
+                      <span className="font-mono text-xs font-bold text-primary tabular-nums shrink-0">
+                        {card.preview.calories.toLocaleString('es-ES')} kcal
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="flex flex-col gap-1">
+                        <label className="text-[11px] font-semibold text-on-surface-variant">
+                          Carbohidratos (Δ g)
+                        </label>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => updateDayTypeDelta(card.key, 'carbsDeltaG', card.delta.carbsDeltaG - 15)}
+                            className="w-8 h-9 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-bold text-on-surface hover:bg-surface-container cursor-pointer shrink-0"
+                            aria-label={`Restar 15g carbohidratos en ${card.title}`}
+                          >
+                            -15
+                          </button>
+                          <input
+                            type="number"
+                            min={-300}
+                            max={400}
+                            step={5}
+                            value={card.delta.carbsDeltaG}
+                            onChange={e => updateDayTypeDelta(card.key, 'carbsDeltaG', Number(e.target.value))}
+                            aria-label={`Delta de carbohidratos en ${card.title}`}
+                            className="w-full px-2 py-1.5 rounded-lg bg-surface-container-lowest border border-surface-container text-center font-mono text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => updateDayTypeDelta(card.key, 'carbsDeltaG', card.delta.carbsDeltaG + 15)}
+                            className="w-8 h-9 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-bold text-on-surface hover:bg-surface-container cursor-pointer shrink-0"
+                            aria-label={`Sumar 15g carbohidratos en ${card.title}`}
+                          >
+                            +15
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col gap-1">
+                        <label className="text-[11px] font-semibold text-on-surface-variant">
+                          Grasas (Δ g)
+                        </label>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => updateDayTypeDelta(card.key, 'fatsDeltaG', card.delta.fatsDeltaG - 5)}
+                            className="w-8 h-9 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-bold text-on-surface hover:bg-surface-container cursor-pointer shrink-0"
+                            aria-label={`Restar 5g grasas en ${card.title}`}
+                          >
+                            -5
+                          </button>
+                          <input
+                            type="number"
+                            min={-100}
+                            max={150}
+                            step={5}
+                            value={card.delta.fatsDeltaG}
+                            onChange={e => updateDayTypeDelta(card.key, 'fatsDeltaG', Number(e.target.value))}
+                            aria-label={`Delta de grasas en ${card.title}`}
+                            className="w-full px-2 py-1.5 rounded-lg bg-surface-container-lowest border border-surface-container text-center font-mono text-sm font-bold text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => updateDayTypeDelta(card.key, 'fatsDeltaG', card.delta.fatsDeltaG + 5)}
+                            className="w-8 h-9 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-bold text-on-surface hover:bg-surface-container cursor-pointer shrink-0"
+                            aria-label={`Sumar 5g grasas en ${card.title}`}
+                          >
+                            +5
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-surface-container/60 flex items-center justify-between text-[11px] font-mono text-on-surface-variant tabular-nums">
+                      <span>
+                        Meta resultante: <strong className="text-on-surface">{card.preview.protein}P · {card.preview.carbs}C · {card.preview.fats}G</strong>
+                      </span>
+                      <span className={card.preview.caloriesDelta >= 0 ? 'text-primary font-semibold' : 'text-amber-700 font-semibold'}>
+                        {card.preview.caloriesDelta >= 0 ? `+${card.preview.caloriesDelta}` : card.preview.caloriesDelta} kcal
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Single Unified Save CTA */}
