@@ -328,16 +328,29 @@ export interface GroceryItemRecord {
 }
 
 export type MuscleGroup =
+  | 'cuadriceps'
+  | 'isquiosurales'
+  | 'gluteos'
+  | 'pantorrillas'
+  | 'aductores_abductores'
+  | 'pectoral'
+  | 'deltoide_anterior'
+  | 'deltoide_lateral'
+  | 'triceps'
+  | 'dorsal_ancho'
+  | 'espalda_alta_trapecio'
+  | 'deltoide_posterior'
+  | 'biceps'
+  | 'antebrazos'
+  | 'core_abdomen'
+  // Retrocompatibilidad histórica
   | 'pecho'
   | 'espalda'
   | 'hombros'
-  | 'biceps'
-  | 'triceps'
-  | 'cuadriceps'
   | 'isquios'
-  | 'gluteos'
   | 'gemelos'
-  | 'core';
+  | 'core'
+  | 'cuerpo_completo';
 
 export type EquipmentRequired =
   | 'barra'

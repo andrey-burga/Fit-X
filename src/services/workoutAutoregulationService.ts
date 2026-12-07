@@ -21,6 +21,7 @@ import {
   ExecutedWorkout,
   LiveExerciseSession,
   EquipmentRequired,
+  isLowerBodySubgroup,
 } from '../types/workout';
 import { WorkoutSessionRecord } from '../types';
 import { calculateEpley1RM } from '../utils/workoutCalculations';
@@ -350,7 +351,7 @@ export function generateExerciseRecommendation(
   const exerciseName = exercise?.name || config.exerciseName || config.exerciseId;
   const equipment = exercise?.equipment || config.equipment || 'barra';
   const muscle = exercise?.muscleGroup || config.muscleGroup;
-  const isLowerBody = muscle === 'cuadriceps' || muscle === 'isquios' || muscle === 'gluteos';
+  const isLowerBody = isLowerBodySubgroup(muscle, exerciseName);
   const { canonicalId } = canonicalizeExercise(config.exerciseId, exerciseName);
 
   const baselineWeight = config.targetWeightKg && config.targetWeightKg > 0

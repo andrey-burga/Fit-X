@@ -26,24 +26,23 @@ import {
   computeRunningAnalytics,
   formatPaceMinPerKm,
 } from '../services/platformAnalyticsService';
-import { MuscleGroup } from '../types/workout';
+import {
+  MACRO_FILTER_META,
+  MACRO_FILTER_ORDER,
+  MACRO_REGION_META,
+  MACRO_REGION_ORDER,
+  MUSCLE_SUBGROUP_LABELS,
+  MUSCLE_SUBGROUP_ORDER,
+  MuscleFilterCategory,
+  MuscleGroup,
+  MuscleMacroRegion,
+  MuscleSubgroup,
+  formatMuscleSubgroupLabel,
+  matchesMuscleFilter,
+  normalizeMuscleSubgroup,
+} from '../types/workout';
 import { getTodayLocalDateString } from '../services/dateUtils';
 import { athleteRepo, type AiWeeklyCoachResult } from '../services/catalystClient';
-
-const MUSCLE_LABELS: Record<MuscleGroup | 'all', string> = {
-  all: 'Todos los grupos musculares',
-  pecho: 'Pecho',
-  espalda: 'Espalda',
-  hombros: 'Hombros',
-  cuadriceps: 'Cuádriceps',
-  isquios: 'Isquios / Posterior',
-  gluteos: 'Glúteos',
-  biceps: 'Bíceps',
-  triceps: 'Tríceps',
-  gemelos: 'Gemelos',
-  core: 'Core',
-  cuerpo_completo: 'Cuerpo completo',
-};
 
 function formatShortDateEs(isoDate: string): string {
   if (!/^\d{4}-\d{2}-\d{2}/.test(isoDate)) return isoDate;
@@ -80,9 +79,12 @@ export const TrainingProgressView: React.FC = () => {
   const [selectedPeriod, setSelectedPeriod] = useState<AnalyticsPeriodOption>('12w');
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
-  const [selectedMuscle, setSelectedMuscle] = useState<MuscleGroup | 'all'>('all');
+  const [selectedMuscle, setSelectedMuscle] = useState<
+    MuscleGroup | MuscleFilterCategory | MuscleMacroRegion | 'all'
+  >('all');
   const [selectedExerciseKey, setSelectedExerciseKey] = useState<string>('auto');
   const [strengthViewMode, setStrengthViewMode] = useState<'chart' | 'table'>('chart');
+  const [volumeBreakdownMode, setVolumeBreakdownMode] = useState<'subgroup' | 'macro'>('subgroup');
 
   // Interactive hover/selection states
   const [selectedWeightIndex, setSelectedWeightIndex] = useState<number | null>(null);
@@ -164,6 +166,7 @@ export const TrainingProgressView: React.FC = () => {
     exerciseProgressions,
     recoveryIndicators,
     primaryLifts,
+    muscleVolumeBreakdown,
   } = strengthAnalytics;
 
   useEffect(() => {
@@ -179,18 +182,21 @@ export const TrainingProgressView: React.FC = () => {
     });
   }, [exerciseProgressions]);
 
-  const prAvailableMuscles = useMemo<string[]>(() => {
-    const set = new Set<string>();
+  const prAvailableMuscles = useMemo<MuscleSubgroup[]>(() => {
+    const present = new Set<MuscleSubgroup>();
     prRecordsAll.forEach(item => {
-      if (item.muscleGroup) set.add(item.muscleGroup);
+      present.add(normalizeMuscleSubgroup(item.muscleGroup, item.exerciseName));
     });
-    return Array.from(set);
+    return MUSCLE_SUBGROUP_ORDER.filter(sg => present.has(sg));
   }, [prRecordsAll]);
 
   const filteredPrRecords = useMemo<ExerciseProgressionSummary[]>(() => {
     const q = prSearchQuery.trim().toLowerCase();
     return prRecordsAll.filter(prog => {
-      if (prMuscleFilter !== 'all' && prog.muscleGroup !== prMuscleFilter) {
+      if (
+        prMuscleFilter !== 'all' &&
+        !matchesMuscleFilter(prog.muscleGroup, prog.exerciseName, prMuscleFilter)
+      ) {
         return false;
       }
       if (q && !prog.exerciseName.toLowerCase().includes(q)) {
@@ -208,13 +214,13 @@ export const TrainingProgressView: React.FC = () => {
     [filteredPrRecords, prStartIndex]
   );
 
-  // Dynamic list of all recorded exercises filtered by muscle group if selected
+  // Dynamic list of all recorded exercises filtered by muscle subgroup or macro-group if selected
   const availableExercises = useMemo<ExerciseProgressionSummary[]>(() => {
     const all = Object.values(exerciseProgressions);
     const filtered =
       selectedMuscle === 'all'
         ? all
-        : all.filter(ex => ex.muscleGroup === selectedMuscle);
+        : all.filter(ex => matchesMuscleFilter(ex.muscleGroup, ex.exerciseName, selectedMuscle));
     return filtered.sort((a, b) => {
       if (b.historyPoints.length !== a.historyPoints.length) {
         return b.historyPoints.length - a.historyPoints.length;
@@ -328,19 +334,19 @@ export const TrainingProgressView: React.FC = () => {
   }, [nutritionAdherence, nutritionMetric]);
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto w-full flex flex-col gap-6 text-on-surface">
+    <div className="p-3.5 sm:p-6 max-w-7xl mx-auto w-full flex flex-col gap-3.5 sm:gap-6 text-on-surface overflow-x-hidden">
       {/* Header */}
-      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 border-b border-surface-container pb-4">
+      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 sm:gap-4 border-b border-surface-container pb-3 sm:pb-4">
         <div className="min-w-0">
           <h1 className="font-headline-lg text-xl sm:text-2xl font-bold tracking-tight text-on-surface">
             Analítica Integral de Rendimiento
           </h1>
-          <p className="text-xs sm:text-sm text-on-surface-variant mt-1">
+          <p className="hidden sm:block text-xs sm:text-sm text-on-surface-variant mt-1">
             Métricas históricas calculadas exclusivamente desde tus registros en base de datos: composición corporal, fuerza, running y adherencia nutricional.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
           <select
             value={selectedPeriod}
             onChange={e => {
@@ -349,7 +355,7 @@ export const TrainingProgressView: React.FC = () => {
               setSelectedRunWeekIndex(null);
             }}
             aria-label="Período de análisis"
-            className="min-h-[40px] px-3 py-2 bg-surface-container-low rounded-xl text-xs font-medium text-on-surface border border-surface-container focus:border-primary focus:outline-hidden cursor-pointer"
+            className="min-h-11 sm:min-h-[40px] flex-1 sm:flex-initial px-3 py-2 bg-surface-container-low rounded-xl text-xs font-medium text-on-surface border border-surface-container focus:border-primary focus:outline-hidden cursor-pointer"
           >
             <option value="4w">Últimas 4 semanas</option>
             <option value="12w">Últimas 12 semanas</option>
@@ -361,7 +367,7 @@ export const TrainingProgressView: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsExportModalOpen(true)}
-            className="min-h-[40px] px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-11 sm:min-h-[40px] flex-1 sm:flex-initial justify-center px-4 py-2 rounded-xl bg-primary hover:bg-primary/90 text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <span className="material-symbols-outlined text-[16px]">file_download</span>
             <span>Exportar reporte</span>
@@ -370,7 +376,7 @@ export const TrainingProgressView: React.FC = () => {
       </div>
 
       {selectedPeriod === 'custom' && (
-        <div className="p-4 rounded-xl bg-surface-container-low border border-surface-container flex flex-wrap items-center gap-3 text-xs">
+        <div className="p-3.5 sm:p-4 rounded-xl bg-surface-container-low border border-surface-container flex flex-wrap items-center gap-3 text-xs">
           <span className="font-semibold text-on-surface">Rango específico:</span>
           <label className="flex items-center gap-2 text-on-surface-variant">
             <span>Desde</span>
@@ -378,7 +384,7 @@ export const TrainingProgressView: React.FC = () => {
               type="date"
               value={customStartDate}
               onChange={e => setCustomStartDate(e.target.value)}
-              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-surface-container text-on-surface font-mono"
+              className="min-h-11 sm:min-h-[36px] px-2.5 py-1 rounded-lg bg-surface-container text-on-surface font-mono"
             />
           </label>
           <label className="flex items-center gap-2 text-on-surface-variant">
@@ -387,7 +393,7 @@ export const TrainingProgressView: React.FC = () => {
               type="date"
               value={customEndDate}
               onChange={e => setCustomEndDate(e.target.value)}
-              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-surface-container text-on-surface font-mono"
+              className="min-h-11 sm:min-h-[36px] px-2.5 py-1 rounded-lg bg-surface-container text-on-surface font-mono"
             />
           </label>
         </div>
@@ -396,13 +402,13 @@ export const TrainingProgressView: React.FC = () => {
       {/* ============================================================ */}
       {/* ANÁLISIS INTELIGENTE DE RENDIMIENTO (IA · Últimos 14 días)  */}
       {/* ============================================================ */}
-      <section className="p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-4">
+      <section className="p-3.5 sm:p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-3.5 sm:gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-surface-container pb-3">
           <div className="min-w-0">
             <h2 className="font-headline-sm text-base font-bold text-on-surface">
               Análisis Inteligente de Rendimiento (IA)
             </h2>
-            <p className="text-xs text-on-surface-variant mt-0.5">
+            <p className="hidden sm:block text-xs text-on-surface-variant mt-0.5">
               Diagnóstico cruzado de fuerza, series efectivas, running, adherencia calórica, hidratación y peso corporal de tus últimos 14 días.
             </p>
           </div>
@@ -410,7 +416,7 @@ export const TrainingProgressView: React.FC = () => {
             type="button"
             disabled={isAnalyzingAiCoach}
             onClick={handleAnalyze14Days}
-            className="min-h-[40px] px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0 self-start sm:self-auto"
+            className="min-h-11 sm:min-h-[40px] w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0 self-start sm:self-auto"
           >
             <span className="material-symbols-outlined text-[16px]">
               {isAnalyzingAiCoach ? 'hourglass_top' : 'auto_awesome'}
@@ -561,13 +567,13 @@ export const TrainingProgressView: React.FC = () => {
       {/* ============================================================ */}
       {/* 1. EVOLUCIÓN DE PESO CORPORAL (biometric_log)                */}
       {/* ============================================================ */}
-      <section className="p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-4">
+      <section className="p-3.5 sm:p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-3.5 sm:gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-surface-container pb-3">
           <div>
             <h2 className="font-headline-sm text-base font-bold text-on-surface">
               1. Evolución de Peso Corporal
             </h2>
-            <p className="text-xs text-on-surface-variant mt-0.5">
+            <p className="hidden sm:block text-xs text-on-surface-variant mt-0.5">
               Historial de mediciones guardadas desde Perfil del Atleta ·{' '}
               <span className="tabular-nums">{weightEvolution.points.length} registros</span>
             </p>
@@ -575,7 +581,7 @@ export const TrainingProgressView: React.FC = () => {
           <button
             type="button"
             onClick={() => navigate('perfil-atleta')}
-            className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer self-start sm:self-auto"
+            className="min-h-11 sm:min-h-[38px] px-3.5 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer self-start sm:self-auto"
           >
             <span className="material-symbols-outlined text-[16px]">monitor_weight</span>
             <span>Registrar medición</span>
@@ -583,8 +589,8 @@ export const TrainingProgressView: React.FC = () => {
         </div>
 
         {/* Summary strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 text-xs">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
             <span className="text-on-surface-variant block">Peso registrado actual</span>
             <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
               {weightEvolution.latestWeightKg !== null
@@ -594,7 +600,7 @@ export const TrainingProgressView: React.FC = () => {
                   : '—'}
             </span>
           </div>
-          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
             <span className="text-on-surface-variant block">Cambio acumulado</span>
             <span
               className={`text-lg font-bold tabular-nums mt-0.5 block ${
@@ -610,7 +616,7 @@ export const TrainingProgressView: React.FC = () => {
                 : '—'}
             </span>
           </div>
-          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
             <span className="text-on-surface-variant block">Mínimo / Máximo</span>
             <span className="text-sm font-bold text-on-surface tabular-nums mt-1 block">
               {weightEvolution.minWeightKg !== null && weightEvolution.maxWeightKg !== null
@@ -618,7 +624,7 @@ export const TrainingProgressView: React.FC = () => {
                 : 'Sin rango'}
             </span>
           </div>
-          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
             <span className="text-on-surface-variant block">Última toma</span>
             <span className="text-sm font-bold text-on-surface tabular-nums mt-1 block">
               {activeWeightPoint ? formatShortDateEs(activeWeightPoint.date) : 'Sin registros'}
@@ -740,32 +746,46 @@ export const TrainingProgressView: React.FC = () => {
       {/* ============================================================ */}
       {/* 2. PROGRESIÓN DE FUERZA Y VOLUMEN SEMANAL (workoutLogs)      */}
       {/* ============================================================ */}
-      <section className="p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-5">
+      <section className="p-3.5 sm:p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-3.5 sm:gap-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-surface-container pb-3">
           <div>
             <h2 className="font-headline-sm text-base font-bold text-on-surface">
               2. Progresión de Fuerza y Volumen Semanal
             </h2>
-            <p className="text-xs text-on-surface-variant mt-0.5">
+            <p className="hidden sm:block text-xs text-on-surface-variant mt-0.5">
               Peso máximo levantado (kg), series efectivas semanales y tonelaje total en tus entrenamientos (calentamiento excluido)
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
             <select
               value={selectedMuscle}
               onChange={e => {
-                setSelectedMuscle(e.target.value as MuscleGroup | 'all');
+                setSelectedMuscle(
+                  e.target.value as MuscleGroup | MuscleFilterCategory | MuscleMacroRegion | 'all'
+                );
                 setSelectedExerciseKey('auto');
                 setSelectedLiftPointIndex(null);
               }}
-              aria-label="Filtrar por grupo muscular"
-              className="min-h-[38px] px-3 py-1.5 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden cursor-pointer"
+              aria-label="Filtrar por subgrupo o macro-grupo muscular"
+              className="min-h-11 sm:min-h-[38px] w-full sm:w-auto sm:max-w-[240px] px-3 py-1.5 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden cursor-pointer"
             >
-              {(Object.keys(MUSCLE_LABELS) as Array<MuscleGroup | 'all'>).map(mg => (
-                <option key={mg} value={mg}>
-                  {MUSCLE_LABELS[mg]}
-                </option>
+              <option value="all">Todos los subgrupos musculares</option>
+              <optgroup label="Macro-grupos">
+                {MACRO_FILTER_ORDER.map(mf => (
+                  <option key={`macro_${mf}`} value={mf}>
+                    Macro: {MACRO_FILTER_META[mf].label}
+                  </option>
+                ))}
+              </optgroup>
+              {MACRO_REGION_ORDER.map(regionKey => (
+                <optgroup key={regionKey} label={MACRO_REGION_META[regionKey].label}>
+                  {MACRO_REGION_META[regionKey].subgroups.map(sg => (
+                    <option key={sg} value={sg}>
+                      {MUSCLE_SUBGROUP_LABELS[sg]}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
 
@@ -777,7 +797,7 @@ export const TrainingProgressView: React.FC = () => {
               }}
               aria-label="Seleccionar ejercicio"
               disabled={availableExercises.length === 0}
-              className="min-h-[38px] px-3 py-1.5 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden cursor-pointer disabled:opacity-50 max-w-[230px]"
+              className="min-h-11 sm:min-h-[38px] w-full sm:w-auto sm:max-w-[230px] px-3 py-1.5 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden cursor-pointer disabled:opacity-50"
             >
               {availableExercises.length === 0 ? (
                 <option value="auto">Sin ejercicios registrados</option>
@@ -790,11 +810,11 @@ export const TrainingProgressView: React.FC = () => {
               )}
             </select>
 
-            <div className="flex items-center gap-1 p-1 bg-surface-container rounded-lg">
+            <div className="flex items-center gap-1 p-1 bg-surface-container rounded-lg w-full sm:w-auto">
               <button
                 type="button"
                 onClick={() => setStrengthViewMode('chart')}
-                className={`min-h-[32px] px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                className={`min-h-10 sm:min-h-[32px] flex-1 sm:flex-initial px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
                   strengthViewMode === 'chart'
                     ? 'bg-surface-container-lowest text-on-surface shadow-xs'
                     : 'text-on-surface-variant hover:text-on-surface'
@@ -805,7 +825,7 @@ export const TrainingProgressView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setStrengthViewMode('table')}
-                className={`min-h-[32px] px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                className={`min-h-10 sm:min-h-[32px] flex-1 sm:flex-initial px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
                   strengthViewMode === 'table'
                     ? 'bg-surface-container-lowest text-on-surface shadow-xs'
                     : 'text-on-surface-variant hover:text-on-surface'
@@ -818,8 +838,8 @@ export const TrainingProgressView: React.FC = () => {
         </div>
 
         {/* Strength KPI Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 text-xs">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
             <span className="text-on-surface-variant block">Volumen efectivo total</span>
             <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
               {totalEffectiveTonnageKg.toLocaleString('es-ES')} kg
@@ -829,7 +849,7 @@ export const TrainingProgressView: React.FC = () => {
             </span>
           </div>
 
-          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
             <span className="text-on-surface-variant block">Series efectivas / Sesiones</span>
             <span className="text-lg font-bold text-primary tabular-nums mt-0.5 block">
               {totalEffectiveSets} series · {completedSessionsCount} ses.
@@ -839,7 +859,7 @@ export const TrainingProgressView: React.FC = () => {
             </span>
           </div>
 
-          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
             <span className="text-on-surface-variant block">
               Máx. levantado ({selectedLiftSummary ? selectedLiftSummary.exerciseName : 'Ejercicio'})
             </span>
@@ -853,7 +873,7 @@ export const TrainingProgressView: React.FC = () => {
             </span>
           </div>
 
-          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
             <span className="text-on-surface-variant block">Carga Aguda/Crónica (ACWR)</span>
             <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
               {acwr.isCalculable && acwr.acwrTonnageRatio !== null ? acwr.acwrTonnageRatio : 'En curso'}
@@ -866,9 +886,9 @@ export const TrainingProgressView: React.FC = () => {
 
         {/* Two Sub-Charts: Exercise Max Weight + Weekly Effective Volume & Sets */}
         {strengthViewMode === 'chart' ? (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 sm:gap-4">
             {/* Sub-chart A: Selected Exercise Max Weight & 1RM Progression */}
-            <div className="p-4 rounded-xl bg-surface-container-lowest border border-surface-container flex flex-col gap-3">
+            <div className="p-3.5 sm:p-4 rounded-xl bg-surface-container-lowest border-0 sm:border sm:border-surface-container flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <h3 className="text-sm font-bold text-on-surface truncate">
@@ -1008,7 +1028,7 @@ export const TrainingProgressView: React.FC = () => {
             </div>
 
             {/* Sub-chart B: Weekly Effective Volume & Sets */}
-            <div className="p-4 rounded-xl bg-surface-container-lowest border border-surface-container flex flex-col gap-3">
+            <div className="p-3.5 sm:p-4 rounded-xl bg-surface-container-lowest border-0 sm:border sm:border-surface-container flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-bold text-on-surface">
@@ -1137,10 +1157,122 @@ export const TrainingProgressView: React.FC = () => {
           </div>
         )}
 
+        {/* Weekly Volume Breakdown by Specific Subgroup vs Macro-group */}
+        <div className="p-3.5 sm:p-4 rounded-xl bg-surface-container-lowest border-0 sm:border sm:border-surface-container flex flex-col gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-on-surface">
+                Volumen Semanal por Subgrupo Muscular
+              </h3>
+              <p className="hidden sm:block text-[11px] text-on-surface-variant">
+                Series efectivas semanales promedio ({muscleVolumeBreakdown.weeksSpan} sem.) y distribución total — historial retrocompatible
+              </p>
+            </div>
+            <div className="flex flex-nowrap items-center gap-1 p-1 bg-surface-container rounded-lg self-start sm:self-auto overflow-x-auto no-scrollbar max-w-full">
+              <button
+                type="button"
+                onClick={() => setVolumeBreakdownMode('subgroup')}
+                className={`shrink-0 whitespace-nowrap min-h-[38px] sm:min-h-[32px] px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                  volumeBreakdownMode === 'subgroup'
+                    ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                Subgrupo específico
+              </button>
+              <button
+                type="button"
+                onClick={() => setVolumeBreakdownMode('macro')}
+                className={`shrink-0 whitespace-nowrap min-h-[38px] sm:min-h-[32px] px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                  volumeBreakdownMode === 'macro'
+                    ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                Vista agrupada
+              </button>
+            </div>
+          </div>
+
+          {muscleVolumeBreakdown.totalEffectiveSets === 0 ? (
+            <p className="text-xs text-on-surface-variant py-4 text-center">
+              Sin series efectivas registradas en este rango para desglosar volumen por subgrupo muscular.
+            </p>
+          ) : volumeBreakdownMode === 'subgroup' ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {muscleVolumeBreakdown.bySubgroup
+                .filter(item => item.effectiveSets > 0)
+                .map(item => {
+                  const pctOfTarget = Math.min(
+                    100,
+                    Math.round((item.weeklyAvgSets / Math.max(1, item.recommendedMaxWeeklySets)) * 100)
+                  );
+                  return (
+                    <div
+                      key={item.subgroup}
+                      className="p-3 rounded-lg bg-surface-container-low/60 border-0 sm:border sm:border-surface-container flex flex-col gap-1.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-xs font-bold text-on-surface block truncate">
+                            {item.label}
+                          </span>
+                          <span className="text-[10px] text-on-surface-variant block">
+                            {item.macroRegionLabel} · {item.exercisesCount}{' '}
+                            {item.exercisesCount === 1 ? 'ejercicio' : 'ejercicios'}
+                          </span>
+                        </div>
+                        <span className="text-xs font-mono font-bold text-primary tabular-nums shrink-0">
+                          {item.weeklyAvgSets.toFixed(1)} s/sem
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-sm bg-surface-container overflow-hidden">
+                        <div
+                          className="h-full bg-primary transition-all duration-300"
+                          style={{ width: `${Math.max(4, pctOfTarget)}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] font-mono text-on-surface-variant tabular-nums">
+                        <span>{item.effectiveSets} series ({item.sharePct}%)</span>
+                        <span>Ref: {item.recommendedMinWeeklySets}-{item.recommendedMaxWeeklySets}/sem</span>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {muscleVolumeBreakdown.byMacroGroup.map(item => (
+                <div
+                  key={item.macroFilter}
+                  className="p-3 rounded-lg bg-surface-container-low/60 border-0 sm:border sm:border-surface-container flex flex-col gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-on-surface">{item.label}</span>
+                    <span className="text-xs font-mono font-bold text-primary tabular-nums">
+                      {item.weeklyAvgSets.toFixed(1)} s/sem
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-sm bg-surface-container overflow-hidden">
+                    <div
+                      className="h-full bg-primary transition-all duration-300"
+                      style={{ width: `${Math.max(item.effectiveSets > 0 ? 4 : 0, Math.min(100, item.sharePct * 2.5))}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] font-mono text-on-surface-variant tabular-nums">
+                    <span>{item.effectiveSets} series ({item.sharePct}%)</span>
+                    <span>{item.effectiveTonnageKg.toLocaleString('es-ES')} kg</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         {/* Quick Primary Lift Selection Bar */}
         {Object.keys(exerciseProgressions).length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-on-surface-variant mr-1">Básicos con historial:</span>
+          <div className="flex flex-nowrap overflow-x-auto no-scrollbar items-center gap-1.5 text-xs pb-0.5">
+            <span className="hidden sm:inline text-on-surface-variant mr-1 shrink-0">Básicos con historial:</span>
             {PRIMARY_COMPOUND_LIFTS.filter(l => exerciseProgressions[l.canonicalId]?.historyPoints.length).map(
               lift => (
                 <button
@@ -1150,7 +1282,7 @@ export const TrainingProgressView: React.FC = () => {
                     setSelectedExerciseKey(lift.canonicalId);
                     setSelectedLiftPointIndex(null);
                   }}
-                  className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                  className={`min-h-11 sm:min-h-[32px] shrink-0 whitespace-nowrap px-3 sm:px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
                     selectedLiftSummary?.canonicalId === lift.canonicalId
                       ? 'bg-primary text-on-primary border-primary'
                       : 'bg-surface-container-lowest text-on-surface border-surface-container hover:bg-surface-container'
@@ -1167,20 +1299,20 @@ export const TrainingProgressView: React.FC = () => {
       {/* ============================================================ */}
       {/* 3. EVOLUCIÓN DE RUNNING & FONDOS (cardioSessions)            */}
       {/* ============================================================ */}
-      <section className="p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-4">
+      <section className="p-3.5 sm:p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-3.5 sm:gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-surface-container pb-3">
           <div>
             <h2 className="font-headline-sm text-base font-bold text-on-surface">
               3. Evolución de Running &amp; Fondos
             </h2>
-            <p className="text-xs text-on-surface-variant mt-0.5">
+            <p className="hidden sm:block text-xs text-on-surface-variant mt-0.5">
               Distancia semanal acumulada (km) y ritmo medio ponderado (min/km) de tus sesiones de running
             </p>
           </div>
           <button
             type="button"
             onClick={() => navigate('cardio-y-hiit')}
-            className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer self-start sm:self-auto"
+            className="min-h-11 sm:min-h-[38px] px-3.5 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer self-start sm:self-auto"
           >
             <span className="material-symbols-outlined text-[16px]">directions_run</span>
             <span>Registrar running</span>
@@ -1188,8 +1320,8 @@ export const TrainingProgressView: React.FC = () => {
         </div>
 
         {/* Running KPIs */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 text-xs">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
             <span className="text-on-surface-variant block">Km esta semana</span>
             <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
               {runningAnalytics.currentWeekKm.toFixed(1)} km
@@ -1198,7 +1330,7 @@ export const TrainingProgressView: React.FC = () => {
               {runningAnalytics.currentWeekSessions} sesiones
             </span>
           </div>
-          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
             <span className="text-on-surface-variant block">Distancia total acumulada</span>
             <span className="text-lg font-bold text-primary tabular-nums mt-0.5 block">
               {runningAnalytics.totalDistanceKm.toFixed(1)} km
@@ -1207,13 +1339,13 @@ export const TrainingProgressView: React.FC = () => {
               {runningAnalytics.totalSessions} sesiones running
             </span>
           </div>
-          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
             <span className="text-on-surface-variant block">Ritmo medio global</span>
             <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
               {formatPaceMinPerKm(runningAnalytics.avgPaceSecPerKm)}
             </span>
           </div>
-          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
             <span className="text-on-surface-variant block">Fondo más largo</span>
             <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
               {runningAnalytics.longestRunKm > 0 ? `${runningAnalytics.longestRunKm.toFixed(1)} km` : '—'}
@@ -1313,26 +1445,26 @@ export const TrainingProgressView: React.FC = () => {
       {/* ============================================================ */}
       {/* 4. ADHERENCIA NUTRICIONAL (Últimos 7 / 30 días)              */}
       {/* ============================================================ */}
-      <section className="p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-4">
+      <section className="p-3.5 sm:p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-3.5 sm:gap-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-surface-container pb-3">
           <div>
             <h2 className="font-headline-sm text-base font-bold text-on-surface">
               4. Adherencia Nutricional Real
             </h2>
-            <p className="text-xs text-on-surface-variant mt-0.5">
+            <p className="hidden sm:block text-xs text-on-surface-variant mt-0.5">
               Comparativa de calorías y proteína consumidas en Registro Diario frente a la meta de tu Protocolo Nutricional
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 p-1 bg-surface-container rounded-lg">
+          <div className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar max-w-full pb-0.5">
+            <div className="flex items-center gap-1 p-1 bg-surface-container rounded-lg shrink-0">
               <button
                 type="button"
                 onClick={() => {
                   setNutritionWindow(7);
                   setSelectedNutritionDayIndex(null);
                 }}
-                className={`min-h-[34px] px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                className={`min-h-11 sm:min-h-[34px] px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                   nutritionWindow === 7
                     ? 'bg-surface-container-lowest text-on-surface shadow-xs'
                     : 'text-on-surface-variant hover:text-on-surface'
@@ -1346,7 +1478,7 @@ export const TrainingProgressView: React.FC = () => {
                   setNutritionWindow(30);
                   setSelectedNutritionDayIndex(null);
                 }}
-                className={`min-h-[34px] px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                className={`min-h-11 sm:min-h-[34px] px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                   nutritionWindow === 30
                     ? 'bg-surface-container-lowest text-on-surface shadow-xs'
                     : 'text-on-surface-variant hover:text-on-surface'
@@ -1356,11 +1488,11 @@ export const TrainingProgressView: React.FC = () => {
               </button>
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-surface-container rounded-lg">
+            <div className="flex items-center gap-1 p-1 bg-surface-container rounded-lg shrink-0">
               <button
                 type="button"
                 onClick={() => setNutritionMetric('calories')}
-                className={`min-h-[34px] px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                className={`min-h-11 sm:min-h-[34px] px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                   nutritionMetric === 'calories'
                     ? 'bg-surface-container-lowest text-on-surface shadow-xs'
                     : 'text-on-surface-variant hover:text-on-surface'
@@ -1371,7 +1503,7 @@ export const TrainingProgressView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setNutritionMetric('protein')}
-                className={`min-h-[34px] px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                className={`min-h-11 sm:min-h-[34px] px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                   nutritionMetric === 'protein'
                     ? 'bg-surface-container-lowest text-on-surface shadow-xs'
                     : 'text-on-surface-variant hover:text-on-surface'
@@ -1384,8 +1516,8 @@ export const TrainingProgressView: React.FC = () => {
         </div>
 
         {/* Adherence KPIs */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 text-xs">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
             <span className="text-on-surface-variant block">Días con registro</span>
             <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
               {nutritionAdherence.loggedDaysCount} / {nutritionAdherence.windowDays}
@@ -1397,7 +1529,7 @@ export const TrainingProgressView: React.FC = () => {
             </span>
           </div>
 
-          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
             <span className="text-on-surface-variant block">Promedio calórico real</span>
             <span className="text-lg font-bold text-primary tabular-nums mt-0.5 block">
               {nutritionAdherence.loggedDaysCount > 0
@@ -1412,7 +1544,7 @@ export const TrainingProgressView: React.FC = () => {
             </span>
           </div>
 
-          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
             <span className="text-on-surface-variant block">Promedio proteico real</span>
             <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
               {nutritionAdherence.loggedDaysCount > 0 ? `${nutritionAdherence.avgProteinG} g` : '—'}
@@ -1425,7 +1557,7 @@ export const TrainingProgressView: React.FC = () => {
             </span>
           </div>
 
-          <div className="p-3 rounded-lg bg-surface-container-lowest border border-surface-container">
+          <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
             <span className="text-on-surface-variant block">Hidratación promedio</span>
             <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
               {nutritionAdherence.avgWaterLiters > 0
@@ -1563,13 +1695,13 @@ export const TrainingProgressView: React.FC = () => {
       {/* ============================================================ */}
       {/* 5. RÉCORDS PERSONALES REALES (1RM Epley)                     */}
       {/* ============================================================ */}
-      <section className="p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-3">
+      <section className="p-3.5 sm:p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-surface-container pb-3">
           <div>
             <h2 className="font-headline-sm text-base font-bold text-on-surface">
               Récords Personales Verificados (1RM Epley)
             </h2>
-            <p className="text-xs text-on-surface-variant mt-0.5 tabular-nums">
+            <p className="hidden sm:block text-xs text-on-surface-variant mt-0.5 tabular-nums">
               Series efectivas históricas · series de calentamiento excluidas
               {prRecordsAll.length > 0 ? ` · ${prRecordsAll.length} ejercicios` : ''}
             </p>
@@ -1590,7 +1722,7 @@ export const TrainingProgressView: React.FC = () => {
                   }}
                   placeholder="Buscar ejercicio..."
                   aria-label="Buscar ejercicio en récords personales"
-                  className="w-full h-9 pl-8 pr-8 rounded-lg bg-surface-container-lowest border border-surface-container text-xs text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/40"
+                  className="w-full h-11 sm:h-9 pl-8 pr-8 rounded-lg bg-surface-container-lowest border border-surface-container text-xs text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/40"
                 />
                 {prSearchQuery && (
                   <button
@@ -1600,7 +1732,7 @@ export const TrainingProgressView: React.FC = () => {
                       setPrPage(1);
                     }}
                     aria-label="Limpiar búsqueda de ejercicio"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface cursor-pointer flex items-center justify-center"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface cursor-pointer flex items-center justify-center w-8 h-8"
                   >
                     <span className="material-symbols-outlined text-sm">close</span>
                   </button>
@@ -1614,13 +1746,13 @@ export const TrainingProgressView: React.FC = () => {
                     setPrMuscleFilter(e.target.value);
                     setPrPage(1);
                   }}
-                  aria-label="Filtrar récords por grupo muscular"
-                  className="h-9 px-2.5 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-medium text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer"
+                  aria-label="Filtrar récords por subgrupo muscular"
+                  className="h-11 sm:h-9 px-2.5 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-medium text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer"
                 >
-                  <option value="all">Todos los músculos</option>
+                  <option value="all">Todos los subgrupos</option>
                   {prAvailableMuscles.map(muscle => (
                     <option key={muscle} value={muscle}>
-                      {MUSCLE_LABELS[muscle as MuscleGroup] || muscle}
+                      {MUSCLE_SUBGROUP_LABELS[muscle] || muscle}
                     </option>
                   ))}
                 </select>
@@ -1645,7 +1777,7 @@ export const TrainingProgressView: React.FC = () => {
                 setPrMuscleFilter('all');
                 setPrPage(1);
               }}
-              className="h-9 px-3 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors cursor-pointer whitespace-nowrap"
+              className="h-11 sm:h-9 px-3 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors cursor-pointer whitespace-nowrap"
             >
               Limpiar filtros
             </button>
@@ -1674,7 +1806,7 @@ export const TrainingProgressView: React.FC = () => {
                       <td className="py-2.5 px-4">
                         <div className="font-semibold text-on-surface">{prog.exerciseName}</div>
                         <div className="text-[11px] text-on-surface-variant">
-                          {MUSCLE_LABELS[prog.muscleGroup as MuscleGroup] || prog.muscleGroup}
+                          {formatMuscleSubgroupLabel(prog.muscleGroup, prog.exerciseName)}
                         </div>
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono font-bold whitespace-nowrap">
@@ -1707,7 +1839,7 @@ export const TrainingProgressView: React.FC = () => {
                   type="button"
                   disabled={safePrPage <= 1}
                   onClick={() => setPrPage(prev => Math.max(1, prev - 1))}
-                  className="h-9 px-3 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                  className="h-11 sm:h-9 px-3 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                 >
                   Anterior
                 </button>
@@ -1718,7 +1850,7 @@ export const TrainingProgressView: React.FC = () => {
                   type="button"
                   disabled={safePrPage >= totalPrPages}
                   onClick={() => setPrPage(prev => Math.min(totalPrPages, prev + 1))}
-                  className="h-9 px-3 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                  className="h-11 sm:h-9 px-3 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                 >
                   Siguiente
                 </button>

@@ -3,10 +3,16 @@ import { WorkoutSessionRecord } from '../types';
 import {
   EquipmentRequired,
   ExecutedWorkout,
+  MUSCLE_GROUP_LABELS,
   MuscleGroup,
+  MuscleSubgroup,
   PlannedExerciseConfig,
   WorkoutRoutine,
+  formatMuscleSubgroupLabel,
+  normalizeMuscleSubgroup,
 } from '../types/workout';
+
+export { MUSCLE_GROUP_LABELS, formatMuscleSubgroupLabel };
 
 export interface LastExerciseLiftSummary {
   weightKg: number;
@@ -24,20 +30,6 @@ export const ROUTINE_GOAL_LABELS: Record<WorkoutRoutine['goal'], string> = {
   resistencia: 'Definición / Resistencia',
 };
 
-export const MUSCLE_GROUP_LABELS: Record<MuscleGroup, string> = {
-  pecho: 'Pecho',
-  espalda: 'Espalda',
-  hombros: 'Hombros',
-  biceps: 'Bíceps',
-  triceps: 'Tríceps',
-  cuadriceps: 'Cuádriceps',
-  isquios: 'Isquios',
-  gluteos: 'Glúteos',
-  gemelos: 'Gemelos',
-  core: 'Core',
-  cuerpo_completo: 'Full Body',
-};
-
 export function formatRoutineGoalLabel(goal?: WorkoutRoutine['goal']): string {
   if (!goal) return 'Hipertrofia';
   return ROUTINE_GOAL_LABELS[goal] || goal;
@@ -45,7 +37,7 @@ export function formatRoutineGoalLabel(goal?: WorkoutRoutine['goal']): string {
 
 export function resolvePlannedExerciseDisplay(cfg: PlannedExerciseConfig): {
   name: string;
-  muscleGroup: MuscleGroup;
+  muscleGroup: MuscleSubgroup;
   equipment: EquipmentRequired;
   instructions?: string[];
   movementPattern: string;
@@ -53,9 +45,10 @@ export function resolvePlannedExerciseDisplay(cfg: PlannedExerciseConfig): {
   isCustom: boolean;
 } {
   const catalogItem = getExerciseById(cfg.exerciseId);
+  const resolvedName = catalogItem?.name || cfg.exerciseName || cfg.exerciseId;
   return {
-    name: catalogItem?.name || cfg.exerciseName || cfg.exerciseId,
-    muscleGroup: catalogItem?.muscleGroup || cfg.muscleGroup || 'pecho',
+    name: resolvedName,
+    muscleGroup: normalizeMuscleSubgroup(catalogItem?.muscleGroup || cfg.muscleGroup, resolvedName),
     equipment: catalogItem?.equipment || cfg.equipment || 'barra',
     instructions: catalogItem?.instructions,
     movementPattern: catalogItem?.movementPattern || 'compuesto',

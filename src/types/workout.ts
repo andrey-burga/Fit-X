@@ -1,15 +1,29 @@
-export type MuscleGroup =
-  | 'pecho'
-  | 'espalda'
-  | 'hombros'
-  | 'biceps'
-  | 'triceps'
-  | 'cuadriceps'
-  | 'isquios'
-  | 'gluteos'
-  | 'gemelos'
-  | 'core'
-  | 'cuerpo_completo';
+export type {
+  MuscleSubgroup,
+  LegacyMuscleGroup,
+  MuscleGroup,
+  MuscleMacroRegion,
+  MuscleFilterCategory,
+  MuscleSubgroupMeta,
+} from './training';
+export {
+  MUSCLE_SUBGROUP_ORDER,
+  MUSCLE_SUBGROUP_META,
+  MUSCLE_SUBGROUP_LABELS,
+  MUSCLE_GROUP_LABELS,
+  MACRO_REGION_ORDER,
+  MACRO_REGION_META,
+  MACRO_FILTER_ORDER,
+  MACRO_FILTER_META,
+  normalizeMuscleSubgroup,
+  isLowerBodySubgroup,
+  getMacroRegionForSubgroup,
+  getMacroFilterForSubgroup,
+  formatMuscleSubgroupLabel,
+  matchesMuscleFilter,
+} from './training';
+
+import type { MuscleGroup } from './training';
 
 export type MovementPattern =
   | 'empuje_horizontal'

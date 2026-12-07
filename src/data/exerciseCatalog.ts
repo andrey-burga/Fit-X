@@ -1,14 +1,22 @@
-import { EquipmentRequired, ExerciseItem, MuscleGroup, MovementPattern } from '../types/workout';
+import {
+  EquipmentRequired,
+  ExerciseItem,
+  MovementPattern,
+  MuscleGroup,
+  MUSCLE_SUBGROUP_LABELS,
+  matchesMuscleFilter,
+  normalizeMuscleSubgroup,
+} from '../types/workout';
 
 export const EXERCISE_CATALOG: ExerciseItem[] = [
   // ========================================================
-  // 1. PECHO & EMPUJE HORIZONTAL
+  // 1. PECTORAL & EMPUJE HORIZONTAL
   // ========================================================
   {
     id: 'barbell_bench_press',
     name: 'Press de Banca Plano con Barra',
-    muscleGroup: 'pecho',
-    secondaryMuscles: ['triceps', 'hombros'],
+    muscleGroup: 'pectoral',
+    secondaryMuscles: ['triceps', 'deltoide_anterior'],
     movementPattern: 'empuje_horizontal',
     equipment: 'barra',
     instructions: [
@@ -21,8 +29,8 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'dumbbell_bench_press',
     name: 'Press Plano con Mancuernas',
-    muscleGroup: 'pecho',
-    secondaryMuscles: ['triceps', 'hombros'],
+    muscleGroup: 'pectoral',
+    secondaryMuscles: ['triceps', 'deltoide_anterior'],
     movementPattern: 'empuje_horizontal',
     equipment: 'mancuerna',
     instructions: [
@@ -34,8 +42,8 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'incline_dumbbell_press',
     name: 'Press Inclinado con Mancuernas (30°)',
-    muscleGroup: 'pecho',
-    secondaryMuscles: ['hombros', 'triceps'],
+    muscleGroup: 'pectoral',
+    secondaryMuscles: ['deltoide_anterior', 'triceps'],
     movementPattern: 'empuje_horizontal',
     equipment: 'mancuerna',
     instructions: [
@@ -47,8 +55,8 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'incline_barbell_press',
     name: 'Press de Banca Inclinado con Barra',
-    muscleGroup: 'pecho',
-    secondaryMuscles: ['hombros', 'triceps'],
+    muscleGroup: 'pectoral',
+    secondaryMuscles: ['deltoide_anterior', 'triceps'],
     movementPattern: 'empuje_horizontal',
     equipment: 'barra',
     instructions: [
@@ -59,8 +67,8 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'weighted_dips',
     name: 'Fondos en Paralelas (Enfoque Pectoral)',
-    muscleGroup: 'pecho',
-    secondaryMuscles: ['triceps', 'hombros'],
+    muscleGroup: 'pectoral',
+    secondaryMuscles: ['triceps', 'deltoide_anterior'],
     movementPattern: 'empuje_horizontal',
     equipment: 'peso_corporal',
     instructions: [
@@ -72,8 +80,8 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'machine_chest_press',
     name: 'Press de Pecho en Máquina Convergente',
-    muscleGroup: 'pecho',
-    secondaryMuscles: ['triceps', 'hombros'],
+    muscleGroup: 'pectoral',
+    secondaryMuscles: ['triceps', 'deltoide_anterior'],
     movementPattern: 'empuje_horizontal',
     equipment: 'maquina',
     instructions: [
@@ -84,8 +92,8 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'cable_chest_flyes',
     name: 'Cruces de Pecho en Polea Media',
-    muscleGroup: 'pecho',
-    secondaryMuscles: ['hombros'],
+    muscleGroup: 'pectoral',
+    secondaryMuscles: ['deltoide_anterior'],
     movementPattern: 'aislamiento',
     equipment: 'polea',
     instructions: [
@@ -96,8 +104,8 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'machine_pec_deck',
     name: 'Aperturas en Máquina Contractora (Pec Deck)',
-    muscleGroup: 'pecho',
-    secondaryMuscles: ['hombros'],
+    muscleGroup: 'pectoral',
+    secondaryMuscles: ['deltoide_anterior'],
     movementPattern: 'aislamiento',
     equipment: 'maquina',
     instructions: [
@@ -107,26 +115,26 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   },
 
   // ========================================================
-  // 2. ESPALDA & TRACCIÓN HORIZONTAL
+  // 2. DORSAL ANCHO & ESPALDA ALTA / TRAPECIO
   // ========================================================
   {
     id: 'pendlay_barbell_row',
     name: 'Remo con Barra Pendlay (90°)',
-    muscleGroup: 'espalda',
-    secondaryMuscles: ['biceps', 'core'],
+    muscleGroup: 'espalda_alta_trapecio',
+    secondaryMuscles: ['dorsal_ancho', 'biceps', 'core_abdomen'],
     movementPattern: 'traccion_horizontal',
     equipment: 'barra',
     instructions: [
       'Torso estrictamente paralelo al suelo, cada repetición parte de parada muerta en el piso.',
-      'Tracciona con los dorsales y romboides sin balanceo lumbar compensatorio.',
+      'Tracciona con romboides, trapecio medio y dorsales sin balanceo lumbar compensatorio.',
     ],
     variants: ['chest_supported_tbar_row', 'single_arm_dumbbell_row'],
   },
   {
     id: 'single_arm_dumbbell_row',
     name: 'Remo con Mancuerna Unilateral',
-    muscleGroup: 'espalda',
-    secondaryMuscles: ['biceps', 'hombros'],
+    muscleGroup: 'dorsal_ancho',
+    secondaryMuscles: ['espalda_alta_trapecio', 'biceps', 'deltoide_posterior'],
     movementPattern: 'traccion_horizontal',
     equipment: 'mancuerna',
     instructions: [
@@ -137,8 +145,8 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'cable_seated_row',
     name: 'Remo en Polea Baja Sentado (Agarre Neutro)',
-    muscleGroup: 'espalda',
-    secondaryMuscles: ['biceps'],
+    muscleGroup: 'dorsal_ancho',
+    secondaryMuscles: ['espalda_alta_trapecio', 'biceps'],
     movementPattern: 'traccion_horizontal',
     equipment: 'polea',
     instructions: [
@@ -149,24 +157,32 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'chest_supported_tbar_row',
     name: 'Remo en Barra T con Pecho Apoyado',
-    muscleGroup: 'espalda',
-    secondaryMuscles: ['biceps'],
+    muscleGroup: 'espalda_alta_trapecio',
+    secondaryMuscles: ['dorsal_ancho', 'biceps', 'deltoide_posterior'],
     movementPattern: 'traccion_horizontal',
     equipment: 'maquina',
     instructions: [
-      'Elimina la fatiga de los erectores espinales, permitiendo máxima sobrecarga en la musculatura dorsal.',
+      'Elimina la fatiga de los erectores espinales, permitiendo máxima sobrecarga en espalda alta, romboides y trapecio medio.',
     ],
     variants: ['pendlay_barbell_row', 'cable_seated_row'],
   },
-
-  // ========================================================
-  // 3. ESPALDA & TRACCIÓN VERTICAL
-  // ========================================================
+  {
+    id: 'barbell_shrugs',
+    name: 'Encogimientos de Trapecio con Barra o Mancuernas',
+    muscleGroup: 'espalda_alta_trapecio',
+    secondaryMuscles: ['antebrazos'],
+    movementPattern: 'aislamiento',
+    equipment: 'barra',
+    instructions: [
+      'Eleva los hombros hacia las orejas con ligera retracción escapular y sostén 1 segundo arriba sin rotar.',
+    ],
+    variants: ['chest_supported_tbar_row'],
+  },
   {
     id: 'pull_ups_neutral',
     name: 'Dominadas con Agarre Neutro / Prono',
-    muscleGroup: 'espalda',
-    secondaryMuscles: ['biceps', 'core'],
+    muscleGroup: 'dorsal_ancho',
+    secondaryMuscles: ['biceps', 'core_abdomen'],
     movementPattern: 'traccion_vertical',
     equipment: 'peso_corporal',
     instructions: [
@@ -178,8 +194,8 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'lat_pulldown_wide',
     name: 'Jalón al Pecho en Polea Alta',
-    muscleGroup: 'espalda',
-    secondaryMuscles: ['biceps'],
+    muscleGroup: 'dorsal_ancho',
+    secondaryMuscles: ['espalda_alta_trapecio', 'biceps'],
     movementPattern: 'traccion_vertical',
     equipment: 'polea',
     instructions: [
@@ -190,7 +206,7 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'close_grip_lat_pulldown',
     name: 'Jalón en Polea Alta con Agarre Cerrado Neutro',
-    muscleGroup: 'espalda',
+    muscleGroup: 'dorsal_ancho',
     secondaryMuscles: ['biceps'],
     movementPattern: 'traccion_vertical',
     equipment: 'polea',
@@ -201,13 +217,13 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   },
 
   // ========================================================
-  // 4. HOMBROS (DELTOIDES ANTERIOR, LATERAL, POSTERIOR)
+  // 3. DELTOIDES (ANTERIOR, LATERAL, POSTERIOR)
   // ========================================================
   {
     id: 'standing_overhead_press',
     name: 'Press Militar de Pie con Barra (OHP)',
-    muscleGroup: 'hombros',
-    secondaryMuscles: ['triceps', 'core'],
+    muscleGroup: 'deltoide_anterior',
+    secondaryMuscles: ['triceps', 'deltoide_lateral', 'core_abdomen'],
     movementPattern: 'empuje_vertical',
     equipment: 'barra',
     instructions: [
@@ -219,8 +235,8 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'seated_dumbbell_shoulder_press',
     name: 'Press de Hombros Sentado con Mancuernas',
-    muscleGroup: 'hombros',
-    secondaryMuscles: ['triceps'],
+    muscleGroup: 'deltoide_anterior',
+    secondaryMuscles: ['triceps', 'deltoide_lateral'],
     movementPattern: 'empuje_vertical',
     equipment: 'mancuerna',
     instructions: [
@@ -231,7 +247,7 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'cable_lateral_raises',
     name: 'Elevaciones Laterales en Polea (Aislamiento)',
-    muscleGroup: 'hombros',
+    muscleGroup: 'deltoide_lateral',
     secondaryMuscles: [],
     movementPattern: 'aislamiento',
     equipment: 'polea',
@@ -243,7 +259,7 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'dumbbell_lateral_raises',
     name: 'Elevaciones Laterales con Mancuernas',
-    muscleGroup: 'hombros',
+    muscleGroup: 'deltoide_lateral',
     secondaryMuscles: [],
     movementPattern: 'aislamiento',
     equipment: 'mancuerna',
@@ -255,8 +271,8 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'rear_delt_reverse_flyes_cable',
     name: 'Pájaros para Deltoides Posterior en Polea',
-    muscleGroup: 'hombros',
-    secondaryMuscles: ['espalda'],
+    muscleGroup: 'deltoide_posterior',
+    secondaryMuscles: ['espalda_alta_trapecio'],
     movementPattern: 'aislamiento',
     equipment: 'polea',
     instructions: [
@@ -267,8 +283,8 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'face_pull_cable',
     name: 'Face Pull en Polea con Cuerda',
-    muscleGroup: 'hombros',
-    secondaryMuscles: ['espalda'],
+    muscleGroup: 'deltoide_posterior',
+    secondaryMuscles: ['espalda_alta_trapecio'],
     movementPattern: 'traccion_horizontal',
     equipment: 'polea',
     instructions: [
@@ -278,13 +294,13 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   },
 
   // ========================================================
-  // 5. BÍCEPS & TRÍCEPS
+  // 4. BRAZOS (BÍCEPS, TRÍCEPS Y ANTEBRAZOS)
   // ========================================================
   {
     id: 'ez_bar_bicep_curl',
     name: 'Curl de Bíceps con Barra EZ de Pie',
     muscleGroup: 'biceps',
-    secondaryMuscles: [],
+    secondaryMuscles: ['antebrazos'],
     movementPattern: 'aislamiento',
     equipment: 'barra',
     instructions: [
@@ -320,11 +336,11 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
     id: 'hammer_curl_dumbbells',
     name: 'Curl Martillo con Mancuernas',
     muscleGroup: 'biceps',
-    secondaryMuscles: [],
+    secondaryMuscles: ['antebrazos'],
     movementPattern: 'aislamiento',
     equipment: 'mancuerna',
     instructions: [
-      'Agarre neutro; recluta braquial anterior y braquiorradial para grosor del brazo.',
+      'Agarre neutro; recluta braquial anterior y braquiorradial para grosor del brazo y antebrazo.',
     ],
     variants: ['ez_bar_bicep_curl'],
   },
@@ -364,15 +380,39 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
     ],
     variants: ['overhead_cable_triceps_extension'],
   },
+  {
+    id: 'wrist_curl_barbell',
+    name: 'Curl de Muñeca con Barra o Mancuernas (Antebrazos)',
+    muscleGroup: 'antebrazos',
+    secondaryMuscles: [],
+    movementPattern: 'aislamiento',
+    equipment: 'barra',
+    instructions: [
+      'Apoya los antebrazos sobre un banco con muñecas libres y flexiona de manera controlada sin rebote.',
+    ],
+    variants: ['farmers_walk_dumbbells', 'hammer_curl_dumbbells'],
+  },
+  {
+    id: 'farmers_walk_dumbbells',
+    name: 'Paseo del Granjero (Agarre y Antebrazos)',
+    muscleGroup: 'antebrazos',
+    secondaryMuscles: ['espalda_alta_trapecio', 'core_abdomen'],
+    movementPattern: 'transporte',
+    equipment: 'mancuerna',
+    instructions: [
+      'Camina con postura erguida, hombros deprimidos y agarre firme manteniendo el brace abdominal.',
+    ],
+    variants: ['wrist_curl_barbell'],
+  },
 
   // ========================================================
-  // 6. CUÁDRICEPS
+  // 5. TREN INFERIOR (CUÁDRICEPS, ISQUIOSURALES, GLÚTEOS, PANTORRILLAS, ADUCTORES/ABDUCTORES)
   // ========================================================
   {
     id: 'barbell_back_squat',
     name: 'Sentadilla Trasera con Barra (Barra Alta)',
     muscleGroup: 'cuadriceps',
-    secondaryMuscles: ['gluteos', 'core'],
+    secondaryMuscles: ['gluteos', 'core_abdomen'],
     movementPattern: 'sentadilla',
     equipment: 'barra',
     instructions: [
@@ -385,7 +425,7 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
     id: 'front_squat_barbell',
     name: 'Sentadilla Frontal con Barra',
     muscleGroup: 'cuadriceps',
-    secondaryMuscles: ['core', 'gluteos'],
+    secondaryMuscles: ['core_abdomen', 'gluteos'],
     movementPattern: 'sentadilla',
     equipment: 'barra',
     instructions: [
@@ -421,7 +461,7 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
     id: 'bulgarian_split_squat',
     name: 'Sentadilla Búlgara con Mancuernas',
     muscleGroup: 'cuadriceps',
-    secondaryMuscles: ['gluteos', 'isquios'],
+    secondaryMuscles: ['gluteos', 'isquiosurales'],
     movementPattern: 'zancada',
     equipment: 'mancuerna',
     instructions: [
@@ -441,19 +481,15 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
     ],
     variants: ['barbell_back_squat'],
   },
-
-  // ========================================================
-  // 7. ISQUIOTIBIALES & CADENA POSTERIOR
-  // ========================================================
   {
     id: 'romanian_deadlift_barbell',
     name: 'Peso Muerto Rumano con Barra (RDL)',
-    muscleGroup: 'isquios',
-    secondaryMuscles: ['gluteos', 'espalda'],
+    muscleGroup: 'isquiosurales',
+    secondaryMuscles: ['gluteos', 'espalda_alta_trapecio'],
     movementPattern: 'bisagra_cadera',
     equipment: 'barra',
     instructions: [
-      'Rodillas con ligera semiflexión fija; proyecta la cadera hacia atrás sintiendo tensión en isquios.',
+      'Rodillas con ligera semiflexión fija; proyecta la cadera hacia atrás sintiendo tensión en isquiosurales.',
       'Mantén la barra pegada a las espinillas sin redondear la columna lumbar.',
     ],
     variants: ['romanian_deadlift_dumbbells', 'seated_leg_curl_machine'],
@@ -461,7 +497,7 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'romanian_deadlift_dumbbells',
     name: 'Peso Muerto Rumano con Mancuernas',
-    muscleGroup: 'isquios',
+    muscleGroup: 'isquiosurales',
     secondaryMuscles: ['gluteos'],
     movementPattern: 'bisagra_cadera',
     equipment: 'mancuerna',
@@ -473,19 +509,19 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'seated_leg_curl_machine',
     name: 'Curl Femoral Sentado en Máquina',
-    muscleGroup: 'isquios',
+    muscleGroup: 'isquiosurales',
     secondaryMuscles: [],
     movementPattern: 'aislamiento',
     equipment: 'maquina',
     instructions: [
-      'La flexión de cadera sentada optimiza el estiramiento previo de los isquiotibiales.',
+      'La flexión de cadera sentada optimiza el estiramiento previo de los isquiosurales.',
     ],
     variants: ['lying_leg_curl_machine', 'romanian_deadlift_barbell'],
   },
   {
     id: 'lying_leg_curl_machine',
     name: 'Curl Femoral Tumbado en Máquina',
-    muscleGroup: 'isquios',
+    muscleGroup: 'isquiosurales',
     secondaryMuscles: [],
     movementPattern: 'aislamiento',
     equipment: 'maquina',
@@ -494,15 +530,24 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
     ],
     variants: ['seated_leg_curl_machine'],
   },
-
-  // ========================================================
-  // 8. GLÚTEOS
-  // ========================================================
+  {
+    id: 'conventional_deadlift_barbell',
+    name: 'Peso Muerto Convencional con Barra',
+    muscleGroup: 'isquiosurales',
+    secondaryMuscles: ['gluteos', 'espalda_alta_trapecio', 'cuadriceps', 'antebrazos', 'core_abdomen'],
+    movementPattern: 'bisagra_cadera',
+    equipment: 'barra',
+    instructions: [
+      'Barra sobre el mediopié, escápulas sobre la barra, caderas entre las rodillas y los hombros.',
+      'Tensa la barra eliminando la holgura antes de empujar el suelo con las piernas.',
+    ],
+    variants: ['romanian_deadlift_barbell', 'barbell_back_squat'],
+  },
   {
     id: 'barbell_hip_thrust',
     name: 'Hip Thrust con Barra en Banco',
     muscleGroup: 'gluteos',
-    secondaryMuscles: ['isquios'],
+    secondaryMuscles: ['isquiosurales'],
     movementPattern: 'bisagra_cadera',
     equipment: 'barra',
     instructions: [
@@ -523,14 +568,22 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
     ],
     variants: ['barbell_hip_thrust'],
   },
-
-  // ========================================================
-  // 9. GEMELOS
-  // ========================================================
+  {
+    id: 'kettlebell_swing_two_handed',
+    name: 'Kettlebell Swing a Dos Manos (Hardstyle)',
+    muscleGroup: 'gluteos',
+    secondaryMuscles: ['isquiosurales', 'core_abdomen'],
+    movementPattern: 'bisagra_cadera',
+    equipment: 'kettlebell',
+    instructions: [
+      'Potencia balística pura de cadera; bloquea rodillas y glúteos de forma sincrónica sin tirar con los hombros.',
+    ],
+    variants: ['conventional_deadlift_barbell', 'barbell_hip_thrust'],
+  },
   {
     id: 'standing_calf_raise_machine',
     name: 'Elevación de Talones de Pie en Máquina',
-    muscleGroup: 'gemelos',
+    muscleGroup: 'pantorrillas',
     secondaryMuscles: [],
     movementPattern: 'aislamiento',
     equipment: 'maquina',
@@ -542,7 +595,7 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'seated_calf_raise_machine',
     name: 'Elevación de Talones Sentado en Máquina',
-    muscleGroup: 'gemelos',
+    muscleGroup: 'pantorrillas',
     secondaryMuscles: [],
     movementPattern: 'aislamiento',
     equipment: 'maquina',
@@ -551,15 +604,39 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
     ],
     variants: ['standing_calf_raise_machine'],
   },
+  {
+    id: 'hip_adduction_machine',
+    name: 'Aductores de Cadera en Máquina',
+    muscleGroup: 'aductores_abductores',
+    secondaryMuscles: [],
+    movementPattern: 'aislamiento',
+    equipment: 'maquina',
+    instructions: [
+      'Controla la apertura excéntrica hasta el límite cómodo y cierra con contracción sostenida sin golpear las placas.',
+    ],
+    variants: ['hip_abduction_machine'],
+  },
+  {
+    id: 'hip_abduction_machine',
+    name: 'Abductores de Cadera en Máquina',
+    muscleGroup: 'aductores_abductores',
+    secondaryMuscles: ['gluteos'],
+    movementPattern: 'aislamiento',
+    equipment: 'maquina',
+    instructions: [
+      'Mantén el torso estable o ligeramente inclinado para maximizar el reclutamiento del glúteo medio y abductores.',
+    ],
+    variants: ['hip_adduction_machine', 'glute_cable_kickback'],
+  },
 
   // ========================================================
-  // 10. CORE
+  // 6. CORE / ABDOMEN
   // ========================================================
   {
     id: 'ab_wheel_rollout',
     name: 'Rueda Abdominal (Ab Wheel Rollout)',
-    muscleGroup: 'core',
-    secondaryMuscles: ['espalda', 'pecho'],
+    muscleGroup: 'core_abdomen',
+    secondaryMuscles: ['dorsal_ancho', 'pectoral'],
     movementPattern: 'aislamiento',
     equipment: 'peso_corporal',
     instructions: [
@@ -570,7 +647,7 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'hanging_leg_raises',
     name: 'Elevaciones de Piernas Colgado en Barra',
-    muscleGroup: 'core',
+    muscleGroup: 'core_abdomen',
     secondaryMuscles: [],
     movementPattern: 'aislamiento',
     equipment: 'peso_corporal',
@@ -582,7 +659,7 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
   {
     id: 'cable_kneeling_crunch',
     name: 'Crunch Abdominal en Polea Alta de Rodillas',
-    muscleGroup: 'core',
+    muscleGroup: 'core_abdomen',
     secondaryMuscles: [],
     movementPattern: 'aislamiento',
     equipment: 'polea',
@@ -590,35 +667,6 @@ export const EXERCISE_CATALOG: ExerciseItem[] = [
       'Enrolla la columna acercando el esternón a la pelvis con carga progresiva dosificada.',
     ],
     variants: ['hanging_leg_raises', 'ab_wheel_rollout'],
-  },
-
-  // ========================================================
-  // 11. CUERPO COMPLETO / MULTIARTICULAR
-  // ========================================================
-  {
-    id: 'conventional_deadlift_barbell',
-    name: 'Peso Muerto Convencional con Barra',
-    muscleGroup: 'cuerpo_completo',
-    secondaryMuscles: ['espalda', 'isquios', 'gluteos', 'cuadriceps', 'core'],
-    movementPattern: 'bisagra_cadera',
-    equipment: 'barra',
-    instructions: [
-      'Barra sobre el mediopié, escápulas sobre la barra, caderas entre las rodillas y los hombros.',
-      'Tensa la barra eliminando la holgura antes de empujar el suelo con las piernas.',
-    ],
-    variants: ['romanian_deadlift_barbell', 'barbell_back_squat'],
-  },
-  {
-    id: 'kettlebell_swing_two_handed',
-    name: 'Kettlebell Swing a Dos Manos (Hardstyle)',
-    muscleGroup: 'cuerpo_completo',
-    secondaryMuscles: ['gluteos', 'isquios', 'core'],
-    movementPattern: 'bisagra_cadera',
-    equipment: 'kettlebell',
-    instructions: [
-      'Potencia balística pura de cadera; bloquea rodillas y glúteos de forma sincrónica sin tirar con los hombros.',
-    ],
-    variants: ['conventional_deadlift_barbell'],
   },
 ];
 
@@ -629,7 +677,11 @@ export const getCustomExercises = (): ExerciseItem[] => {
     const raw = localStorage.getItem(CUSTOM_EXERCISES_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item: ExerciseItem) => ({
+      ...item,
+      muscleGroup: normalizeMuscleSubgroup(item.muscleGroup, item.name),
+    }));
   } catch {
     return [];
   }
@@ -659,10 +711,11 @@ export const createCustomCatalogExercise = (input: {
     .slice(0, 48);
 
   const id = `custom_${slug || 'ejercicio'}_${Date.now().toString(36)}`;
+  const normalizedGroup = normalizeMuscleSubgroup(input.muscleGroup, cleanName);
   const newExercise: ExerciseItem = {
     id,
     name: cleanName,
-    muscleGroup: input.muscleGroup,
+    muscleGroup: normalizedGroup,
     movementPattern: input.movementPattern || 'aislamiento',
     equipment: input.equipment || 'maquina',
     instructions: ['Ejecución controlada manteniendo tensión continua sobre el grupo muscular objetivo.'],
@@ -685,26 +738,42 @@ export const getExerciseById = (id: string): ExerciseItem | undefined => {
   return getAllExercises().find(ex => ex.id === id);
 };
 
-export const getExercisesByMuscleGroup = (group: MuscleGroup): ExerciseItem[] => {
-  return getAllExercises().filter(ex => ex.muscleGroup === group);
+export const getExercisesByMuscleGroup = (group: MuscleGroup | string): ExerciseItem[] => {
+  return getAllExercises().filter(ex => matchesMuscleFilter(ex.muscleGroup, ex.name, group));
 };
 
 export const searchExercises = (
   query: string,
-  filterMuscle?: MuscleGroup | 'todos',
-  filterPattern?: MovementPattern | 'todos'
+  filterMuscle?: MuscleGroup | string | 'todos',
+  filterPattern?: MovementPattern | 'todos',
+  filterMacro?: string | 'todos'
 ): ExerciseItem[] => {
   const q = query.trim().toLowerCase();
   return getAllExercises().filter(ex => {
+    const subgroup = normalizeMuscleSubgroup(ex.muscleGroup, ex.name);
+    const subgroupLabel = MUSCLE_SUBGROUP_LABELS[subgroup].toLowerCase();
     const matchesQuery =
       !q ||
       ex.name.toLowerCase().includes(q) ||
       ex.muscleGroup.toLowerCase().includes(q) ||
+      subgroupLabel.includes(q) ||
       ex.equipment.toLowerCase().includes(q);
 
-    const matchesMuscle = !filterMuscle || filterMuscle === 'todos' || ex.muscleGroup === filterMuscle;
-    const matchesPattern = !filterPattern || filterPattern === 'todos' || ex.movementPattern === filterPattern;
+    const matchesMuscle =
+      !filterMuscle ||
+      filterMuscle === 'todos' ||
+      filterMuscle === 'all' ||
+      matchesMuscleFilter(ex.muscleGroup, ex.name, filterMuscle);
 
-    return matchesQuery && matchesMuscle && matchesPattern;
+    const matchesMacro =
+      !filterMacro ||
+      filterMacro === 'todos' ||
+      filterMacro === 'all' ||
+      matchesMuscleFilter(ex.muscleGroup, ex.name, filterMacro);
+
+    const matchesPattern =
+      !filterPattern || filterPattern === 'todos' || ex.movementPattern === filterPattern;
+
+    return matchesQuery && matchesMuscle && matchesMacro && matchesPattern;
   });
 };

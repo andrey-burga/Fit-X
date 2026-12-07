@@ -311,7 +311,7 @@ export const WeeklyMenuView: React.FC = () => {
     const pct = target > 0 ? Math.min(100, Math.round((planned / target) * 100)) : 0;
     const delta = Math.round((planned - target) * 10) / 10;
     return (
-      <div className="bg-surface-container-low/70 rounded-xl p-3 border border-surface-container/60 flex flex-col gap-1.5 tabular-nums">
+      <div className="bg-surface-container-low/70 rounded-xl p-3 border-0 sm:border border-surface-container/60 flex flex-col gap-1.5 tabular-nums">
         <div className="flex items-center justify-between text-xs">
           <span className="font-semibold text-on-surface-variant uppercase tracking-wider">
             {label}
@@ -338,28 +338,28 @@ export const WeeklyMenuView: React.FC = () => {
   };
 
   return (
-    <div className="p-4 sm:p-gutter-desktop flex flex-col gap-space-xl max-w-[1440px] mx-auto w-full animate-in fade-in duration-150">
+    <div className="p-3.5 sm:p-gutter-desktop flex flex-col gap-3.5 sm:gap-space-xl max-w-[1440px] mx-auto w-full overflow-x-hidden animate-in fade-in duration-150">
       {/* Page Header & Global Menu Controls */}
-      <section className="flex flex-col xl:flex-row xl:items-end justify-between gap-space-lg">
+      <section className="flex flex-col xl:flex-row xl:items-end justify-between gap-3 sm:gap-space-lg">
         <div className="flex flex-col gap-space-xs max-w-2xl">
-          <p className="font-label-sm text-label-sm text-primary uppercase tracking-wider font-semibold">
+          <p className="hidden sm:block font-label-sm text-label-sm text-primary uppercase tracking-wider font-semibold">
             Nutrición · Plan Semanal &amp; Recetas · {recipes.length} recetas ({customRecipesCount} propias)
           </p>
           <h1 className="font-headline-lg text-headline-lg text-on-surface font-semibold tracking-tight">
             Plan Semanal y Biblioteca de Recetas
           </h1>
-          <p className="font-body-md text-body-md text-on-surface-variant">
+          <p className="hidden sm:block font-body-md text-body-md text-on-surface-variant">
             Diseña tus recetas con tu catálogo global o personal, combina platos o alimentos directos en cada horario y sincroniza tu despensa en Neon DB.
           </p>
         </div>
 
         {/* Controls Matrix */}
-        <div className="flex flex-wrap items-center gap-space-sm">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-space-sm">
           {/* Week Navigator */}
-          <div className="flex items-center bg-surface-container-lowest rounded-xl p-1 shadow-xs border border-surface-container/60">
+          <div className="flex flex-1 sm:flex-initial items-center justify-between sm:justify-start bg-surface-container-lowest rounded-xl p-1 shadow-xs border border-surface-container/60">
             <button
               onClick={handleWeekPrev}
-              className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors cursor-pointer"
+              className="min-h-10 min-w-10 sm:min-h-0 sm:min-w-0 p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors cursor-pointer flex items-center justify-center"
               title="Semana anterior"
               type="button"
             >
@@ -373,7 +373,7 @@ export const WeeklyMenuView: React.FC = () => {
             </div>
             <button
               onClick={handleWeekNext}
-              className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors cursor-pointer"
+              className="min-h-10 min-w-10 sm:min-h-0 sm:min-w-0 p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors cursor-pointer flex items-center justify-center"
               title="Semana siguiente"
               type="button"
             >
@@ -388,12 +388,22 @@ export const WeeklyMenuView: React.FC = () => {
             </button>
           </div>
 
+          {/* Primary Create Recipe CTA */}
+          <button
+            onClick={() => openRecipeModal()}
+            className="min-h-11 sm:min-h-[40px] flex items-center gap-space-xs px-space-md py-2 bg-primary hover:bg-primary-container text-on-primary rounded-xl font-label-md text-label-md font-semibold shadow-sm transition-all cursor-pointer whitespace-nowrap shrink-0 xl:order-3"
+            type="button"
+          >
+            <span className="material-symbols-outlined text-base">add_circle</span>
+            <span>+ Nueva Receta</span>
+          </button>
+
           {/* 3-Tab View Switcher */}
-          <div className="flex items-center bg-surface-container-lowest p-1 rounded-xl shadow-xs border border-surface-container/60">
+          <div className="flex flex-nowrap items-center bg-surface-container-lowest p-1 rounded-xl shadow-xs border border-surface-container/60 w-full sm:w-auto overflow-x-auto no-scrollbar xl:order-2">
             <button
               type="button"
               onClick={() => setViewMode('detail')}
-              className={`px-space-md py-1.5 rounded-lg text-label-md font-label-md font-medium transition-all cursor-pointer whitespace-nowrap ${
+              className={`shrink-0 min-h-10 sm:min-h-[32px] px-space-md py-1.5 rounded-lg text-label-md font-label-md font-medium transition-all cursor-pointer whitespace-nowrap ${
                 viewMode === 'detail'
                   ? 'bg-primary text-on-primary shadow-xs font-semibold'
                   : 'text-on-surface-variant hover:text-on-surface'
@@ -404,7 +414,7 @@ export const WeeklyMenuView: React.FC = () => {
             <button
               type="button"
               onClick={() => setViewMode('matrix')}
-              className={`px-space-md py-1.5 rounded-lg text-label-md font-label-md font-medium transition-all cursor-pointer whitespace-nowrap ${
+              className={`shrink-0 min-h-10 sm:min-h-[32px] px-space-md py-1.5 rounded-lg text-label-md font-label-md font-medium transition-all cursor-pointer whitespace-nowrap ${
                 viewMode === 'matrix'
                   ? 'bg-primary text-on-primary shadow-xs font-semibold'
                   : 'text-on-surface-variant hover:text-on-surface'
@@ -415,7 +425,7 @@ export const WeeklyMenuView: React.FC = () => {
             <button
               type="button"
               onClick={() => setViewMode('recipes')}
-              className={`px-space-md py-1.5 rounded-lg text-label-md font-label-md font-medium transition-all cursor-pointer whitespace-nowrap ${
+              className={`shrink-0 min-h-10 sm:min-h-[32px] px-space-md py-1.5 rounded-lg text-label-md font-label-md font-medium transition-all cursor-pointer whitespace-nowrap ${
                 viewMode === 'recipes'
                   ? 'bg-primary text-on-primary shadow-xs font-semibold'
                   : 'text-on-surface-variant hover:text-on-surface'
@@ -424,23 +434,13 @@ export const WeeklyMenuView: React.FC = () => {
               Mis Recetas ({recipes.length})
             </button>
           </div>
-
-          {/* Primary Create Recipe CTA */}
-          <button
-            onClick={() => openRecipeModal()}
-            className="flex items-center gap-space-xs px-space-md py-2 bg-primary hover:bg-primary-container text-on-primary rounded-xl font-label-md text-label-md font-semibold shadow-sm transition-all cursor-pointer whitespace-nowrap shrink-0"
-            type="button"
-          >
-            <span className="material-symbols-outlined text-base">add_circle</span>
-            <span>+ Nueva Receta</span>
-          </button>
         </div>
       </section>
 
       {/* Weekly Balance KPI Cards */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-desktop">
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-gutter-desktop">
         {/* KPI 1: Promedio Calórico */}
-        <div className="bg-surface-container-lowest p-space-lg rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between">
+        <div className="bg-surface-container-lowest p-3.5 sm:p-space-lg rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant">
               Promedio Calórico Planificado
@@ -580,7 +580,7 @@ export const WeeklyMenuView: React.FC = () => {
               Semana {weekRange.weekNumber} · {weekRange.weekStart} al {weekRange.weekEnd}
             </span>
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-space-sm">
+          <div className="flex flex-nowrap overflow-x-auto no-scrollbar gap-2 pb-0.5 md:grid md:grid-cols-4 lg:grid-cols-7">
             {computedWeekDays.map(d => {
               const isSelected = selectedDayDate === d.dateStr;
               return (
@@ -588,7 +588,7 @@ export const WeeklyMenuView: React.FC = () => {
                   key={d.dateStr}
                   type="button"
                   onClick={() => setSelectedDayDate(d.dateStr)}
-                  className={`flex flex-col p-space-md rounded-xl text-left transition-all shadow-xs border cursor-pointer ${
+                  className={`min-w-[132px] shrink-0 md:min-w-0 flex flex-col p-3 sm:p-space-md rounded-xl text-left transition-all shadow-xs border cursor-pointer ${
                     isSelected
                       ? 'bg-primary text-on-primary border-primary shadow-md'
                       : 'bg-surface-container-lowest hover:bg-surface-container border-surface-container/60'
@@ -637,12 +637,12 @@ export const WeeklyMenuView: React.FC = () => {
 
       {/* VIEW MODE 1: DAY DETAILED BREAKDOWN */}
       {viewMode === 'detail' && (
-        <section className="flex flex-col gap-space-lg">
+        <section className="flex flex-col gap-3.5 sm:gap-space-lg">
           {/* Selected Day Header + Protocol Comparison */}
-          <div className="bg-surface-container-lowest p-space-lg rounded-2xl shadow-xs border border-surface-container/60 flex flex-col gap-space-md">
+          <div className="bg-surface-container-lowest p-3.5 sm:p-space-lg rounded-2xl shadow-xs border border-surface-container/60 flex flex-col gap-3 sm:gap-space-md">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-space-sm">
               <div>
-                <p className="font-label-sm text-xs uppercase tracking-wider text-primary font-semibold">
+                <p className="hidden sm:block font-label-sm text-xs uppercase tracking-wider text-primary font-semibold">
                   {currentDayInfo.type} · {currentDayInfo.mealCount} momentos asignados
                 </p>
                 <h2 className="font-headline-md text-headline-md text-on-surface font-semibold mt-0.5">
@@ -655,22 +655,23 @@ export const WeeklyMenuView: React.FC = () => {
                   type="button"
                   onClick={handleLogDayMenuClick}
                   disabled={isLoggingDayMenu || currentDayInfo.mealCount === 0}
-                  className="px-space-md py-2 bg-primary hover:bg-primary-container text-on-primary rounded-xl font-label-md text-label-md font-semibold shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  className="min-h-11 sm:min-h-0 flex-1 sm:flex-initial px-space-md py-2 bg-primary hover:bg-primary-container text-on-primary rounded-xl font-label-md text-label-md font-semibold shadow-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                 >
                   <span className="material-symbols-outlined text-base">playlist_add_check</span>
                   <span>
                     {isLoggingDayMenu
                       ? 'Registrando menú...'
-                      : 'Pasar menú de hoy al Registro Diario'}
+                      : 'Pasar menú al Registro'}
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => navigate('registro-diario')}
-                  className="px-space-md py-2 bg-surface-container-low hover:bg-surface-container text-on-surface rounded-xl font-label-md text-label-md font-medium border border-surface-container transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="min-h-11 sm:min-h-0 px-space-md py-2 bg-surface-container-low hover:bg-surface-container text-on-surface rounded-xl font-label-md text-label-md font-medium border border-surface-container transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <span className="material-symbols-outlined text-base text-primary">today</span>
-                  <span>Ver Registro Diario</span>
+                  <span className="hidden sm:inline">Ver Registro Diario</span>
+                  <span className="sm:hidden">Diario</span>
                 </button>
               </div>
             </div>
@@ -709,7 +710,7 @@ export const WeeklyMenuView: React.FC = () => {
           </div>
 
           {/* 5 Moments Grid (Desayuno, Almuerzo, Merienda, Cena, Snacks) */}
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter-desktop">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-gutter-desktop">
             {STANDARD_MOMENTS.map(moment => {
               const slot = currentDayPlan?.meals?.[moment];
               const slotItems = normalizeSlotItems(slot, recipes);
@@ -719,7 +720,7 @@ export const WeeklyMenuView: React.FC = () => {
                 return (
                   <article
                     key={moment}
-                    className="bg-surface-container-lowest rounded-xl shadow-xs border border-dashed border-surface-container/80 p-space-lg flex flex-col justify-between items-center text-center min-h-[320px] hover:border-primary/50 transition-colors"
+                    className="bg-surface-container-lowest rounded-xl shadow-xs border border-dashed border-surface-container/80 p-3.5 sm:p-space-lg flex flex-col justify-between items-center text-center min-h-[240px] sm:min-h-[320px] hover:border-primary/50 transition-colors"
                   >
                     <div className="w-full flex items-center justify-between pb-space-md border-b border-surface-container/40">
                       <div className="flex items-center gap-space-xs">
@@ -735,7 +736,7 @@ export const WeeklyMenuView: React.FC = () => {
                       </span>
                     </div>
 
-                    <div className="flex flex-col items-center justify-center my-auto gap-space-sm p-4">
+                    <div className="flex flex-col items-center justify-center my-auto gap-space-sm p-3 sm:p-4">
                       <div className="w-12 h-12 rounded-xl bg-surface-container flex items-center justify-center text-on-surface-variant">
                         <span className="material-symbols-outlined text-2xl">restaurant</span>
                       </div>
@@ -743,7 +744,7 @@ export const WeeklyMenuView: React.FC = () => {
                         <h4 className="font-headline-sm text-sm font-semibold text-on-surface">
                           Sin comida asignada
                         </h4>
-                        <p className="font-body-md text-xs text-on-surface-variant mt-1 max-w-[230px]">
+                        <p className="hidden sm:block font-body-md text-xs text-on-surface-variant mt-1 max-w-[230px]">
                           Añade una receta o un alimento directo para sumar sus calorías y macros a este horario.
                         </p>
                       </div>
@@ -752,7 +753,7 @@ export const WeeklyMenuView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => openAssignModal(selectedDayDate, moment)}
-                      className="w-full min-h-10 py-2.5 px-space-md bg-surface-container hover:bg-surface-container-high text-primary font-label-md text-label-md font-semibold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      className="w-full min-h-11 py-2.5 px-space-md bg-surface-container hover:bg-surface-container-high text-primary font-label-md text-label-md font-semibold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
                       <span className="material-symbols-outlined text-base">add</span>
                       <span>Añadir plato o alimento</span>
@@ -768,7 +769,7 @@ export const WeeklyMenuView: React.FC = () => {
                 >
                   <div>
                     {/* Header bar */}
-                    <div className="p-space-lg bg-surface-container-low flex flex-col gap-space-xs border-b border-surface-container/30">
+                    <div className="p-3.5 sm:p-space-lg bg-surface-container-low flex flex-col gap-space-xs border-b border-surface-container/30">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-space-xs">
                           <span className="material-symbols-outlined text-base text-primary">
@@ -793,7 +794,7 @@ export const WeeklyMenuView: React.FC = () => {
                     </div>
 
                     {/* Multi-Item List */}
-                    <div className="p-space-lg flex flex-col gap-2.5">
+                    <div className="p-3.5 sm:p-space-lg flex flex-col gap-2.5">
                       <div className="flex flex-col divide-y divide-surface-container/60">
                         {slotItems.map(item => {
                           const details = resolveMealPlanItemDetails(item, recipes, hybridFoods);
@@ -923,7 +924,7 @@ export const WeeklyMenuView: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => openAssignModal(selectedDayDate, moment)}
-                        className="w-full min-h-10 py-2 px-3 border border-dashed border-primary/40 hover:border-primary hover:bg-primary/5 text-primary rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap mt-1"
+                        className="w-full min-h-11 py-2 px-3 border border-dashed border-primary/40 hover:border-primary hover:bg-primary/5 text-primary rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap mt-1"
                       >
                         <span className="material-symbols-outlined text-base">add</span>
                         <span>Añadir plato o alimento</span>
@@ -932,7 +933,7 @@ export const WeeklyMenuView: React.FC = () => {
                   </div>
 
                   {/* Macros and Card Actions */}
-                  <div className="p-space-lg pt-0 flex flex-col gap-space-md">
+                  <div className="p-3.5 sm:p-space-lg pt-0 flex flex-col gap-3 sm:gap-space-md">
                     <div className="grid grid-cols-3 gap-1 bg-surface-container-low p-2 rounded-lg text-center tabular-nums">
                       <div>
                         <span className="font-label-sm text-[10px] text-on-surface-variant uppercase block">
@@ -965,7 +966,7 @@ export const WeeklyMenuView: React.FC = () => {
                         type="button"
                         onClick={() => handleLogPlannedMealClick(moment, slot)}
                         disabled={isLogged}
-                        className={`flex-1 min-h-10 py-2 px-space-md rounded-xl text-label-sm font-label-sm font-semibold transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                        className={`flex-1 min-h-11 py-2 px-space-md rounded-xl text-label-sm font-label-sm font-semibold transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
                           isLogged
                             ? 'bg-primary/10 text-primary border border-primary/30 cursor-default opacity-90'
                             : 'bg-primary hover:bg-primary-container text-on-primary shadow-xs cursor-pointer'
@@ -979,7 +980,7 @@ export const WeeklyMenuView: React.FC = () => {
 
                       <button
                         onClick={() => handleRemoveSlot(selectedDayDate, moment)}
-                        className="min-h-10 py-2 px-3 bg-surface-container hover:bg-error-container/20 hover:text-error rounded-xl text-label-sm font-label-sm font-semibold text-on-surface-variant transition-colors flex items-center justify-center cursor-pointer shrink-0"
+                        className="min-h-11 min-w-11 py-2 px-3 bg-surface-container hover:bg-error-container/20 hover:text-error rounded-xl text-label-sm font-label-sm font-semibold text-on-surface-variant transition-colors flex items-center justify-center cursor-pointer shrink-0"
                         type="button"
                         title="Vaciar este horario"
                         aria-label={`Vaciar ${MOMENT_LABELS[moment]}`}
@@ -1154,7 +1155,7 @@ export const WeeklyMenuView: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-2">
                   {/* Origin filter (shown only when base templates exist, e.g. Demo Mode) */}
                   {recipes.some(r => r.isBaseTemplate) && (
-                    <div className="inline-flex bg-surface-container-low p-1 rounded-xl border border-surface-container/60">
+                    <div className="inline-flex flex-nowrap overflow-x-auto no-scrollbar max-w-full bg-surface-container-low p-1 rounded-xl border border-surface-container/60">
                       {(
                         [
                           { id: 'all', label: 'Todas' },
@@ -1166,7 +1167,7 @@ export const WeeklyMenuView: React.FC = () => {
                           key={item.id}
                           type="button"
                           onClick={() => setRecipeOriginFilter(item.id)}
-                          className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                          className={`shrink-0 min-h-10 sm:min-h-[30px] px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                             recipeOriginFilter === item.id
                               ? 'bg-surface-container-lowest text-primary shadow-xs'
                               : 'text-on-surface-variant hover:text-on-surface'
@@ -1182,7 +1183,7 @@ export const WeeklyMenuView: React.FC = () => {
                   <select
                     value={recipeMomentFilter}
                     onChange={e => setRecipeMomentFilter(e.target.value as MealMoment | 'all')}
-                    className="px-3 py-2 rounded-xl bg-surface-container-low border border-surface-container text-xs font-semibold text-on-surface focus:outline-none"
+                    className="min-h-11 sm:min-h-0 px-3 py-2 rounded-xl bg-surface-container-low border border-surface-container text-xs font-semibold text-on-surface focus:outline-none"
                   >
                     <option value="all">Todos los momentos</option>
                     {STANDARD_MOMENTS.map(m => (
@@ -1214,21 +1215,21 @@ export const WeeklyMenuView: React.FC = () => {
                         setRecipeMomentFilter('all');
                         setRecipeOriginFilter('all');
                       }}
-                      className="px-4 py-2 bg-surface-container hover:bg-surface-container-high text-on-surface rounded-xl text-sm font-semibold cursor-pointer"
+                      className="min-h-11 px-4 py-2 bg-surface-container hover:bg-surface-container-high text-on-surface rounded-xl text-sm font-semibold cursor-pointer"
                     >
                       Limpiar filtros
                     </button>
                     <button
                       type="button"
                       onClick={() => openRecipeModal()}
-                      className="px-4 py-2 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-sm font-semibold cursor-pointer"
+                      className="min-h-11 px-4 py-2 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-sm font-semibold cursor-pointer"
                     >
                       + Nueva Receta
                     </button>
                   </div>
                 </div>
               ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter-desktop">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-gutter-desktop">
               {filteredRecipes.map(recipe => {
                 const isCustom = Boolean(recipe.isCustom && !recipe.isBaseTemplate);
                 const servings = Math.max(1, recipe.servings || 1);
@@ -1241,7 +1242,7 @@ export const WeeklyMenuView: React.FC = () => {
                 return (
                   <article
                     key={recipe.id}
-                    className="bg-surface-container-lowest rounded-2xl p-space-lg shadow-xs border border-surface-container/60 flex flex-col justify-between gap-space-md"
+                    className="bg-surface-container-lowest rounded-2xl p-3.5 sm:p-space-lg shadow-xs border border-surface-container/60 flex flex-col justify-between gap-3 sm:gap-space-md"
                   >
                     <div className="flex flex-col gap-2">
                       <div className="flex items-center justify-between gap-2 text-xs">
@@ -1308,7 +1309,7 @@ export const WeeklyMenuView: React.FC = () => {
                         type="button"
                         disabled={loggingRecipeId === recipe.id}
                         onClick={() => handleLogRecipeToday(recipe)}
-                        className="w-full py-2 px-3 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        className="w-full min-h-11 py-2 px-3 bg-primary hover:bg-primary-container text-on-primary rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                       >
                         <span className="material-symbols-outlined text-base">add_task</span>
                         <span>

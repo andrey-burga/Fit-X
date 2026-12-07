@@ -98,12 +98,14 @@ const EQUIPMENT_OPTIONS = [
 ];
 
 const MUSCLE_FOCUS_OPTIONS = [
-  { id: 'pecho', label: 'Pecho / Pectoral' },
-  { id: 'espalda', label: 'Espalda y Dorsales' },
-  { id: 'hombros', label: 'Hombros / Deltoides' },
-  { id: 'cuadriceps', label: 'Pierna / Cuádriceps' },
-  { id: 'isquios', label: 'Isquiotibiales y Glúteos' },
-  { id: 'biceps', label: 'Brazos (Bíceps y Tríceps)' },
+  { id: 'pectoral', label: 'Pectoral' },
+  { id: 'dorsal_ancho', label: 'Dorsal Ancho' },
+  { id: 'espalda_alta_trapecio', label: 'Espalda Alta / Trapecio' },
+  { id: 'deltoide_lateral', label: 'Deltoide Lateral y Hombros' },
+  { id: 'cuadriceps', label: 'Cuádriceps' },
+  { id: 'isquiosurales', label: 'Isquiosurales' },
+  { id: 'gluteos', label: 'Glúteos' },
+  { id: 'biceps', label: 'Bíceps y Tríceps' },
 ];
 
 export const OnboardingView: React.FC = () => {
@@ -148,7 +150,9 @@ export const OnboardingView: React.FC = () => {
   const [experience, setExperience] = useState<TrainingExperience>(athletePreferences.trainingExperience || 'intermedio');
   const [equipment, setEquipment] = useState<string[]>(athletePreferences.availableEquipment || ['barra', 'mancuerna', 'polea', 'maquina', 'peso_corporal']);
   const [trainingGoal, setTrainingGoal] = useState<AthleteGoal>(athletePreferences.trainingGoal || 'hipertrofia');
-  const [muscleFocus, setMuscleFocus] = useState<string[]>(athletePreferences.muscleFocus || ['pecho', 'espalda', 'cuadriceps']);
+  const [muscleFocus, setMuscleFocus] = useState<string[]>(
+    athletePreferences.muscleFocus || ['pectoral', 'dorsal_ancho', 'cuadriceps']
+  );
 
   // Step 5 Form States
   const [mealsPerDay, setMealsPerDay] = useState<number>(athletePreferences.mealsPerDay || 4);

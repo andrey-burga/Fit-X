@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { MobileActionMenu } from '../components/common/MobileActionMenu';
 import { GroceryDepartment, GroceryItem } from '../types';
 import { EditGroceryModal } from '../components/modals/EditGroceryModal';
 import {
@@ -293,9 +294,9 @@ export const ShoppingListView: React.FC = () => {
   };
 
   return (
-    <div className="p-4 sm:p-6 flex flex-col gap-5 max-w-5xl mx-auto w-full pb-28 md:pb-14 animate-in fade-in duration-150">
+    <div className="p-3.5 sm:p-6 flex flex-col gap-3.5 sm:gap-5 max-w-5xl mx-auto w-full pb-28 md:pb-14 overflow-x-hidden animate-in fade-in duration-150">
       {/* Clean Human Header + Visual Progress */}
-      <section className="bg-surface-container-lowest rounded-2xl border border-surface-container/80 shadow-xs p-4 sm:p-6 flex flex-col gap-4">
+      <section className="bg-surface-container-lowest rounded-2xl border border-surface-container/80 shadow-xs p-3.5 sm:p-6 flex flex-col gap-3.5 sm:gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
           <div className="min-w-0">
             <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight text-on-surface leading-tight">
@@ -306,12 +307,12 @@ export const ShoppingListView: React.FC = () => {
             </p>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
+          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
             <button
               type="button"
               onClick={handleSyncMenu}
               disabled={isSyncing}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-sm font-medium transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-[40px] px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-sm font-medium transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
             >
               <span
                 className={`material-symbols-outlined text-[18px] ${isSyncing ? 'animate-spin' : ''}`}
@@ -322,11 +323,35 @@ export const ShoppingListView: React.FC = () => {
               <span>{isSyncing ? 'Sincronizando...' : 'Sincronizar menú'}</span>
             </button>
 
+            <MobileActionMenu
+              className="sm:hidden"
+              ariaLabel="Más acciones de lista de compras"
+              items={[
+                {
+                  id: 'clear-completed',
+                  label: 'Limpiar marcados',
+                  icon: 'cleaning_services',
+                  disabled: completedCount === 0,
+                  onClick: clearCompletedGroceries,
+                },
+                ...(totalCount > 0
+                  ? [
+                      {
+                        id: 'copy-list',
+                        label: 'Copiar lista',
+                        icon: 'content_copy',
+                        onClick: handleShare,
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+
             <button
               type="button"
               onClick={clearCompletedGroceries}
               disabled={completedCount === 0}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface text-sm font-medium border border-surface-container transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface text-sm font-medium border border-surface-container transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
             >
               <span className="material-symbols-outlined text-[18px] text-on-surface-variant" aria-hidden="true">
                 cleaning_services
@@ -338,7 +363,7 @@ export const ShoppingListView: React.FC = () => {
               <button
                 type="button"
                 onClick={handleShare}
-                className="inline-flex items-center justify-center min-h-[40px] min-w-[40px] px-2.5 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface-variant hover:text-on-surface border border-surface-container transition-colors cursor-pointer shrink-0"
+                className="hidden sm:inline-flex items-center justify-center min-h-[40px] min-w-[40px] px-2.5 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface-variant hover:text-on-surface border border-surface-container transition-colors cursor-pointer shrink-0"
                 title="Copiar lista"
                 aria-label="Copiar lista al portapapeles"
               >
@@ -444,7 +469,7 @@ export const ShoppingListView: React.FC = () => {
 
         {/* Tactile Category Chips */}
         <div
-          className="flex items-center gap-2 overflow-x-auto pb-0.5"
+          className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
           role="group"
           aria-label="Categoría del producto"
         >
@@ -456,7 +481,7 @@ export const ShoppingListView: React.FC = () => {
                 type="button"
                 onClick={() => setQuickAisle(aisle.id)}
                 aria-pressed={isSelected}
-                className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   isSelected
                     ? 'bg-primary-fixed text-on-primary-fixed border border-primary/25 font-semibold'
                     : 'bg-surface-container-low text-on-surface-variant hover:text-on-surface hover:bg-surface-container border border-transparent'

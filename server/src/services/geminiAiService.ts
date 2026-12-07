@@ -28,6 +28,11 @@ import {
   VALID_HYBRID_FOOD_CATEGORIES,
   type HybridFoodCategory,
 } from '../db/foodCatalogQueries.js';
+import {
+  MUSCLE_SUBGROUP_ORDER,
+  normalizeMuscleSubgroup,
+  type MuscleSubgroup,
+} from '../domain/muscleSubgroups.js';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 export const GEMINI_MODEL_FALLBACKS = [
@@ -483,7 +488,8 @@ export async function generateWeeklyCoachWithGemini(
     'Eres el Head Coach de Fuerza, Running y Nutrición Deportiva de VigorCore.',
     'Analiza exclusivamente las métricas reales de los últimos 14 días del atleta y entrega retroalimentación directa, accionable y honesta en español.',
     'Reglas:',
-    '- Cita cifras reales del resumen (kg, series, km, ritmo, kcal, proteína, litros de agua) sin inventar datos inexistentes.',
+    '- Cita cifras reales del resumen (kg, series por subgrupo muscular específico, km, ritmo, kcal, proteína, litros de agua) sin inventar datos inexistentes.',
+    '- Evalúa el equilibrio entre subgrupos musculares en `effectiveSetsBySubgroup` (ej. cuádriceps vs isquiosurales vs glúteos, dorsal ancho vs espalda alta/trapecio, deltoide anterior vs lateral vs posterior) cuando existan series registradas.',
     '- Si faltan datos en algún pilar (ej. 0 sesiones de running o pocos días con comida registrada), indícalo constructivamente en adjustments o nextWeekFocus.',
     '- Mantén un tono profesional, claro y motivador sin tecnicismos innecesarios.',
   ].join('\n');
@@ -556,32 +562,7 @@ export async function generateWeeklyCoachWithGemini(
 
 export type ValidRoutineGoal = 'hipertrofia' | 'fuerza' | 'recomposicion' | 'resistencia';
 export type ValidExperienceLevel = 'principiante' | 'intermedio' | 'avanzado';
-export type ValidMuscleGroup =
-  | 'pecho'
-  | 'espalda'
-  | 'hombros'
-  | 'biceps'
-  | 'triceps'
-  | 'cuadriceps'
-  | 'isquios'
-  | 'gluteos'
-  | 'gemelos'
-  | 'core'
-  | 'cuerpo_completo';
-
-const VALID_MUSCLE_GROUPS = new Set<ValidMuscleGroup>([
-  'pecho',
-  'espalda',
-  'hombros',
-  'biceps',
-  'triceps',
-  'cuadriceps',
-  'isquios',
-  'gluteos',
-  'gemelos',
-  'core',
-  'cuerpo_completo',
-]);
+export type ValidMuscleGroup = MuscleSubgroup;
 
 export interface AiGeneratedRoutineExerciseDraft {
   name: string;
@@ -679,7 +660,7 @@ const GENERATE_ROUTINE_SCHEMA: Schema = {
                 },
                 muscleGroup: {
                   type: Type.STRING,
-                  description: 'Uno exacto de: pecho, espalda, hombros, biceps, triceps, cuadriceps, isquios, gluteos, gemelos, core, cuerpo_completo.',
+                  description: `Subgrupo muscular específico exacto. Uno de: ${MUSCLE_SUBGROUP_ORDER.join(', ')}.`,
                 },
                 sets: {
                   type: Type.NUMBER,
@@ -775,22 +756,8 @@ function normalizeExperienceLevel(rawLevel: unknown): ValidExperienceLevel {
   return 'intermedio';
 }
 
-function normalizeMuscleGroup(rawMg: unknown): ValidMuscleGroup {
-  const s = typeof rawMg === 'string' ? rawMg.trim().toLowerCase() : '';
-  if (VALID_MUSCLE_GROUPS.has(s as ValidMuscleGroup)) {
-    return s as ValidMuscleGroup;
-  }
-  if (s.includes('pech') || s.includes('pector')) return 'pecho';
-  if (s.includes('espald') || s.includes('dorsal')) return 'espalda';
-  if (s.includes('hombr') || s.includes('deltoid')) return 'hombros';
-  if (s.includes('bicep') || s.includes('bícep')) return 'biceps';
-  if (s.includes('tricep') || s.includes('trícep')) return 'triceps';
-  if (s.includes('cuad')) return 'cuadriceps';
-  if (s.includes('isqui') || s.includes('femoral')) return 'isquios';
-  if (s.includes('glut')) return 'gluteos';
-  if (s.includes('gemel') || s.includes('pantorr')) return 'gemelos';
-  if (s.includes('core') || s.includes('abdom')) return 'core';
-  return 'cuerpo_completo';
+function normalizeMuscleGroup(rawMg: unknown, exerciseName?: string): ValidMuscleGroup {
+  return normalizeMuscleSubgroup(typeof rawMg === 'string' ? rawMg : '', exerciseName);
 }
 
 function normalizeRepRange(rawRange: unknown): string {
@@ -843,9 +810,10 @@ export async function generateRoutineWithGemini(
 
   const systemInstruction = [
     'Eres un Arquitecto de Programación Deportiva y Ciencia del Entrenamiento (NSCA / hipertrofia basada en evidencia y entrenamiento híbrido con running).',
-    'Diseña una rutina semanal realista, equilibrada en volumen por grupo muscular y lista para ejecutar en gimnasio.',
+    'Diseña una rutina semanal realista, equilibrada en volumen por subgrupo muscular específico y lista para ejecutar en gimnasio.',
     'Reglas estrictas:',
     '- Usa nombres de ejercicios estándar y claros en español (ej. "Press de Banca Plano con Barra", "Press Inclinado con Mancuernas (30°)", "Remo en Polea Baja con Agarre Neutro", "Jalón al Pecho en Polea Alta", "Sentadilla Trasera con Barra", "Peso Muerto Rumano con Barra", "Prensa de Piernas Inclinada 45°", "Curl Femoral Sentado en Máquina", "Elevaciones Laterales con Mancuernas", "Press Militar con Mancuernas", "Curl de Bíceps con Barra Z", "Extensión de Tríceps en Polea con Cuerda", "Elevación de Talones de Pie en Máquina", "Plancha Abdominal con Lastre").',
+    `- Clasifica cada ejercicio usando EXACTAMENTE uno de los 15 subgrupos oficiales en muscleGroup: ${MUSCLE_SUBGROUP_ORDER.join(', ')}.`,
     '- Ordena cada sesión empezando por movimientos multiarticulares pesados (RIR 1-2, 120-180s descanso) seguidos de accesorios/aislamiento (RIR 1-2, 60-90s descanso).',
     '- Si el atleta menciona running o fondos (ej. sábado), distribuye la fatiga de piernas lejos del día de fondo largo o incluye el día correspondiente según corresponda.',
     '- Respeta exactamente el número de días de entrenamiento solicitados (puedes incluir días de descanso si la estructura semanal lo requiere, marcando isRestDay=true y exercises=[]).',
@@ -903,7 +871,7 @@ export async function generateRoutineWithGemini(
               : 'Ejercicio Principal';
           return {
             name: exName,
-            muscleGroup: normalizeMuscleGroup(ex.muscleGroup),
+            muscleGroup: normalizeMuscleGroup(ex.muscleGroup, exName),
             sets: Math.round(clampRound(ex.sets, 1, 10, 0)),
             repRange: normalizeRepRange(ex.repRange),
             targetRir: clampRound(ex.targetRir, 0, 5, 1),
@@ -1003,11 +971,11 @@ export async function generateRoutineCoachWithGemini(
 
   const systemInstruction = [
     'Eres el Head Coach de Programación, Sobrecarga Progresiva y Fatiga de VigorCore.',
-    'Analiza las últimas 4 semanas (28 días) de rutina activa, tonelaje semanal, RIR/RPE medio, progresión por ejercicio y volumen de running/cardio.',
-    'Criterios científicos para evaluar fatiga y recomendar descarga (Deload):',
+    'Analiza las últimas 4 semanas (28 días) de rutina activa, tonelaje semanal, RIR/RPE medio, progresión por ejercicio, volumen semanal por subgrupo muscular específico (`effectiveSetsBySubgroup28d` y `plannedWeeklySetsBySubgroup`) y volumen de running/cardio.',
+    'Criterios científicos para evaluar fatiga, desbalances por subgrupo y recomendar descarga (Deload):',
     '- Recomienda deloadRecommended=true cuando: (a) el RIR efectivo cayó cerca de 0-0.5 o RPE > 8.8 de forma sostenida, (b) hay múltiples ejercicios estancados/regresando en 1RM estimado pese a volumen alto, (c) hay un pico abrupto de tonelaje + alto kilometraje de running concurrente, o (d) lleva 4 semanas completas de alta densidad.',
     '- Si el atleta tiene pocas sesiones registradas en 28 días o muestra RIR saludable (1.5-3) con progresión positiva, recomienda deloadRecommended=false (fatigueLevel="bajo" o "moderado"), pero entrega igualmente un deloadProtocol coherente por si el atleta decide ejecutar una descarga preventiva.',
-    '- En progressionInsights cita ejercicios, kg, % de cambio, series o km reales de los datos sin inventar cifras.',
+    '- En progressionInsights evalúa explícitamente la distribución entre subgrupos musculares específicos (por ejemplo, cuádriceps vs isquiosurales vs glúteos, deltoide anterior vs lateral vs posterior, dorsal ancho vs espalda alta/trapecio) citando series/semana reales, kg, % de cambio o km sin inventar cifras.',
     '- Responde exclusivamente en español siguiendo el esquema JSON solicitado.',
   ].join('\n');
 

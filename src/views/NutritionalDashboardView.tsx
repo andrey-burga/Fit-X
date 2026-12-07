@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
+import { MobileActionMenu } from '../components/common/MobileActionMenu';
 import { checkBackendHealth } from '../services/catalystClient';
 import { MealMoment, MealLogItem } from '../types';
 import {
@@ -374,10 +375,10 @@ export const NutritionalDashboardView: React.FC = () => {
   }, [groceries]);
 
   return (
-    <div className="p-4 sm:p-gutter-desktop flex flex-col gap-space-lg max-w-[1440px] mx-auto w-full animate-in fade-in duration-150">
+    <div className="p-3.5 sm:p-gutter-desktop flex flex-col gap-3.5 sm:gap-space-lg max-w-[1440px] mx-auto w-full overflow-x-hidden animate-in fade-in duration-150">
       {/* Synchronization & Status Top Banner */}
-      <div className="bg-surface-container-low rounded-xl p-space-md shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-space-md border border-surface-container">
-        <div className="flex items-center gap-space-md">
+      <div className="bg-surface-container-low rounded-xl p-3.5 sm:p-space-md shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-3 sm:gap-space-md border border-surface-container">
+        <div className="flex items-center gap-3 sm:gap-space-md">
           <div className="w-10 h-10 rounded-lg bg-surface-container-lowest flex items-center justify-center text-primary shadow-xs shrink-0">
             <span className="material-symbols-outlined text-xl">vital_signs</span>
           </div>
@@ -386,7 +387,7 @@ export const NutritionalDashboardView: React.FC = () => {
               <span className="font-headline-sm text-headline-sm text-on-surface font-semibold">
                 ¡Hola, {currentUser?.name || 'Atleta'}!
               </span>
-              <span className="font-label-sm text-label-sm text-primary font-semibold">
+              <span className="hidden sm:inline font-label-sm text-label-sm text-primary font-semibold">
                 {currentUser?.goal === 'perdida_grasa'
                   ? 'Objetivo: Pérdida de Grasa'
                   : currentUser?.goal === 'mantenimiento'
@@ -403,13 +404,13 @@ export const NutritionalDashboardView: React.FC = () => {
                 </span>
               )}
             </div>
-            <p className="font-body-md text-body-md text-on-surface-variant">
+            <p className="hidden sm:block font-body-md text-body-md text-on-surface-variant">
               Hoy es <strong>{todayFormatted}</strong>{selectedDate !== todayDateStr ? ` · Inspeccionando ${selectedDateFormatted}` : ''}. Datos sincronizados con tu cuenta.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-space-md self-end md:self-auto shrink-0">
+        <div className="flex items-center gap-space-md w-full sm:w-auto justify-end md:self-auto shrink-0">
           <div className="text-right hidden sm:flex flex-col">
             <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">
               Hoy
@@ -421,7 +422,7 @@ export const NutritionalDashboardView: React.FC = () => {
           <button
             onClick={handleSyncExcel}
             disabled={isSyncing}
-            className="flex items-center gap-space-xs px-space-md py-2 bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md rounded-lg font-medium transition-colors shadow-sm cursor-pointer disabled:opacity-60 min-h-[40px]"
+            className="w-full sm:w-auto flex items-center justify-center gap-space-xs px-space-md py-2 bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md rounded-lg font-medium transition-colors shadow-sm cursor-pointer disabled:opacity-60 min-h-11 sm:min-h-[40px]"
             type="button"
           >
             <span className={`material-symbols-outlined text-base ${isSyncing ? 'animate-spin' : ''}`}>
@@ -435,12 +436,12 @@ export const NutritionalDashboardView: React.FC = () => {
       {/* ======================================================== */}
       {/* INCREMENTO 7C: PERIODIZACIÓN NUTRICIONAL ASISTIDA       */}
       {/* ======================================================== */}
-      <div className="bg-surface-container-low rounded-xl p-space-md md:p-space-lg border border-primary/20 shadow-xs flex flex-col gap-space-md relative overflow-hidden">
+      <div className="bg-surface-container-low rounded-xl p-3.5 md:p-space-lg border border-primary/20 shadow-xs flex flex-col gap-3 sm:gap-space-md relative overflow-hidden">
         {/* Subtle accent bar */}
         <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-primary via-secondary to-tertiary" />
 
         {/* Header row */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-space-sm">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-space-sm">
           <div className="flex items-start gap-space-sm">
             <div className="w-10 h-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
               <span className="material-symbols-outlined text-xl">auto_graph</span>
@@ -451,17 +452,17 @@ export const NutritionalDashboardView: React.FC = () => {
                   Periodización Nutricional Asistida
                 </span>
                 {periodizationRecommendation.isDeloadWeek ? (
-                  <span className="text-xs font-semibold text-tertiary flex items-center gap-1">
+                  <span className="hidden sm:flex text-xs font-semibold text-tertiary items-center gap-1">
                     <span className="material-symbols-outlined text-xs">healing</span>
                     · Semana de Descarga (Diet Break / Recuperación)
                   </span>
                 ) : (
                   <span className="text-xs font-semibold text-primary">
-                    · Fase Activa: {periodizationRecommendation.mesocyclePhase}
+                    · {periodizationRecommendation.mesocyclePhase}
                   </span>
                 )}
               </div>
-              <p className="text-xs text-on-surface-variant mt-0.5">
+              <p className="hidden sm:block text-xs text-on-surface-variant mt-0.5">
                 {activeMesocycle
                   ? `Sincronizada con mesociclo: "${activeMesocycle.name}" (Objetivo real: ${athleteGoal.toUpperCase()})`
                   : `Configuración basada en tu objetivo de perfil (${athleteGoal.toUpperCase()})`}
@@ -469,8 +470,47 @@ export const NutritionalDashboardView: React.FC = () => {
             </div>
           </div>
 
-          {/* Action buttons */}
-          <div className="flex items-center gap-space-xs self-start md:self-auto flex-wrap">
+          {/* Mobile Primary CTA + Overflow Menu (< sm) */}
+          <div className="flex sm:hidden items-center gap-2 w-full">
+            <button
+              type="button"
+              disabled={!periodizationRecommendation.canAutoApply}
+              onClick={() => setIsPeriodizationConfirmModalOpen(true)}
+              className={`flex-1 min-h-11 px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-xs ${
+                periodizationRecommendation.canAutoApply
+                  ? 'bg-primary hover:bg-primary/90 text-on-primary cursor-pointer'
+                  : 'bg-surface-container-high text-on-surface-variant opacity-50 cursor-not-allowed'
+              }`}
+            >
+              <span className="material-symbols-outlined text-sm">tune</span>
+              <span>Aplicar a mis Metas</span>
+            </button>
+            <MobileActionMenu
+              ariaLabel="Opciones de periodización"
+              items={[
+                {
+                  id: 'carb-cycling',
+                  label: showCarbCyclingDetails ? 'Ocultar Ciclado de Carbos' : 'Ver Ciclado de Carbos',
+                  icon: 'sync_alt',
+                  onClick: () => setShowCarbCyclingDetails(prev => !prev),
+                },
+                ...(biometrics.lastAppliedPeriodization?.previousTargets
+                  ? [
+                      {
+                        id: 'revert-targets',
+                        label: 'Revertir a Metas Previas',
+                        icon: 'history',
+                        tone: 'primary' as const,
+                        onClick: () => setIsRevertConfirmModalOpen(true),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          </div>
+
+          {/* Desktop Action buttons (>= sm) */}
+          <div className="hidden sm:flex items-center gap-space-xs self-start md:self-auto flex-wrap">
             {biometrics.lastAppliedPeriodization?.previousTargets && (
               <button
                 type="button"
@@ -558,7 +598,7 @@ export const NutritionalDashboardView: React.FC = () => {
               {periodizationRecommendation.dietBreakSuggestion.rationale}
             </p>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mt-1 text-[11px] text-on-surface-variant">
-              <div className="p-2 rounded bg-surface-container-low border border-surface-container">
+              <div className="p-2.5 rounded-lg bg-surface-container-low border-0 sm:border border-surface-container">
                 <span className="font-semibold text-primary block mb-1">Beneficios demostrados:</span>
                 <ul className="list-disc pl-3 space-y-0.5">
                   {periodizationRecommendation.dietBreakSuggestion.pros.map((p, idx) => (
@@ -566,7 +606,7 @@ export const NutritionalDashboardView: React.FC = () => {
                   ))}
                 </ul>
               </div>
-              <div className="p-2 rounded bg-surface-container-low border border-surface-container">
+              <div className="p-2.5 rounded-lg bg-surface-container-low border-0 sm:border border-surface-container">
                 <span className="font-semibold text-secondary block mb-1">Limitaciones reales:</span>
                 <ul className="list-disc pl-3 space-y-0.5">
                   {periodizationRecommendation.dietBreakSuggestion.limitations.map((l, idx) => (
@@ -574,7 +614,7 @@ export const NutritionalDashboardView: React.FC = () => {
                   ))}
                 </ul>
               </div>
-              <div className="p-2 rounded bg-surface-container-low border border-surface-container">
+              <div className="p-2.5 rounded-lg bg-surface-container-low border-0 sm:border border-surface-container">
                 <span className="font-semibold text-tertiary block mb-1">Criterios de aplicación:</span>
                 <ul className="list-disc pl-3 space-y-0.5">
                   {periodizationRecommendation.dietBreakSuggestion.conditions.map((c, idx) => (
@@ -724,7 +764,7 @@ export const NutritionalDashboardView: React.FC = () => {
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-space-sm pt-1">
               {/* High Training Day */}
-              <div className="p-3 rounded-lg bg-surface-container-low border border-surface-container flex flex-col justify-between">
+              <div className="p-3 rounded-lg bg-surface-container-low border-0 sm:border border-surface-container flex flex-col justify-between">
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <span className="font-semibold text-xs text-primary">Día de Alta Demanda</span>
@@ -745,7 +785,7 @@ export const NutritionalDashboardView: React.FC = () => {
               </div>
 
               {/* Moderate Day */}
-              <div className="p-3 rounded-lg bg-surface-container-low border border-surface-container flex flex-col justify-between">
+              <div className="p-3 rounded-lg bg-surface-container-low border-0 sm:border border-surface-container flex flex-col justify-between">
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <span className="font-semibold text-xs text-on-surface">Entrenamiento Estándar</span>
@@ -768,7 +808,7 @@ export const NutritionalDashboardView: React.FC = () => {
               </div>
 
               {/* Rest Day */}
-              <div className="p-3 rounded-lg bg-surface-container-low border border-surface-container flex flex-col justify-between">
+              <div className="p-3 rounded-lg bg-surface-container-low border-0 sm:border border-surface-container flex flex-col justify-between">
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <span className="font-semibold text-xs text-secondary">Descanso / Recuperación</span>
@@ -1014,14 +1054,14 @@ export const NutritionalDashboardView: React.FC = () => {
             <button
               type="button"
               onClick={() => adjustWaterLiters(todayDateStr, 0.25)}
-              className="text-primary font-semibold hover:underline cursor-pointer tabular-nums"
+              className="min-h-11 sm:min-h-[32px] px-3 rounded-lg bg-primary/10 text-primary font-semibold hover:bg-primary/15 cursor-pointer tabular-nums inline-flex items-center"
             >
               +0.25 L
             </button>
             <button
               type="button"
               onClick={() => navigate('registro-diario')}
-              className="text-on-surface-variant hover:text-on-surface hover:underline cursor-pointer"
+              className="min-h-11 sm:min-h-[32px] px-2 text-on-surface-variant hover:text-on-surface hover:underline cursor-pointer inline-flex items-center"
             >
               Registro diario
             </button>
@@ -1030,17 +1070,17 @@ export const NutritionalDashboardView: React.FC = () => {
       </div>
 
       {/* Operational Hub: Next Routine Day, Running This Week, Current Weight & Training Load */}
-      <section aria-label="Resumen operativo de entrenamiento, running y peso" className="bg-surface-container-lowest rounded-xl p-space-md md:p-space-lg border border-surface-container/60 shadow-xs flex flex-col gap-space-md">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-space-sm border-b border-surface-container/60 pb-space-sm">
+      <section aria-label="Resumen operativo de entrenamiento, running y peso" className="bg-surface-container-lowest rounded-xl p-3.5 md:p-space-lg border border-surface-container/60 shadow-xs flex flex-col gap-3 sm:gap-space-md">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-space-sm border-b border-surface-container/60 pb-space-sm">
           <div className="flex items-center gap-space-sm">
             <div className="w-9 h-9 rounded-lg bg-tertiary/10 text-tertiary flex items-center justify-center shrink-0">
               <span className="material-symbols-outlined text-lg">fitness_center</span>
             </div>
             <div>
               <h2 className="font-headline-sm text-headline-sm text-on-surface font-semibold">
-                Resumen Operativo · Entrenamiento, Running y Peso
+                Resumen Operativo
               </h2>
-              <p className="text-xs text-on-surface-variant">
+              <p className="hidden sm:block text-xs text-on-surface-variant">
                 {activeRoutine
                   ? `${activeRoutine.name}${trainingOverview.currentWeek && trainingOverview.totalWeeks ? ` · Semana ${trainingOverview.currentWeek} de ${trainingOverview.totalWeeks}` : ''}`
                   : 'Sin rutina activa asignada actualmente'}
@@ -1048,7 +1088,34 @@ export const NutritionalDashboardView: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex sm:hidden items-center gap-2 w-full">
+            <button
+              type="button"
+              onClick={() => navigate('registro-diario')}
+              className="flex-1 min-h-11 px-3 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold transition-colors cursor-pointer"
+            >
+              Registro diario
+            </button>
+            <MobileActionMenu
+              ariaLabel="Navegación rápida operativa"
+              items={[
+                {
+                  id: 'go-routine',
+                  label: 'Rutina semanal',
+                  icon: 'fitness_center',
+                  onClick: () => navigate('rutina-de-entrenamiento'),
+                },
+                {
+                  id: 'go-analytics',
+                  label: 'Analítica completa',
+                  icon: 'monitoring',
+                  onClick: () => navigate('progreso-del-entrenamiento'),
+                },
+              ]}
+            />
+          </div>
+
+          <div className="hidden sm:flex items-center gap-2 flex-wrap">
             <button
               type="button"
               onClick={() => navigate('rutina-de-entrenamiento')}
@@ -1073,9 +1140,9 @@ export const NutritionalDashboardView: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-space-sm">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-space-sm">
           {/* Card A: Next Routine Day */}
-          <div className="p-3.5 rounded-lg bg-surface-container-low border border-surface-container/50 flex flex-col justify-between gap-2">
+          <div className="p-3.5 rounded-lg bg-surface-container-low border-0 sm:border border-surface-container/50 flex flex-col justify-between gap-2">
             <div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
@@ -1130,7 +1197,7 @@ export const NutritionalDashboardView: React.FC = () => {
           </div>
 
           {/* Card B: Running This Week */}
-          <div className="p-3.5 rounded-lg bg-surface-container-low border border-surface-container/50 flex flex-col justify-between gap-2">
+          <div className="p-3.5 rounded-lg bg-surface-container-low border-0 sm:border border-surface-container/50 flex flex-col justify-between gap-2">
             <div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
@@ -1162,7 +1229,7 @@ export const NutritionalDashboardView: React.FC = () => {
           </div>
 
           {/* Card C: Current Weight from biometric_log / Profile */}
-          <div className="p-3.5 rounded-lg bg-surface-container-low border border-surface-container/50 flex flex-col justify-between gap-2">
+          <div className="p-3.5 rounded-lg bg-surface-container-low border-0 sm:border border-surface-container/50 flex flex-col justify-between gap-2">
             <div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
@@ -1200,7 +1267,7 @@ export const NutritionalDashboardView: React.FC = () => {
           </div>
 
           {/* Card D: Workload & Sessions (4 weeks) */}
-          <div className="p-3.5 rounded-lg bg-surface-container-low border border-surface-container/50 flex flex-col justify-between gap-2">
+          <div className="p-3.5 rounded-lg bg-surface-container-low border-0 sm:border border-surface-container/50 flex flex-col justify-between gap-2">
             <div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
@@ -1238,9 +1305,9 @@ export const NutritionalDashboardView: React.FC = () => {
       </section>
 
       {/* Central Analytical Charts Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-space-lg">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 sm:gap-space-lg">
         {/* Chart 1: Weekly Balance */}
-        <div className="bg-surface-container-lowest p-space-lg rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between">
+        <div className="bg-surface-container-lowest p-3.5 sm:p-space-lg rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between pb-space-sm">
               <div className="flex flex-col">
@@ -1385,7 +1452,7 @@ export const NutritionalDashboardView: React.FC = () => {
         </div>
 
         {/* Chart 2: Consumption Moments Distribution */}
-        <div className="bg-surface-container-lowest p-space-lg rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between">
+        <div className="bg-surface-container-lowest p-3.5 sm:p-space-lg rounded-xl shadow-xs border border-surface-container/50 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between pb-space-sm">
               <div className="flex flex-col">
@@ -1588,9 +1655,9 @@ export const NutritionalDashboardView: React.FC = () => {
       </div>
 
       {/* Bottom Section: Today's Logged Meals & Quick Navigation Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-space-lg">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 sm:gap-space-lg">
         {/* Left Column (2/3): Today's Meals */}
-        <div className="lg:col-span-2 bg-surface-container-lowest p-space-lg rounded-xl shadow-xs border border-surface-container/50 flex flex-col gap-space-md">
+        <div className="lg:col-span-2 bg-surface-container-lowest p-3.5 sm:p-space-lg rounded-xl shadow-xs border border-surface-container/50 flex flex-col gap-3 sm:gap-space-md">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-space-sm flex-wrap">
               <h3 className="font-headline-sm text-headline-sm text-on-surface font-semibold">
@@ -1611,7 +1678,7 @@ export const NutritionalDashboardView: React.FC = () => {
             </div>
             <button
               onClick={() => openMealDrawer()}
-              className="flex items-center gap-1 text-primary hover:text-primary-container font-label-md text-label-md font-medium transition-colors cursor-pointer"
+              className="min-h-11 sm:min-h-[34px] px-2 flex items-center gap-1 text-primary hover:text-primary-container font-label-md text-label-md font-medium transition-colors cursor-pointer"
               type="button"
             >
               <span className="material-symbols-outlined text-base">add_circle</span>
@@ -1619,10 +1686,10 @@ export const NutritionalDashboardView: React.FC = () => {
             </button>
           </div>
 
-          <div className="flex flex-col gap-space-sm">
+          <div className="flex flex-col gap-2.5 sm:gap-space-sm">
             {dayMeals.length === 0 ? (
               /* Estado Vacío Claro */
-              <div className="p-space-lg bg-surface-container-low/60 rounded-xl border border-dashed border-outline-variant/60 flex flex-col items-center justify-center text-center gap-space-sm py-10">
+              <div className="p-4 sm:p-space-lg bg-surface-container-low/60 rounded-xl border border-dashed border-outline-variant/60 flex flex-col items-center justify-center text-center gap-space-sm py-8 sm:py-10">
                 <div className="w-12 h-12 rounded-full bg-surface-container flex items-center justify-center text-on-surface-variant">
                   <span className="material-symbols-outlined text-2xl">restaurant</span>
                 </div>
@@ -1630,17 +1697,17 @@ export const NutritionalDashboardView: React.FC = () => {
                   <span className="font-headline-sm text-headline-sm font-semibold text-on-surface">
                     Sin ingestas registradas para esta fecha
                   </span>
-                  <p className="font-body-md text-body-md text-on-surface-variant text-sm">
+                  <p className="hidden sm:block font-body-md text-body-md text-on-surface-variant text-sm">
                     No se encontraron alimentos registrados para el {selectedDateFormatted}. Pulsa en el botón para añadir tu primera comida.
                   </p>
                 </div>
                 <button
                   onClick={() => openMealDrawer('desayuno')}
-                  className="mt-1 flex items-center gap-space-xs px-space-md py-2 bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md rounded-lg font-medium transition-all shadow-sm cursor-pointer"
+                  className="mt-1 min-h-11 flex items-center gap-space-xs px-space-md py-2 bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md rounded-lg font-medium transition-all shadow-sm cursor-pointer"
                   type="button"
                 >
                   <span className="material-symbols-outlined text-base">add_circle</span>
-                  <span>+ Registrar primera comida de este día</span>
+                  <span>+ Registrar primera comida</span>
                 </button>
               </div>
             ) : (
@@ -1653,7 +1720,7 @@ export const NutritionalDashboardView: React.FC = () => {
                 return (
                   <div
                     key={meal.id}
-                    className="p-space-md bg-surface-container-low rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-space-sm border border-surface-container/40"
+                    className="p-3 sm:p-space-md bg-surface-container-low rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-space-sm border-0 sm:border border-surface-container/40"
                   >
                     <div className="flex items-start gap-space-md">
                       <div className="w-12 h-12 rounded-lg bg-surface-container-lowest flex items-center justify-center text-primary shadow-xs shrink-0">
@@ -1741,7 +1808,7 @@ export const NutritionalDashboardView: React.FC = () => {
                     </div>
                     <button
                       onClick={() => openMealDrawer(momentKey)}
-                      className="flex items-center gap-space-xs px-space-md py-1.5 bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md text-label-md rounded-lg font-medium transition-colors shrink-0 self-end sm:self-center cursor-pointer shadow-xs"
+                      className="min-h-11 sm:min-h-[34px] w-full sm:w-auto flex items-center justify-center gap-space-xs px-space-md py-1.5 bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md text-label-md rounded-lg font-medium transition-colors shrink-0 sm:self-center cursor-pointer shadow-xs"
                       type="button"
                     >
                       <span className="material-symbols-outlined text-base text-primary">add</span>
@@ -1812,7 +1879,7 @@ export const NutritionalDashboardView: React.FC = () => {
             <div className="pt-space-xs">
               <button
                 onClick={() => navigate('lista-de-compras')}
-                className="w-full flex items-center justify-center gap-space-xs py-2 bg-surface-container-low hover:bg-surface-container text-on-surface font-label-md text-label-md rounded-lg font-medium transition-colors cursor-pointer text-xs"
+                className="w-full min-h-11 flex items-center justify-center gap-space-xs py-2 bg-surface-container-low hover:bg-surface-container text-on-surface font-label-md text-label-md rounded-lg font-medium transition-colors cursor-pointer text-xs"
                 type="button"
               >
                 <span className="material-symbols-outlined text-base">checklist</span>

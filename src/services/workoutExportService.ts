@@ -7,7 +7,13 @@
  * and provides robust local filtering, calculation consistency, and data security.
  */
 
-import { ExecutedWorkout, LiveExerciseSession, LiveWorkoutSet } from '../types/workout';
+import {
+  ExecutedWorkout,
+  LiveExerciseSession,
+  LiveWorkoutSet,
+  formatMuscleSubgroupLabel,
+  normalizeMuscleSubgroup,
+} from '../types/workout';
 import { WorkoutSessionRecord } from '../types';
 import { calculateEpley1RM, calculateSessionTonnage, calculateAverageRir } from '../utils/workoutCalculations';
 import { getLocalDateString } from './dateUtils';
@@ -154,7 +160,7 @@ export function extractExportSets(
             routineDayName: w.routineDayName || '',
             exerciseId: ex.exerciseId,
             exerciseName: ex.exerciseName,
-            muscleGroup: ex.muscleGroup || 'general',
+            muscleGroup: normalizeMuscleSubgroup(ex.muscleGroup, ex.exerciseName),
             setNumber: s.setNumber,
             setType: s.type || 'effective',
             isWarmup,
@@ -190,7 +196,7 @@ export function extractExportSets(
       routineDayName: 'Individual',
       exerciseId: h.exerciseId,
       exerciseName: h.exerciseName,
-      muscleGroup: 'general',
+      muscleGroup: normalizeMuscleSubgroup(undefined, h.exerciseName),
       setNumber: h.setNumber || 1,
       setType: h.setType || 'effective',
       isWarmup,
@@ -946,7 +952,11 @@ export function generateWorkoutPdfBlob(
       if (w.exercisesSnapshot && w.exercisesSnapshot.length > 0) {
         w.exercisesSnapshot.forEach(ex => {
           doc.ensureSpace(35);
-          doc.addText(`* ${ex.exerciseName} (${ex.muscleGroup || 'General'})`, 55, doc.getCurrentY() - 8, {
+          doc.addText(
+            `* ${ex.exerciseName} (${formatMuscleSubgroupLabel(ex.muscleGroup, ex.exerciseName)})`,
+            55,
+            doc.getCurrentY() - 8,
+            {
             fontSize: 8,
             font: 'F2',
             r: 0.2,

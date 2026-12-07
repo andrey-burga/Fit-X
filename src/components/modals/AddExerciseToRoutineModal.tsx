@@ -1,7 +1,20 @@
 import React, { useState, useMemo } from 'react';
 import { createCustomCatalogExercise, searchExercises } from '../../data/exerciseCatalog';
-import { EquipmentRequired, ExerciseItem, MuscleGroup, PlannedExerciseConfig, RoutineDay } from '../../types/workout';
-import { MUSCLE_GROUP_LABELS } from '../../utils/workoutHistoryHelpers';
+import {
+  EquipmentRequired,
+  ExerciseItem,
+  MACRO_FILTER_META,
+  MACRO_FILTER_ORDER,
+  MACRO_REGION_META,
+  MACRO_REGION_ORDER,
+  MUSCLE_SUBGROUP_LABELS,
+  MUSCLE_SUBGROUP_META,
+  MuscleFilterCategory,
+  MuscleSubgroup,
+  PlannedExerciseConfig,
+  RoutineDay,
+  formatMuscleSubgroupLabel,
+} from '../../types/workout';
 
 interface AddExerciseToRoutineModalProps {
   isOpen: boolean;
@@ -17,14 +30,15 @@ export const AddExerciseToRoutineModal: React.FC<AddExerciseToRoutineModalProps>
   onAddExercise,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedMuscle, setSelectedMuscle] = useState<MuscleGroup | 'todos'>('todos');
+  const [selectedMacro, setSelectedMacro] = useState<MuscleFilterCategory | 'todos'>('todos');
+  const [selectedMuscle, setSelectedMuscle] = useState<MuscleSubgroup | 'todos'>('todos');
   const [selectedExercise, setSelectedExercise] = useState<ExerciseItem | null>(null);
   const [catalogRevision, setCatalogRevision] = useState(0);
 
   // Inline custom exercise creator
   const [showCustomForm, setShowCustomForm] = useState(false);
   const [customName, setCustomName] = useState('');
-  const [customMuscle, setCustomMuscle] = useState<MuscleGroup>('pecho');
+  const [customMuscle, setCustomMuscle] = useState<MuscleSubgroup>('pectoral');
   const [customEquipment, setCustomEquipment] = useState<EquipmentRequired>('maquina');
 
   // Default configuration for the new exercise
@@ -40,8 +54,13 @@ export const AddExerciseToRoutineModal: React.FC<AddExerciseToRoutineModalProps>
 
   const filteredExercises = useMemo(() => {
     void catalogRevision;
-    return searchExercises(searchQuery, selectedMuscle);
-  }, [searchQuery, selectedMuscle, catalogRevision]);
+    return searchExercises(searchQuery, selectedMuscle, undefined, selectedMacro);
+  }, [searchQuery, selectedMuscle, selectedMacro, catalogRevision]);
+
+  const availableSubgroupChips = useMemo(() => {
+    if (selectedMacro === 'todos') return Object.values(MUSCLE_SUBGROUP_META);
+    return MACRO_FILTER_META[selectedMacro].subgroups.map(id => MUSCLE_SUBGROUP_META[id]);
+  }, [selectedMacro]);
 
   if (!isOpen) return null;
 
@@ -115,21 +134,6 @@ export const AddExerciseToRoutineModal: React.FC<AddExerciseToRoutineModalProps>
       setIsSubmitting(false);
     }
   };
-
-  const muscleChips: { id: MuscleGroup | 'todos'; label: string }[] = [
-    { id: 'todos', label: 'Todos' },
-    { id: 'pecho', label: 'Pecho' },
-    { id: 'espalda', label: 'Espalda' },
-    { id: 'hombros', label: 'Hombros' },
-    { id: 'cuadriceps', label: 'Cuádriceps' },
-    { id: 'isquios', label: 'Isquios' },
-    { id: 'gluteos', label: 'Glúteos' },
-    { id: 'biceps', label: 'Bíceps' },
-    { id: 'triceps', label: 'Tríceps' },
-    { id: 'gemelos', label: 'Gemelos' },
-    { id: 'core', label: 'Core' },
-    { id: 'cuerpo_completo', label: 'Full Body' },
-  ];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
@@ -206,13 +210,17 @@ export const AddExerciseToRoutineModal: React.FC<AddExerciseToRoutineModalProps>
                 <div className="grid grid-cols-2 gap-2">
                   <select
                     value={customMuscle}
-                    onChange={e => setCustomMuscle(e.target.value as MuscleGroup)}
+                    onChange={e => setCustomMuscle(e.target.value as MuscleSubgroup)}
                     className="px-2.5 py-2 rounded-lg bg-surface-container-lowest border border-surface-container text-xs text-on-surface"
                   >
-                    {Object.entries(MUSCLE_GROUP_LABELS).map(([k, label]) => (
-                      <option key={k} value={k}>
-                        {label}
-                      </option>
+                    {MACRO_REGION_ORDER.map(regionId => (
+                      <optgroup key={regionId} label={MACRO_REGION_META[regionId].label}>
+                        {MACRO_REGION_META[regionId].subgroups.map(subId => (
+                          <option key={subId} value={subId}>
+                            {MUSCLE_SUBGROUP_LABELS[subId]}
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
                   <select
@@ -242,22 +250,73 @@ export const AddExerciseToRoutineModal: React.FC<AddExerciseToRoutineModalProps>
               </div>
             )}
 
-            {/* Muscle Chips Filter */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-              {muscleChips.map(chip => (
+            {/* Macro-group + Subgroup Filters */}
+            <div className="flex flex-col gap-1.5">
+              <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
                 <button
-                  key={chip.id}
                   type="button"
-                  onClick={() => setSelectedMuscle(chip.id)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-label-sm shrink-0 transition-colors cursor-pointer ${
-                    selectedMuscle === chip.id
+                  onClick={() => {
+                    setSelectedMacro('todos');
+                    setSelectedMuscle('todos');
+                  }}
+                  className={`min-h-[38px] sm:min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
+                    selectedMacro === 'todos'
+                      ? 'bg-on-surface text-surface-container-lowest'
+                      : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
+                  }`}
+                >
+                  Todos
+                </button>
+                {MACRO_FILTER_ORDER.map(macroId => (
+                  <button
+                    key={macroId}
+                    type="button"
+                    onClick={() => {
+                      setSelectedMacro(macroId);
+                      if (
+                        selectedMuscle !== 'todos' &&
+                        !MACRO_FILTER_META[macroId].subgroups.includes(selectedMuscle)
+                      ) {
+                        setSelectedMuscle('todos');
+                      }
+                    }}
+                    className={`min-h-[38px] sm:min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
+                      selectedMacro === macroId
+                        ? 'bg-on-surface text-surface-container-lowest'
+                        : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
+                    }`}
+                  >
+                    {MACRO_FILTER_META[macroId].label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedMuscle('todos')}
+                  className={`min-h-[36px] sm:min-h-[30px] px-2.5 py-1 rounded-md text-[11px] font-label-sm shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
+                    selectedMuscle === 'todos'
                       ? 'bg-primary text-on-primary font-semibold'
                       : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
                   }`}
                 >
-                  {chip.label}
+                  {selectedMacro === 'todos' ? 'Todos los subgrupos' : `Todo ${MACRO_FILTER_META[selectedMacro].label}`}
                 </button>
-              ))}
+                {availableSubgroupChips.map(sub => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => setSelectedMuscle(sub.id)}
+                    className={`min-h-[36px] sm:min-h-[30px] px-2.5 py-1 rounded-md text-[11px] font-label-sm shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
+                      selectedMuscle === sub.id
+                        ? 'bg-primary text-on-primary font-semibold'
+                        : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* List */}
@@ -309,8 +368,8 @@ export const AddExerciseToRoutineModal: React.FC<AddExerciseToRoutineModalProps>
                           )}
                         </div>
                         <div className="flex items-center gap-2 text-xs text-on-surface-variant font-label-sm">
-                          <span className="capitalize text-primary font-medium">
-                            {MUSCLE_GROUP_LABELS[ex.muscleGroup] || ex.muscleGroup}
+                          <span className="text-primary font-medium">
+                            {formatMuscleSubgroupLabel(ex.muscleGroup, ex.name)}
                           </span>
                           <span>•</span>
                           <span className="capitalize">{ex.equipment.replace('_', ' ')}</span>
@@ -340,9 +399,9 @@ export const AddExerciseToRoutineModal: React.FC<AddExerciseToRoutineModalProps>
                       {selectedExercise.name}
                     </h3>
                     <p className="text-xs text-on-surface-variant">
-                      Grupo:{' '}
-                      <strong className="capitalize text-on-surface">
-                        {MUSCLE_GROUP_LABELS[selectedExercise.muscleGroup] || selectedExercise.muscleGroup}
+                      Subgrupo:{' '}
+                      <strong className="text-on-surface">
+                        {formatMuscleSubgroupLabel(selectedExercise.muscleGroup, selectedExercise.name)}
                       </strong>{' '}
                       | Equipo:{' '}
                       <strong className="capitalize text-on-surface">

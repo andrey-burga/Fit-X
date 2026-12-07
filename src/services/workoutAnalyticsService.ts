@@ -12,7 +12,21 @@
  *  - Zero external API transmission, 100% read-only in-memory calculations
  */
 
-import { ExecutedWorkout, LiveExerciseSession, LiveWorkoutSet, MuscleGroup } from '../types/workout';
+import {
+  ExecutedWorkout,
+  LiveExerciseSession,
+  LiveWorkoutSet,
+  MACRO_FILTER_META,
+  MACRO_FILTER_ORDER,
+  MUSCLE_SUBGROUP_META,
+  MUSCLE_SUBGROUP_ORDER,
+  MuscleFilterCategory,
+  MuscleGroup,
+  MuscleMacroRegion,
+  MuscleSubgroup,
+  matchesMuscleFilter,
+  normalizeMuscleSubgroup,
+} from '../types/workout';
 import { WorkoutSessionRecord } from '../types';
 import { calculateEpley1RM, calculateSessionTonnage } from '../utils/workoutCalculations';
 import { getLocalDateString, getTodayLocalDateString } from './dateUtils';
@@ -24,7 +38,7 @@ export interface AnalyticsFilterOptions {
   period: AnalyticsPeriodOption;
   customStartDate?: string; // 'YYYY-MM-DD'
   customEndDate?: string;   // 'YYYY-MM-DD'
-  muscleGroup?: MuscleGroup | 'all';
+  muscleGroup?: MuscleGroup | MuscleFilterCategory | MuscleMacroRegion | 'all';
   exerciseId?: string | 'all';
 }
 
@@ -139,6 +153,40 @@ export interface PrimaryLiftItem {
   summary?: ExerciseProgressionSummary;
 }
 
+export interface SubgroupVolumeBreakdownItem {
+  subgroup: MuscleSubgroup;
+  label: string;
+  shortLabel: string;
+  macroRegion: MuscleMacroRegion;
+  macroRegionLabel: string;
+  macroFilter: MuscleFilterCategory;
+  macroFilterLabel: string;
+  effectiveSets: number;
+  weeklyAvgSets: number;
+  effectiveTonnageKg: number;
+  sharePct: number;
+  exercisesCount: number;
+  recommendedMinWeeklySets: number;
+  recommendedMaxWeeklySets: number;
+}
+
+export interface MacroGroupVolumeBreakdownItem {
+  macroFilter: MuscleFilterCategory;
+  label: string;
+  effectiveSets: number;
+  weeklyAvgSets: number;
+  effectiveTonnageKg: number;
+  sharePct: number;
+  subgroupsIncluded: MuscleSubgroup[];
+}
+
+export interface MuscleVolumeBreakdown {
+  weeksSpan: number;
+  totalEffectiveSets: number;
+  bySubgroup: SubgroupVolumeBreakdownItem[];
+  byMacroGroup: MacroGroupVolumeBreakdownItem[];
+}
+
 export interface ConsolidatedAnalytics {
   filter: AnalyticsFilterOptions;
   totalSessionsCount: number;
@@ -155,6 +203,7 @@ export interface ConsolidatedAnalytics {
   exerciseProgressions: Record<string, ExerciseProgressionSummary>;
   recoveryIndicators: IndirectRecoveryIndicators;
   primaryLifts: PrimaryLiftItem[];
+  muscleVolumeBreakdown: MuscleVolumeBreakdown;
   periodComparison?: {
     currentTonnage: number;
     previousTonnage: number;
@@ -259,10 +308,10 @@ export function filterWorkoutsForAnalytics(
       if (maxDate && wDate > maxDate) return false;
     }
 
-    // 2. Muscle Group filter (if set and not 'all')
+    // 2. Muscle Group / Subgroup / Macro filter (if set and not 'all')
     if (filter.muscleGroup && filter.muscleGroup !== 'all') {
-      const hasMuscle = (w.exercisesSnapshot || []).some(
-        ex => ex.muscleGroup === filter.muscleGroup
+      const hasMuscle = (w.exercisesSnapshot || []).some(ex =>
+        matchesMuscleFilter(ex.muscleGroup, ex.exerciseName, filter.muscleGroup!)
       );
       if (!hasMuscle) return false;
     }
@@ -798,7 +847,7 @@ export function calculateExerciseProgressions(
       exerciseId: firstSet.exerciseId,
       canonicalId,
       exerciseName: displayName,
-      muscleGroup: firstSet.muscleGroup || 'general',
+      muscleGroup: normalizeMuscleSubgroup(firstSet.muscleGroup, displayName),
       totalSessions: historyPoints.length,
       historyPoints: filteredPoints,
       allTimeBest1RM,
@@ -900,6 +949,137 @@ export function calculateIndirectRecoveryIndicators(
 }
 
 /**
+ * Aggregates effective sets & tonnage by specific muscle subgroup and by macro-group
+ * over the filtered workout period, supporting legacy records transparently.
+ */
+export function calculateMuscleVolumeBreakdown(
+  filteredWorkouts: ExecutedWorkout[],
+  fallbackHistory: WorkoutSessionRecord[] = [],
+  filter: AnalyticsFilterOptions,
+  refDate: Date = new Date()
+): MuscleVolumeBreakdown {
+  let weeksSpan = 4;
+  if (filter.period === '4w') {
+    weeksSpan = 4;
+  } else if (filter.period === '12w') {
+    weeksSpan = 12;
+  } else if (filter.period === '24w') {
+    weeksSpan = 24;
+  } else if (filter.period === 'custom' && filter.customStartDate && filter.customEndDate) {
+    const startMs = new Date(`${filter.customStartDate}T00:00:00`).getTime();
+    const endMs = new Date(`${filter.customEndDate}T23:59:59`).getTime();
+    const days = Math.max(7, Math.ceil((endMs - startMs) / (24 * 60 * 60 * 1000)));
+    weeksSpan = Math.max(1, Math.round((days / 7) * 10) / 10);
+  } else if (filter.period === 'all') {
+    const timestamps = filteredWorkouts
+      .map(w => new Date(w.startedAt).getTime())
+      .filter(ts => Number.isFinite(ts));
+    if (timestamps.length > 1) {
+      const earliest = Math.min(...timestamps);
+      const spanDays = Math.max(7, Math.ceil((refDate.getTime() - earliest) / (24 * 60 * 60 * 1000)));
+      weeksSpan = Math.max(1, Math.min(52, Math.round((spanDays / 7) * 10) / 10));
+    } else {
+      weeksSpan = 1;
+    }
+  }
+
+  const allSets = extractExportSets(filteredWorkouts, fallbackHistory);
+  const subgroupMap = new Map<
+    MuscleSubgroup,
+    { effectiveSets: number; effectiveTonnageKg: number; exercises: Set<string> }
+  >();
+
+  for (const subgroup of MUSCLE_SUBGROUP_ORDER) {
+    subgroupMap.set(subgroup, { effectiveSets: 0, effectiveTonnageKg: 0, exercises: new Set() });
+  }
+
+  let totalEffectiveSets = 0;
+
+  allSets.forEach(s => {
+    if (s.isWarmup || s.setType === 'warmup' || !s.completed) return;
+    if (
+      filter.muscleGroup &&
+      filter.muscleGroup !== 'all' &&
+      !matchesMuscleFilter(s.muscleGroup, s.exerciseName, filter.muscleGroup)
+    ) {
+      return;
+    }
+    if (
+      filter.exerciseId &&
+      filter.exerciseId !== 'all' &&
+      s.exerciseId !== filter.exerciseId &&
+      !s.exerciseName.toLowerCase().includes(filter.exerciseId.toLowerCase())
+    ) {
+      return;
+    }
+
+    const subgroup = normalizeMuscleSubgroup(s.muscleGroup, s.exerciseName);
+    const bucket = subgroupMap.get(subgroup)!;
+    bucket.effectiveSets += 1;
+    bucket.effectiveTonnageKg += Math.max(0, s.weightKg) * Math.max(0, s.reps);
+    bucket.exercises.add(s.exerciseName.toLowerCase());
+    totalEffectiveSets += 1;
+  });
+
+  const bySubgroup: SubgroupVolumeBreakdownItem[] = MUSCLE_SUBGROUP_ORDER.map(subgroup => {
+    const meta = MUSCLE_SUBGROUP_META[subgroup];
+    const data = subgroupMap.get(subgroup)!;
+    const weeklyAvgSets = Math.round((data.effectiveSets / weeksSpan) * 10) / 10;
+    const sharePct =
+      totalEffectiveSets > 0 ? Math.round((data.effectiveSets / totalEffectiveSets) * 1000) / 10 : 0;
+    return {
+      subgroup,
+      label: meta.label,
+      shortLabel: meta.shortLabel,
+      macroRegion: meta.macroRegion,
+      macroRegionLabel: meta.macroRegionLabel,
+      macroFilter: meta.macroFilter,
+      macroFilterLabel: meta.macroFilterLabel,
+      effectiveSets: data.effectiveSets,
+      weeklyAvgSets,
+      effectiveTonnageKg: Math.round(data.effectiveTonnageKg),
+      sharePct,
+      exercisesCount: data.exercises.size,
+      recommendedMinWeeklySets: meta.recommendedMinWeeklySets,
+      recommendedMaxWeeklySets: meta.recommendedMaxWeeklySets,
+    };
+  }).sort((a, b) => b.effectiveSets - a.effectiveSets || b.effectiveTonnageKg - a.effectiveTonnageKg);
+
+  const byMacroGroup: MacroGroupVolumeBreakdownItem[] = MACRO_FILTER_ORDER.map(macroFilter => {
+    const meta = MACRO_FILTER_META[macroFilter];
+    let effectiveSets = 0;
+    let effectiveTonnageKg = 0;
+    meta.subgroups.forEach(sg => {
+      const data = subgroupMap.get(sg);
+      if (data) {
+        effectiveSets += data.effectiveSets;
+        effectiveTonnageKg += data.effectiveTonnageKg;
+      }
+    });
+    const weeklyAvgSets = Math.round((effectiveSets / weeksSpan) * 10) / 10;
+    const sharePct =
+      totalEffectiveSets > 0 ? Math.round((effectiveSets / totalEffectiveSets) * 1000) / 10 : 0;
+
+    return {
+      macroFilter,
+      label: meta.label,
+      effectiveSets,
+      weeklyAvgSets,
+      effectiveTonnageKg: Math.round(effectiveTonnageKg),
+      sharePct,
+      subgroupsIncluded: [...meta.subgroups],
+    };
+  }).sort((a, b) => b.effectiveSets - a.effectiveSets || b.effectiveTonnageKg - a.effectiveTonnageKg);
+
+  return {
+    weeksSpan,
+    totalEffectiveSets,
+    bySubgroup,
+    byMacroGroup,
+  };
+}
+
+/**
  * Consolidated master calculation engine for TrainingProgressView.
  */
 export function computeConsolidatedAnalytics(
@@ -913,6 +1093,7 @@ export function computeConsolidatedAnalytics(
   const acwr = calculateACWR(workouts, fallbackHistory, refDate);
   const exerciseProgressions = calculateExerciseProgressions(workouts, fallbackHistory, filter);
   const recoveryIndicators = calculateIndirectRecoveryIndicators(filteredWorkouts, fallbackHistory, acwr);
+  const muscleVolumeBreakdown = calculateMuscleVolumeBreakdown(filteredWorkouts, fallbackHistory, filter, refDate);
 
   // Totals across filtered workouts
   let completedSessionsCount = 0;
@@ -995,6 +1176,7 @@ export function computeConsolidatedAnalytics(
     exerciseProgressions,
     recoveryIndicators,
     primaryLifts,
+    muscleVolumeBreakdown,
     periodComparison,
   };
 }

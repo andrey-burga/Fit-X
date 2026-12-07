@@ -22,23 +22,23 @@ import type {
 } from '../contracts/cleanSlateModels';
 
 export const EXERCISE_CATALOG: ExerciseCatalogItem[] = [
-  { id: 'barbell_bench_press', name: 'Press de Banca Plano con Barra', muscleGroup: 'pecho', equipment: 'barra', pattern: 'empuje_horizontal', defaultRepsMin: 6, defaultRepsMax: 8, defaultRestSeconds: 150 },
-  { id: 'incline_dumbbell_press', name: 'Press Inclinado con Mancuernas', muscleGroup: 'pecho', equipment: 'mancuerna', pattern: 'empuje_horizontal', defaultRepsMin: 8, defaultRepsMax: 12, defaultRestSeconds: 120 },
-  { id: 'cable_chest_fly', name: 'Cruce en Poleas para Pectoral', muscleGroup: 'pecho', equipment: 'polea', pattern: 'aislamiento', defaultRepsMin: 12, defaultRepsMax: 15, defaultRestSeconds: 75 },
-  { id: 'pendlay_barbell_row', name: 'Remo Pendlay con Barra', muscleGroup: 'espalda', equipment: 'barra', pattern: 'traccion_horizontal', defaultRepsMin: 6, defaultRepsMax: 8, defaultRestSeconds: 150 },
-  { id: 'lat_pulldown', name: 'Jalón al Pecho en Polea', muscleGroup: 'espalda', equipment: 'polea', pattern: 'traccion_vertical', defaultRepsMin: 8, defaultRepsMax: 12, defaultRestSeconds: 105 },
-  { id: 'weighted_pullup', name: 'Dominadas Pronas', muscleGroup: 'espalda', equipment: 'peso_corporal', pattern: 'traccion_vertical', defaultRepsMin: 6, defaultRepsMax: 10, defaultRestSeconds: 120 },
+  { id: 'barbell_bench_press', name: 'Press de Banca Plano con Barra', muscleGroup: 'pectoral', equipment: 'barra', pattern: 'empuje_horizontal', defaultRepsMin: 6, defaultRepsMax: 8, defaultRestSeconds: 150 },
+  { id: 'incline_dumbbell_press', name: 'Press Inclinado con Mancuernas', muscleGroup: 'pectoral', equipment: 'mancuerna', pattern: 'empuje_horizontal', defaultRepsMin: 8, defaultRepsMax: 12, defaultRestSeconds: 120 },
+  { id: 'cable_chest_fly', name: 'Cruce en Poleas para Pectoral', muscleGroup: 'pectoral', equipment: 'polea', pattern: 'aislamiento', defaultRepsMin: 12, defaultRepsMax: 15, defaultRestSeconds: 75 },
+  { id: 'pendlay_barbell_row', name: 'Remo Pendlay con Barra', muscleGroup: 'espalda_alta_trapecio', equipment: 'barra', pattern: 'traccion_horizontal', defaultRepsMin: 6, defaultRepsMax: 8, defaultRestSeconds: 150 },
+  { id: 'lat_pulldown', name: 'Jalón al Pecho en Polea', muscleGroup: 'dorsal_ancho', equipment: 'polea', pattern: 'traccion_vertical', defaultRepsMin: 8, defaultRepsMax: 12, defaultRestSeconds: 105 },
+  { id: 'weighted_pullup', name: 'Dominadas Pronas', muscleGroup: 'dorsal_ancho', equipment: 'peso_corporal', pattern: 'traccion_vertical', defaultRepsMin: 6, defaultRepsMax: 10, defaultRestSeconds: 120 },
   { id: 'barbell_back_squat', name: 'Sentadilla Trasera con Barra', muscleGroup: 'cuadriceps', equipment: 'barra', pattern: 'sentadilla', defaultRepsMin: 5, defaultRepsMax: 8, defaultRestSeconds: 180 },
   { id: 'leg_press_45', name: 'Prensa Inclinada 45°', muscleGroup: 'cuadriceps', equipment: 'maquina', pattern: 'sentadilla', defaultRepsMin: 10, defaultRepsMax: 12, defaultRestSeconds: 120 },
-  { id: 'romanian_deadlift', name: 'Peso Muerto Rumano (RDL)', muscleGroup: 'isquios', equipment: 'barra', pattern: 'bisagra_cadera', defaultRepsMin: 6, defaultRepsMax: 10, defaultRestSeconds: 150 },
-  { id: 'seated_leg_curl', name: 'Curl Femoral Sentado en Máquina', muscleGroup: 'isquios', equipment: 'maquina', pattern: 'aislamiento', defaultRepsMin: 10, defaultRepsMax: 15, defaultRestSeconds: 90 },
+  { id: 'romanian_deadlift', name: 'Peso Muerto Rumano (RDL)', muscleGroup: 'isquiosurales', equipment: 'barra', pattern: 'bisagra_cadera', defaultRepsMin: 6, defaultRepsMax: 10, defaultRestSeconds: 150 },
+  { id: 'seated_leg_curl', name: 'Curl Femoral Sentado en Máquina', muscleGroup: 'isquiosurales', equipment: 'maquina', pattern: 'aislamiento', defaultRepsMin: 10, defaultRepsMax: 15, defaultRestSeconds: 90 },
   { id: 'hip_thrust_barbell', name: 'Hip Thrust con Barra', muscleGroup: 'gluteos', equipment: 'barra', pattern: 'bisagra_cadera', defaultRepsMin: 8, defaultRepsMax: 12, defaultRestSeconds: 120 },
-  { id: 'standing_overhead_press', name: 'Press Militar de Pie (OHP)', muscleGroup: 'hombros', equipment: 'barra', pattern: 'empuje_vertical', defaultRepsMin: 6, defaultRepsMax: 8, defaultRestSeconds: 150 },
-  { id: 'dumbbell_lateral_raise', name: 'Elevaciones Laterales con Mancuernas', muscleGroup: 'hombros', equipment: 'mancuerna', pattern: 'aislamiento', defaultRepsMin: 12, defaultRepsMax: 16, defaultRestSeconds: 75 },
+  { id: 'standing_overhead_press', name: 'Press Militar de Pie (OHP)', muscleGroup: 'deltoide_anterior', equipment: 'barra', pattern: 'empuje_vertical', defaultRepsMin: 6, defaultRepsMax: 8, defaultRestSeconds: 150 },
+  { id: 'dumbbell_lateral_raise', name: 'Elevaciones Laterales con Mancuernas', muscleGroup: 'deltoide_lateral', equipment: 'mancuerna', pattern: 'aislamiento', defaultRepsMin: 12, defaultRepsMax: 16, defaultRestSeconds: 75 },
   { id: 'incline_dumbbell_curl', name: 'Curl Bíceps Banco Inclinado', muscleGroup: 'biceps', equipment: 'mancuerna', pattern: 'aislamiento', defaultRepsMin: 10, defaultRepsMax: 14, defaultRestSeconds: 75 },
   { id: 'rope_tricep_pushdown', name: 'Extensión de Tríceps en Polea', muscleGroup: 'triceps', equipment: 'polea', pattern: 'aislamiento', defaultRepsMin: 10, defaultRepsMax: 14, defaultRestSeconds: 75 },
-  { id: 'standing_calf_raise', name: 'Elevación de Talones de Pie', muscleGroup: 'gemelos', equipment: 'maquina', pattern: 'aislamiento', defaultRepsMin: 12, defaultRepsMax: 16, defaultRestSeconds: 60 },
-  { id: 'cable_crunch', name: 'Crunch Abdominal en Polea', muscleGroup: 'core', equipment: 'polea', pattern: 'aislamiento', defaultRepsMin: 12, defaultRepsMax: 16, defaultRestSeconds: 60 },
+  { id: 'standing_calf_raise', name: 'Elevación de Talones de Pie', muscleGroup: 'pantorrillas', equipment: 'maquina', pattern: 'aislamiento', defaultRepsMin: 12, defaultRepsMax: 16, defaultRestSeconds: 60 },
+  { id: 'cable_crunch', name: 'Crunch Abdominal en Polea', muscleGroup: 'core_abdomen', equipment: 'polea', pattern: 'aislamiento', defaultRepsMin: 12, defaultRepsMax: 16, defaultRestSeconds: 60 },
 ];
 
 export function calculateEpley1RM(weightKg: number, reps: number): number {
@@ -374,19 +374,21 @@ export function generateMesocycleProgram(input: {
         shortName: `Full Body ${String.fromCharCode(64 + d)}`,
         focusDescription: 'Tensión mecánica global & patrones básicos',
         exercises: pickExercises(
-          d % 2 === 1 ? ['cuadriceps', 'pecho', 'espalda', 'hombros'] : ['isquios', 'espalda', 'pecho', 'biceps'],
+          d % 2 === 1
+            ? ['cuadriceps', 'pectoral', 'dorsal_ancho', 'deltoide_anterior']
+            : ['isquiosurales', 'espalda_alta_trapecio', 'pectoral', 'biceps'],
           1
         ),
       });
     }
   } else {
     const templates: Array<{ id: string; name: string; short: string; focus: string; groups: MuscleGroup[] }> = [
-      { id: 'd1', name: 'Día 1: Torso Fuerza', short: 'Torso Fuerza', focus: 'Empuje y tracción pesada', groups: ['pecho', 'espalda', 'hombros'] },
-      { id: 'd2', name: 'Día 2: Pierna Fuerza', short: 'Pierna Fuerza', focus: 'Sentadilla, bisagra y core', groups: ['cuadriceps', 'isquios', 'gemelos'] },
-      { id: 'd3', name: 'Día 3: Torso Hipertrofia', short: 'Torso Volumen', focus: 'Ángulos inclinados y brazos', groups: ['pecho', 'espalda', 'biceps', 'triceps'] },
-      { id: 'd4', name: 'Día 4: Pierna Hipertrofia', short: 'Pierna Volumen', focus: 'Glúteo, femoral y aislamiento', groups: ['cuadriceps', 'gluteos', 'isquios', 'core'] },
-      { id: 'd5', name: 'Día 5: Empuje & Hombro', short: 'Push Plus', focus: 'Deltoides lateral y tríceps', groups: ['hombros', 'pecho', 'triceps'] },
-      { id: 'd6', name: 'Día 6: Tirón & Cadena Posterior', short: 'Pull Plus', focus: 'Dorsales, bíceps y posterior', groups: ['espalda', 'biceps', 'isquios'] },
+      { id: 'd1', name: 'Día 1: Torso Fuerza', short: 'Torso Fuerza', focus: 'Empuje y tracción pesada', groups: ['pectoral', 'espalda_alta_trapecio', 'deltoide_anterior'] },
+      { id: 'd2', name: 'Día 2: Pierna Fuerza', short: 'Pierna Fuerza', focus: 'Sentadilla, bisagra y pantorrillas', groups: ['cuadriceps', 'isquiosurales', 'pantorrillas'] },
+      { id: 'd3', name: 'Día 3: Torso Hipertrofia', short: 'Torso Volumen', focus: 'Ángulos inclinados y brazos', groups: ['pectoral', 'dorsal_ancho', 'biceps', 'triceps'] },
+      { id: 'd4', name: 'Día 4: Pierna Hipertrofia', short: 'Pierna Volumen', focus: 'Glúteo, isquiosurales y core', groups: ['cuadriceps', 'gluteos', 'isquiosurales', 'core_abdomen'] },
+      { id: 'd5', name: 'Día 5: Empuje & Hombro', short: 'Push Plus', focus: 'Deltoide lateral y tríceps', groups: ['deltoide_lateral', 'pectoral', 'triceps'] },
+      { id: 'd6', name: 'Día 6: Tirón & Cadena Posterior', short: 'Pull Plus', focus: 'Dorsal ancho, bíceps e isquiosurales', groups: ['dorsal_ancho', 'biceps', 'isquiosurales'] },
     ];
     for (let i = 0; i < daysCount; i++) {
       const tpl = templates[i];

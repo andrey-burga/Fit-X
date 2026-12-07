@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { MobileActionMenu } from '../components/common/MobileActionMenu';
 import { MealLogItem, MealMoment } from '../types';
 import { FoodItem, HYBRID_FOOD_CATEGORIES, HybridFoodCategory } from '../types/nutrition';
 import {
@@ -674,18 +675,18 @@ export const DailyLogView: React.FC = () => {
   const todayAnchor = isDemoMode ? '2024-10-24' : getTodayLocalDateString();
 
   return (
-    <div className="p-4 sm:p-gutter-desktop max-w-[1440px] mx-auto w-full flex flex-col gap-space-lg animate-in fade-in duration-150">
+    <div className="p-3.5 sm:p-gutter-desktop max-w-[1440px] mx-auto w-full flex flex-col gap-3.5 sm:gap-space-lg overflow-x-hidden animate-in fade-in duration-150">
       {/* Header & Date Navigator */}
-      <header className="flex flex-col gap-space-md">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md">
+      <header className="flex flex-col gap-3 sm:gap-space-md">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-space-md">
           <div className="flex flex-col gap-space-xs">
-            <span className="font-label-sm text-label-sm tracking-wider uppercase text-primary font-semibold">
+            <span className="hidden sm:block font-label-sm text-label-sm tracking-wider uppercase text-primary font-semibold">
               Seguimiento Nutricional e Hidratación
             </span>
             <h1 className="font-headline-lg text-headline-lg text-on-surface font-semibold tracking-tight">
               Registro Diario
             </h1>
-            <p className="font-body-md text-body-md text-on-surface-variant">
+            <p className="hidden sm:block font-body-md text-body-md text-on-surface-variant">
               {selectedDateFormatted} · {selectedDaySummary.mealCount}{' '}
               {selectedDaySummary.mealCount === 1 ? 'alimento registrado' : 'alimentos registrados'}
               {selectedDaySummary.fastingDeclared ? ' · Ayuno declarado' : ''}
@@ -694,11 +695,11 @@ export const DailyLogView: React.FC = () => {
 
           {/* Date Controls & Protocol Link */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center bg-surface-container-lowest border border-surface-container rounded-xl p-1 shadow-xs">
+            <div className="flex flex-1 sm:flex-initial items-center justify-between sm:justify-start bg-surface-container-lowest border border-surface-container rounded-xl p-1 shadow-xs">
               <button
                 type="button"
                 onClick={() => setSelectedDate(shiftDate(selectedDate, -1))}
-                className="p-1.5 rounded-lg hover:bg-surface-container-low text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer"
+                className="min-h-10 min-w-10 sm:min-h-0 sm:min-w-0 p-1.5 rounded-lg hover:bg-surface-container-low text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer flex items-center justify-center"
                 title="Día anterior"
                 aria-label="Día anterior"
               >
@@ -716,7 +717,7 @@ export const DailyLogView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSelectedDate(shiftDate(selectedDate, 1))}
-                className="p-1.5 rounded-lg hover:bg-surface-container-low text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer"
+                className="min-h-10 min-w-10 sm:min-h-0 sm:min-w-0 p-1.5 rounded-lg hover:bg-surface-container-low text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer flex items-center justify-center"
                 title="Día siguiente"
                 aria-label="Día siguiente"
               >
@@ -733,10 +734,29 @@ export const DailyLogView: React.FC = () => {
               )}
             </div>
 
+            <MobileActionMenu
+              className="md:hidden"
+              ariaLabel="Opciones del registro diario"
+              items={[
+                {
+                  id: 'adjust-targets',
+                  label: 'Ajustar metas nutricionales',
+                  icon: 'tune',
+                  onClick: () => navigate('guia-y-ajustes'),
+                },
+                {
+                  id: 'export-csv',
+                  label: 'Exportar historial CSV',
+                  icon: 'download',
+                  onClick: handleExportCsv,
+                },
+              ]}
+            />
+
             <button
               type="button"
               onClick={() => navigate('guia-y-ajustes')}
-              className="px-3 py-2 rounded-xl bg-surface-container-lowest hover:bg-surface-container-low border border-surface-container text-on-surface font-label-md text-label-md font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="hidden md:flex px-3 py-2 rounded-xl bg-surface-container-lowest hover:bg-surface-container-low border border-surface-container text-on-surface font-label-md text-label-md font-medium items-center gap-1.5 transition-colors cursor-pointer"
             >
               <span className="material-symbols-outlined text-base text-primary">tune</span>
               <span>Ajustar metas</span>
@@ -745,7 +765,7 @@ export const DailyLogView: React.FC = () => {
             <button
               type="button"
               onClick={handleExportCsv}
-              className="px-3 py-2 rounded-xl bg-surface-container-lowest hover:bg-surface-container-low border border-surface-container text-on-surface font-label-md text-label-md font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="hidden md:flex px-3 py-2 rounded-xl bg-surface-container-lowest hover:bg-surface-container-low border border-surface-container text-on-surface font-label-md text-label-md font-medium items-center gap-1.5 transition-colors cursor-pointer"
             >
               <span className="material-symbols-outlined text-base text-secondary">download</span>
               <span>CSV</span>
@@ -754,7 +774,7 @@ export const DailyLogView: React.FC = () => {
         </div>
 
         {/* Interactive 7-Day Week Strip */}
-        <div className="bg-surface-container-lowest rounded-xl p-space-md border border-surface-container/60 shadow-xs flex flex-col gap-space-sm">
+        <div className="bg-surface-container-lowest rounded-xl p-3 sm:p-space-md border border-surface-container/60 shadow-xs flex flex-col gap-space-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <button
@@ -777,12 +797,12 @@ export const DailyLogView: React.FC = () => {
                 <span className="material-symbols-outlined text-lg">chevron_right</span>
               </button>
             </div>
-            <span className="font-label-sm text-label-sm text-on-surface-variant tabular-nums">
+            <span className="hidden sm:inline font-label-sm text-label-sm text-on-surface-variant tabular-nums">
               Meta diaria: {targets.calories.toLocaleString('es-ES')} kcal · {targets.protein}g P · {targets.carbs}g C · {targets.fats}g G · {targets.water}L agua
             </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+          <div className="flex flex-nowrap overflow-x-auto no-scrollbar gap-2 pb-0.5 lg:grid lg:grid-cols-7">
             {weekDays.map(day => {
               const isSelected = day.dateStr === selectedDate;
               return (
@@ -790,7 +810,7 @@ export const DailyLogView: React.FC = () => {
                   key={day.dateStr}
                   type="button"
                   onClick={() => setSelectedDate(day.dateStr)}
-                  className={`text-left rounded-xl p-2.5 border transition-all cursor-pointer flex flex-col gap-1 ${
+                  className={`min-w-[132px] shrink-0 lg:min-w-0 text-left rounded-xl p-2.5 border transition-all cursor-pointer flex flex-col gap-1 ${
                     isSelected
                       ? 'bg-primary/5 border-primary ring-1 ring-primary shadow-xs'
                       : day.statusTone === 'empty'
@@ -1003,12 +1023,12 @@ export const DailyLogView: React.FC = () => {
               style={{ width: `${Math.min(100, waterPct)}%` }}
             />
           </div>
-          <div className="flex items-center gap-1 pt-0.5">
+          <div className="flex items-center gap-1.5 pt-0.5">
             <button
               type="button"
               disabled={isSavingWater || selectedDaySummary.waterLiters <= 0}
               onClick={() => handleAdjustWater(-0.25)}
-              className="flex-1 py-1 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface font-label-sm text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
+              className="flex-1 min-h-11 sm:min-h-[32px] py-1 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface font-label-sm text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
             >
               -250ml
             </button>
@@ -1016,7 +1036,7 @@ export const DailyLogView: React.FC = () => {
               type="button"
               disabled={isSavingWater}
               onClick={() => handleAdjustWater(0.25)}
-              className="flex-1 py-1 rounded-lg bg-tertiary/15 hover:bg-tertiary/25 text-on-surface font-label-sm text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
+              className="flex-1 min-h-11 sm:min-h-[32px] py-1 rounded-lg bg-tertiary/15 hover:bg-tertiary/25 text-on-surface font-label-sm text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
             >
               +250ml
             </button>
@@ -1024,7 +1044,7 @@ export const DailyLogView: React.FC = () => {
               type="button"
               disabled={isSavingWater}
               onClick={() => handleAdjustWater(0.5)}
-              className="flex-1 py-1 rounded-lg bg-tertiary/20 hover:bg-tertiary/30 text-on-surface font-label-sm text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
+              className="flex-1 min-h-11 sm:min-h-[32px] py-1 rounded-lg bg-tertiary/20 hover:bg-tertiary/30 text-on-surface font-label-sm text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40"
             >
               +500ml
             </button>
@@ -1033,8 +1053,63 @@ export const DailyLogView: React.FC = () => {
       </section>
 
       {/* Quick Action Bar & Frictionless Inline Composer */}
-      <section className="flex flex-col gap-space-md">
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-surface-container-lowest rounded-xl p-space-md border border-surface-container/60 shadow-xs">
+      <section className="flex flex-col gap-3 sm:gap-space-md">
+        {/* Mobile Action Bar (< md) */}
+        <div className="flex md:hidden items-center gap-2 bg-surface-container-lowest rounded-xl p-3 border border-surface-container/60 shadow-xs">
+          <button
+            type="button"
+            onClick={() => setIsComposerOpen(prev => !prev)}
+            className="flex-1 min-h-11 px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-lg">
+              {isComposerOpen ? 'close' : 'add_circle'}
+            </span>
+            <span>{isComposerOpen ? 'Ocultar registro' : 'Agregar alimento'}</span>
+          </button>
+          <MobileActionMenu
+            ariaLabel="Más acciones de registro diario"
+            items={[
+              {
+                id: 'ai-meal',
+                label: 'Registrar con IA',
+                icon: 'auto_awesome',
+                tone: 'primary',
+                onClick: () => setIsAiMealModalOpen(true),
+              },
+              {
+                id: 'copy-prev',
+                label: isCopyingPrevDay ? 'Copiando...' : 'Copiar del día anterior',
+                icon: 'content_copy',
+                disabled: isCopyingPrevDay,
+                onClick: handleCopyPreviousDay,
+              },
+              {
+                id: 'frequent-meals',
+                label: showFrequentPanel ? 'Ocultar comidas frecuentes' : 'Comidas frecuentes',
+                icon: 'bolt',
+                onClick: () => setShowFrequentPanel(prev => !prev),
+              },
+              {
+                id: 'substitution',
+                label: 'Sustituir / Equivalencias',
+                icon: 'swap_horiz',
+                onClick: openSubstitutionForNew,
+              },
+              {
+                id: 'fasting',
+                label: selectedDaySummary.fastingDeclared
+                  ? 'Quitar ayuno declarado (0 kcal)'
+                  : 'Declarar ayuno (0 kcal)',
+                icon: selectedDaySummary.fastingDeclared ? 'check_circle' : 'schedule',
+                disabled: isSavingMeta,
+                onClick: handleToggleFasting,
+              },
+            ]}
+          />
+        </div>
+
+        {/* Desktop Action Bar (>= md) */}
+        <div className="hidden md:flex flex-wrap items-center justify-between gap-2 bg-surface-container-lowest rounded-xl p-space-md border border-surface-container/60 shadow-xs">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -1110,22 +1185,22 @@ export const DailyLogView: React.FC = () => {
 
         {/* Frequent Meals 1-Tap Panel */}
         {showFrequentPanel && (
-          <div className="bg-surface-container-lowest rounded-xl p-space-md border border-surface-container shadow-xs flex flex-col gap-space-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="bg-surface-container-lowest rounded-xl p-3.5 sm:p-space-md border border-surface-container shadow-xs flex flex-col gap-space-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary text-lg">bolt</span>
                 <h2 className="font-title-sm text-on-surface font-semibold">
                   Comidas frecuentes (1 toque)
                 </h2>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span className="font-label-sm text-label-sm text-on-surface-variant">Registrar en:</span>
+              <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                <span className="hidden sm:inline font-label-sm text-label-sm text-on-surface-variant shrink-0">Registrar en:</span>
                 {MEAL_MOMENTS.map(m => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => setComposerMoment(m.id)}
-                    className={`px-2.5 py-1 rounded-lg font-label-sm text-xs font-medium transition-colors cursor-pointer ${
+                    className={`shrink-0 px-3 py-1.5 sm:py-1 rounded-lg font-label-sm text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                       composerMoment === m.id
                         ? 'bg-primary text-on-primary font-semibold'
                         : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container'
@@ -1149,7 +1224,7 @@ export const DailyLogView: React.FC = () => {
                     type="button"
                     disabled={isSubmittingMeal}
                     onClick={() => handleQuickFrequentAdd(sample)}
-                    className="p-3 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container text-left flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-50"
+                    className="p-3 rounded-xl bg-surface-container-low hover:bg-surface-container border-0 sm:border border-surface-container text-left flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-50"
                   >
                     <div className="min-w-0">
                       <p className="font-label-md text-sm font-semibold text-on-surface truncate">
@@ -1169,13 +1244,13 @@ export const DailyLogView: React.FC = () => {
 
         {/* Inline 3-Tab Food / Recipe / Custom Composer */}
         {isComposerOpen && (
-          <div className="bg-surface-container-lowest rounded-xl p-space-lg border border-primary/30 shadow-sm flex flex-col gap-space-md">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-surface-container">
-              <div className="flex items-center gap-1.5 bg-surface-container-low p-1 rounded-xl self-start">
+          <div className="bg-surface-container-lowest rounded-xl p-3.5 sm:p-space-lg border border-primary/30 shadow-sm flex flex-col gap-3.5 sm:gap-space-md">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3 pb-3 border-b border-surface-container">
+              <div className="flex flex-nowrap items-center gap-1.5 bg-surface-container-low p-1 rounded-xl w-full md:w-auto overflow-x-auto no-scrollbar">
                 <button
                   type="button"
                   onClick={() => setComposerTab('catalog')}
-                  className={`px-3 py-1.5 rounded-lg font-label-md text-label-md transition-all cursor-pointer ${
+                  className={`shrink-0 min-h-10 sm:min-h-[34px] px-3 py-1.5 rounded-lg font-label-md text-label-md transition-all cursor-pointer whitespace-nowrap ${
                     composerTab === 'catalog'
                       ? 'bg-surface-container-lowest text-primary font-semibold shadow-xs'
                       : 'text-on-surface-variant hover:text-on-surface'
@@ -1186,7 +1261,7 @@ export const DailyLogView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setComposerTab('recipes')}
-                  className={`px-3 py-1.5 rounded-lg font-label-md text-label-md transition-all cursor-pointer ${
+                  className={`shrink-0 min-h-10 sm:min-h-[34px] px-3 py-1.5 rounded-lg font-label-md text-label-md transition-all cursor-pointer whitespace-nowrap ${
                     composerTab === 'recipes'
                       ? 'bg-surface-container-lowest text-primary font-semibold shadow-xs'
                       : 'text-on-surface-variant hover:text-on-surface'
@@ -1197,7 +1272,7 @@ export const DailyLogView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setComposerTab('custom')}
-                  className={`px-3 py-1.5 rounded-lg font-label-md text-label-md transition-all cursor-pointer ${
+                  className={`shrink-0 min-h-10 sm:min-h-[34px] px-3 py-1.5 rounded-lg font-label-md text-label-md transition-all cursor-pointer whitespace-nowrap ${
                     composerTab === 'custom'
                       ? 'bg-surface-container-lowest text-primary font-semibold shadow-xs'
                       : 'text-on-surface-variant hover:text-on-surface'
@@ -1207,8 +1282,8 @@ export const DailyLogView: React.FC = () => {
                 </button>
               </div>
 
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="font-label-sm text-label-sm text-on-surface-variant mr-1">
+              <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                <span className="hidden sm:inline font-label-sm text-label-sm text-on-surface-variant mr-1 shrink-0">
                   Comida:
                 </span>
                 {MEAL_MOMENTS.map(m => (
@@ -1216,7 +1291,7 @@ export const DailyLogView: React.FC = () => {
                     key={m.id}
                     type="button"
                     onClick={() => setComposerMoment(m.id)}
-                    className={`px-2.5 py-1 rounded-lg font-label-sm text-xs font-medium transition-colors cursor-pointer ${
+                    className={`shrink-0 min-h-10 sm:min-h-[30px] px-3 sm:px-2.5 py-1 rounded-lg font-label-sm text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                       composerMoment === m.id
                         ? 'bg-primary text-on-primary font-semibold'
                         : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container'
@@ -1589,7 +1664,7 @@ export const DailyLogView: React.FC = () => {
                   <button
                     type="submit"
                     disabled={isSubmittingMeal}
-                    className="px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                    className="w-full sm:w-auto min-h-11 px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md font-semibold transition-colors cursor-pointer disabled:opacity-50"
                   >
                     {isSubmittingMeal
                       ? 'Guardando...'
@@ -1603,9 +1678,9 @@ export const DailyLogView: React.FC = () => {
       </section>
 
       {/* Main Content: Grouped Meals (Left 8 cols) + Hydration & Notes (Right 4 cols) */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-start">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-space-lg items-start">
         {/* Grouped Meals */}
-        <div className="lg:col-span-8 flex flex-col gap-space-md">
+        <div className="lg:col-span-8 flex flex-col gap-3 sm:gap-space-md">
           {MEAL_MOMENTS.map(moment => {
             const items = mealsByMoment[moment.id];
             const sectionKcal = Math.round(items.reduce((acc, i) => acc + (i.calories || 0), 0));
@@ -1618,7 +1693,7 @@ export const DailyLogView: React.FC = () => {
                 key={moment.id}
                 className="bg-surface-container-lowest rounded-xl border border-surface-container/60 shadow-xs overflow-hidden"
               >
-                <div className="px-space-md py-3 bg-surface-container-low/60 border-b border-surface-container flex flex-wrap items-center justify-between gap-2">
+                <div className="px-3.5 sm:px-space-md py-3 bg-surface-container-low/60 border-b border-surface-container flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="material-symbols-outlined text-primary text-lg">
                       {moment.icon}
@@ -1635,7 +1710,7 @@ export const DailyLogView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => openComposerForMoment(moment.id)}
-                    className="px-2.5 py-1 rounded-lg bg-surface-container-lowest hover:bg-surface-container border border-surface-container text-primary font-label-sm text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                    className="min-h-10 sm:min-h-[30px] px-3 sm:px-2.5 py-1 rounded-lg bg-surface-container-lowest hover:bg-surface-container border border-surface-container text-primary font-label-sm text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
                   >
                     <span className="material-symbols-outlined text-sm">add</span>
                     <span>Añadir</span>
@@ -1922,9 +1997,9 @@ export const DailyLogView: React.FC = () => {
         </div>
 
         {/* Right Column: Hydration Control + Daily Notes */}
-        <div className="lg:col-span-4 flex flex-col gap-space-md">
+        <div className="lg:col-span-4 flex flex-col gap-3.5 sm:gap-space-md">
           {/* Hydration Quick Panel */}
-          <div className="bg-surface-container-lowest rounded-xl p-space-lg border border-surface-container/60 shadow-xs flex flex-col gap-space-sm">
+          <div className="bg-surface-container-lowest rounded-xl p-3.5 sm:p-space-lg border border-surface-container/60 shadow-xs flex flex-col gap-space-sm">
             <div className="flex items-center justify-between pb-2 border-b border-surface-container/60">
               <div className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-tertiary">water_drop</span>
@@ -1958,7 +2033,7 @@ export const DailyLogView: React.FC = () => {
                 type="button"
                 disabled={isSavingWater || selectedDaySummary.waterLiters <= 0}
                 onClick={() => handleAdjustWater(-0.25)}
-                className="py-1.5 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface text-xs font-semibold cursor-pointer disabled:opacity-40"
+                className="min-h-11 sm:min-h-[34px] py-1.5 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface text-xs font-semibold cursor-pointer disabled:opacity-40"
               >
                 -250 ml
               </button>
@@ -1966,7 +2041,7 @@ export const DailyLogView: React.FC = () => {
                 type="button"
                 disabled={isSavingWater}
                 onClick={() => handleAdjustWater(0.25)}
-                className="py-1.5 rounded-lg bg-tertiary/15 hover:bg-tertiary/25 text-on-surface text-xs font-semibold cursor-pointer disabled:opacity-40"
+                className="min-h-11 sm:min-h-[34px] py-1.5 rounded-lg bg-tertiary/15 hover:bg-tertiary/25 text-on-surface text-xs font-semibold cursor-pointer disabled:opacity-40"
               >
                 +250 ml
               </button>
@@ -1974,7 +2049,7 @@ export const DailyLogView: React.FC = () => {
                 type="button"
                 disabled={isSavingWater}
                 onClick={() => handleAdjustWater(0.5)}
-                className="py-1.5 rounded-lg bg-tertiary/20 hover:bg-tertiary/30 text-on-surface text-xs font-semibold cursor-pointer disabled:opacity-40"
+                className="min-h-11 sm:min-h-[34px] py-1.5 rounded-lg bg-tertiary/20 hover:bg-tertiary/30 text-on-surface text-xs font-semibold cursor-pointer disabled:opacity-40"
               >
                 +500 ml
               </button>
@@ -1982,7 +2057,7 @@ export const DailyLogView: React.FC = () => {
                 type="button"
                 disabled={isSavingWater}
                 onClick={() => handleAdjustWater(1.0)}
-                className="py-1.5 rounded-lg bg-tertiary/25 hover:bg-tertiary/35 text-on-surface text-xs font-semibold cursor-pointer disabled:opacity-40"
+                className="min-h-11 sm:min-h-[34px] py-1.5 rounded-lg bg-tertiary/25 hover:bg-tertiary/35 text-on-surface text-xs font-semibold cursor-pointer disabled:opacity-40"
               >
                 +1 L
               </button>
@@ -1996,13 +2071,13 @@ export const DailyLogView: React.FC = () => {
                 step="0.05"
                 value={customWaterInput}
                 onChange={e => setCustomWaterInput(e.target.value)}
-                className="flex-1 px-3 py-1.5 rounded-lg bg-surface-container-low border border-surface-container text-sm text-on-surface tabular-nums focus:outline-none"
+                className="flex-1 min-h-11 sm:min-h-0 px-3 py-1.5 rounded-lg bg-surface-container-low border border-surface-container text-sm text-on-surface tabular-nums focus:outline-none"
                 aria-label="Litros exactos de agua"
               />
               <button
                 type="submit"
                 disabled={isSavingWater}
-                className="px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface text-xs font-semibold cursor-pointer disabled:opacity-50"
+                className="min-h-11 sm:min-h-0 px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 Fijar L
               </button>
@@ -2010,7 +2085,7 @@ export const DailyLogView: React.FC = () => {
           </div>
 
           {/* Daily Notes */}
-          <div className="bg-surface-container-lowest rounded-xl p-space-lg pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-space-lg border border-surface-container/60 shadow-xs flex flex-col gap-space-sm">
+          <div className="bg-surface-container-lowest rounded-xl p-3.5 sm:p-space-lg pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-space-lg border border-surface-container/60 shadow-xs flex flex-col gap-space-sm">
             <div className="flex items-center gap-2 pb-2 border-b border-surface-container/60">
               <span className="material-symbols-outlined text-primary">edit_note</span>
               <h3 className="font-title-sm text-base font-semibold text-on-surface">
@@ -2033,7 +2108,7 @@ export const DailyLogView: React.FC = () => {
                 type="button"
                 disabled={isSavingMeta}
                 onClick={handleSaveNotes}
-                className="px-3.5 py-1.5 rounded-lg bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                className="min-h-11 sm:min-h-0 px-3.5 py-1.5 rounded-lg bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
               >
                 {isSavingMeta ? 'Guardando...' : 'Guardar nota'}
               </button>

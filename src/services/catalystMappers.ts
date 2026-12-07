@@ -58,6 +58,7 @@ import type {
   WorkoutRoutine,
   WorkoutSetType,
 } from '../types/workout';
+import { normalizeMuscleSubgroup } from '../types/training';
 import type { MesocycleRoutine } from '../types/mesocycle';
 import { getExerciseById } from '../data/exerciseCatalog';
 import { getTodayLocalDateString, getWeekStartEnd } from './dateUtils';
@@ -66,16 +67,21 @@ export const DEFAULT_AVATAR_URL =
   'https://lh3.googleusercontent.com/aida-public/AB6AXuC3zYYPzD9Eg1BywRiP3hzgyQ9n12VK96fEiziXHs-SE5lgZckF16Ex8AnLcoP5xUVQI23OuQeC85_8rc9LQh3Mno4oDFfLAbBhhd-74a0Ecng6QNtWpExkHXOQK3860qtFG_389p9yG0FUrVX5ddZJNrZijrnRwe_fFwtE2CwikU5Ei4pARC6kHkQUykjTboNxyLz-v-3LFdaY9XK72BdUBEqTBZUv94DHR1WdVYUO';
 
 const CLEAN_MUSCLE_GROUPS: ReadonlySet<CleanMuscleGroup> = new Set([
-  'pecho',
-  'espalda',
-  'hombros',
-  'biceps',
-  'triceps',
   'cuadriceps',
-  'isquios',
+  'isquiosurales',
   'gluteos',
-  'gemelos',
-  'core',
+  'pantorrillas',
+  'aductores_abductores',
+  'pectoral',
+  'deltoide_anterior',
+  'deltoide_lateral',
+  'triceps',
+  'dorsal_ancho',
+  'espalda_alta_trapecio',
+  'deltoide_posterior',
+  'biceps',
+  'antebrazos',
+  'core_abdomen',
 ]);
 
 const CLEAN_EQUIPMENTS: ReadonlySet<CleanEquipmentRequired> = new Set([
@@ -103,11 +109,12 @@ const FORBIDDEN_PROFILE_KEYS = new Set([
   'suspendedBy',
 ]);
 
-export function toCleanMuscleGroup(group?: string): CleanMuscleGroup {
-  if (group && CLEAN_MUSCLE_GROUPS.has(group as CleanMuscleGroup)) {
-    return group as CleanMuscleGroup;
+export function toCleanMuscleGroup(group?: string, exerciseName?: string): CleanMuscleGroup {
+  const normalized = normalizeMuscleSubgroup(group, exerciseName);
+  if (CLEAN_MUSCLE_GROUPS.has(normalized)) {
+    return normalized;
   }
-  return 'pecho';
+  return 'core_abdomen';
 }
 
 export function toCleanEquipment(eq?: string): CleanEquipmentRequired {
@@ -275,7 +282,7 @@ export function toCleanPreferences(
     availableEquipment: (athletePrefs.availableEquipment || ['barra', 'mancuerna', 'polea', 'maquina', 'peso_corporal'])
       .map(eq => toCleanEquipment(eq)),
     trainingGoal: athletePrefs.trainingGoal || 'hipertrofia',
-    muscleFocus: (athletePrefs.muscleFocus || ['pecho', 'espalda', 'cuadriceps', 'hombros'])
+    muscleFocus: (athletePrefs.muscleFocus || ['pectoral', 'dorsal_ancho', 'cuadriceps', 'deltoide_lateral'])
       .map(mg => toCleanMuscleGroup(mg)),
     mealsPerDay: athletePrefs.mealsPerDay || 4,
     dailyWaterLiters:
@@ -832,7 +839,10 @@ function toCleanRoutineDays(days: RoutineDay[]): WorkoutRoutineRecord['days'] {
         id: cfg.id,
         exerciseId: cfg.exerciseId,
         exerciseName: catItem?.name || cfg.exerciseName || cfg.exerciseId,
-        muscleGroup: toCleanMuscleGroup(catItem?.muscleGroup || cfg.muscleGroup),
+        muscleGroup: toCleanMuscleGroup(
+          catItem?.muscleGroup || cfg.muscleGroup,
+          catItem?.name || cfg.exerciseName
+        ),
         equipment: toCleanEquipment(catItem?.equipment || cfg.equipment),
         orderIndex: typeof cfg.orderIndex === 'number' ? cfg.orderIndex : idx + 1,
         sets: Math.max(1, Number(cfg.sets) || 3),
@@ -856,12 +866,17 @@ function fromCleanRoutineDays(days: WorkoutRoutineRecord['days']): RoutineDay[] 
     dayOfWeek: day.dayOfWeek,
     focusDescription: day.focusDescription,
     isRestDay: day.isRestDay,
-    exercises: (day.exercises || []).map((cfg: any, idx: number): PlannedExerciseConfig => ({
-      id: cfg.id,
-      exerciseId: cfg.exerciseId,
-      ...(cfg.exerciseName ? { exerciseName: cfg.exerciseName } : {}),
-      ...(cfg.muscleGroup ? { muscleGroup: cfg.muscleGroup } : {}),
-      ...(cfg.equipment ? { equipment: cfg.equipment } : {}),
+    exercises: (day.exercises || []).map((cfg: any, idx: number): PlannedExerciseConfig => {
+      const catItem = getExerciseById(cfg.exerciseId);
+      const resolvedName = cfg.exerciseName || catItem?.name || cfg.exerciseId;
+      return {
+        id: cfg.id,
+        exerciseId: cfg.exerciseId,
+        ...(cfg.exerciseName ? { exerciseName: cfg.exerciseName } : {}),
+        ...(cfg.muscleGroup || catItem?.muscleGroup
+          ? { muscleGroup: normalizeMuscleSubgroup(catItem?.muscleGroup || cfg.muscleGroup, resolvedName) }
+          : {}),
+        ...(cfg.equipment ? { equipment: cfg.equipment } : {}),
       orderIndex: typeof cfg.orderIndex === 'number' ? cfg.orderIndex : idx + 1,
       sets: cfg.sets ?? 3,
       repsMin: cfg.repsMin ?? 8,
@@ -871,7 +886,8 @@ function fromCleanRoutineDays(days: WorkoutRoutineRecord['days']): RoutineDay[] 
       restSeconds: cfg.restSeconds ?? 90,
       tempo: cfg.tempo ?? '2-0-1-0',
       notes: cfg.notes ?? '',
-    })),
+      };
+    }),
   }));
 }
 
@@ -981,7 +997,7 @@ export function toCleanExercisesSnapshot(
     return {
       exerciseId: ex.exerciseId,
       exerciseName: ex.exerciseName,
-      muscleGroup: toCleanMuscleGroup(ex.muscleGroup),
+      muscleGroup: toCleanMuscleGroup(ex.muscleGroup, ex.exerciseName),
       equipment: toCleanEquipment(ex.equipment),
       targetRepsMin: firstSet?.targetRepsMin ?? 8,
       targetRepsMax: firstSet?.targetRepsMax ?? 10,
@@ -1052,7 +1068,10 @@ export function fromCleanExecutedWorkout(
         configId: snap.configId || `cfg_${rec.id}_${idx}`,
         exerciseId: snap.exerciseId,
         exerciseName: snap.exerciseName || exCatalog?.name || snap.exerciseId,
-        muscleGroup: (snap.muscleGroup || exCatalog?.muscleGroup || 'pecho') as MuscleGroup,
+        muscleGroup: normalizeMuscleSubgroup(
+          snap.muscleGroup || exCatalog?.muscleGroup,
+          snap.exerciseName || exCatalog?.name
+        ) as MuscleGroup,
         movementPattern: exCatalog?.movementPattern || 'empuje_horizontal',
         equipment: (snap.equipment || exCatalog?.equipment || 'barra') as EquipmentRequired,
         tempo: snap.tempo || '2-0-1-0',

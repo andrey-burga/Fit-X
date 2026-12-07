@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useApp } from '../context/AppContext';
-import { WorkoutSetType, LiveExerciseSession, ExecutedWorkout, MuscleGroup } from '../types/workout';
+import { MobileActionMenu } from '../components/common/MobileActionMenu';
+import { WorkoutSetType, LiveExerciseSession, ExecutedWorkout, formatMuscleSubgroupLabel } from '../types/workout';
 import { calculateEpley1RM } from '../utils/workoutCalculations';
 import { computeSessionElapsedSeconds } from '../utils/liveTimerUtils';
 import {
@@ -11,7 +12,6 @@ import {
 import {
   formatRoutineGoalLabel,
   getLastExerciseLift,
-  MUSCLE_GROUP_LABELS,
   resolvePlannedExerciseDisplay,
 } from '../utils/workoutHistoryHelpers';
 
@@ -432,7 +432,7 @@ export const WorkoutLogView: React.FC = () => {
   if (!activeLiveWorkout) {
     const totalPendingSyncItems = pendingOfflineWorkoutsCount + pendingOfflineSetsCount;
     return (
-      <div className="flex flex-col w-full animate-in fade-in duration-150 pb-20 p-4 sm:p-gutter-desktop max-w-[1400px] mx-auto gap-space-lg">
+      <div className="flex flex-col w-full animate-in fade-in duration-150 pb-20 p-3.5 sm:p-gutter-desktop max-w-[1400px] mx-auto gap-3.5 sm:gap-space-lg overflow-x-hidden">
         {/* Offline Pending Sync Banner */}
         {!isDemoMode && totalPendingSyncItems > 0 && (
           <div className="w-full bg-amber-500/10 border border-amber-500/30 rounded-2xl p-space-md flex flex-col sm:flex-row sm:items-center justify-between gap-space-md">
@@ -504,7 +504,7 @@ export const WorkoutLogView: React.FC = () => {
         )}
 
         <div className="flex flex-col gap-space-xs">
-          <div className="flex items-center gap-space-xs flex-wrap">
+          <div className="hidden sm:flex items-center gap-space-xs flex-wrap">
             <span className="inline-flex items-center gap-1.5 px-space-sm py-1 rounded-full bg-primary/10 text-primary font-label-sm text-label-sm tracking-wider uppercase font-semibold">
               Registro de Entrenamiento en Vivo
             </span>
@@ -513,23 +513,23 @@ export const WorkoutLogView: React.FC = () => {
               {isDemoMode ? 'Persistencia local aislada' : 'Cuenta sincronizada'}
             </span>
           </div>
-          <h1 className="font-headline-lg text-headline-lg text-on-surface tracking-tight mt-1 font-semibold">
+          <h1 className="font-headline-lg text-headline-lg text-on-surface tracking-tight mt-0.5 sm:mt-1 font-semibold">
             Ejecución de Sesión de Entrenamiento
           </h1>
-          <p className="font-body-md text-body-md text-secondary max-w-3xl">
+          <p className="hidden sm:block font-body-md text-body-md text-secondary max-w-3xl">
             Registra cada serie efectiva, sobrecarga progresiva, RIR auditado y control de descanso segundo a segundo.
           </p>
         </div>
 
         {/* Active Routine Launcher + Secondary Options */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-md mt-2 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-space-md mt-1 sm:mt-2 items-start">
           {/* Active Routine Day Selector & Exercise Preview (8 Cols) */}
-          <div className="lg:col-span-8 bg-surface-container-lowest p-space-lg rounded-2xl shadow-xs border border-surface-container flex flex-col gap-space-md">
+          <div className="lg:col-span-8 bg-surface-container-lowest p-3.5 sm:p-space-lg rounded-2xl shadow-xs border border-surface-container flex flex-col gap-3 sm:gap-space-md">
             {activeRoutine && activeRoutine.days.length > 0 && selectedRoutineDay ? (
               <>
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-surface-container/60">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 pb-3 border-b border-surface-container/60">
                   <div className="flex flex-col gap-1">
-                    <div className="flex items-center gap-2 flex-wrap">
+                    <div className="hidden sm:flex items-center gap-2 flex-wrap">
                       <span className="px-2.5 py-0.5 rounded-md bg-primary/10 text-primary font-bold text-[11px] uppercase tracking-wider">
                         Rutina Activa
                       </span>
@@ -544,7 +544,7 @@ export const WorkoutLogView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => navigate('rutina-de-entrenamiento')}
-                    className="px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container text-primary font-label-md text-xs font-bold border border-surface-container transition-colors flex items-center gap-1.5 self-start sm:self-auto cursor-pointer shrink-0"
+                    className="min-h-10 sm:min-h-0 px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container text-primary font-label-md text-xs font-bold border border-surface-container transition-colors flex items-center gap-1.5 self-start sm:self-auto cursor-pointer shrink-0"
                   >
                     <span className="material-symbols-outlined text-base">swap_horiz</span>
                     <span>Cambiar / Editar Rutina</span>
@@ -556,7 +556,7 @@ export const WorkoutLogView: React.FC = () => {
                   <span className="text-[11px] font-bold uppercase tracking-wider text-secondary">
                     Selecciona el día de entrenamiento a ejecutar
                   </span>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2">
+                  <div className="flex flex-nowrap overflow-x-auto no-scrollbar gap-2 pb-0.5 sm:grid sm:grid-cols-3 xl:grid-cols-4">
                     {activeRoutine.days.map(day => {
                       const isSelected = day.id === selectedRoutineDay.id;
                       const isSuggested = day.id === suggestedDayId && !day.isRestDay;
@@ -565,7 +565,7 @@ export const WorkoutLogView: React.FC = () => {
                           key={day.id}
                           type="button"
                           onClick={() => setSelectedDayId(day.id)}
-                          className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-1 min-h-[56px] ${
+                          className={`min-w-[165px] shrink-0 sm:min-w-0 p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-1 min-h-[56px] ${
                             isSelected
                               ? 'border-primary bg-primary/8 shadow-xs'
                               : 'border-surface-container bg-surface-container-low/60 hover:bg-surface-container-low'
@@ -654,7 +654,7 @@ export const WorkoutLogView: React.FC = () => {
                                     {display.name}
                                   </span>
                                   <span className="text-[11px] text-secondary font-medium">
-                                    · {MUSCLE_GROUP_LABELS[display.muscleGroup] || display.muscleGroup}
+                                    · {formatMuscleSubgroupLabel(display.muscleGroup, display.name)}
                                   </span>
                                   {display.isCustom && (
                                     <span className="text-[10px] font-bold uppercase text-primary bg-primary/10 px-1.5 py-0.5 rounded">
@@ -700,7 +700,7 @@ export const WorkoutLogView: React.FC = () => {
                   type="button"
                   disabled={selectedRoutineDay.exercises.length === 0}
                   onClick={() => startLiveWorkout(activeRoutine, selectedRoutineDay)}
-                  className="w-full py-3.5 px-5 rounded-xl bg-primary hover:bg-primary-container disabled:opacity-50 disabled:cursor-not-allowed text-on-primary font-label-md text-sm font-bold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full min-h-12 py-3.5 px-5 rounded-xl bg-primary hover:bg-primary-container disabled:opacity-50 disabled:cursor-not-allowed text-on-primary font-label-md text-sm font-bold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <span className="material-symbols-outlined text-lg">play_circle</span>
                   <span>Iniciar Entrenamiento: {selectedRoutineDay.shortName || selectedRoutineDay.name}</span>
@@ -718,7 +718,7 @@ export const WorkoutLogView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => navigate('rutina-de-entrenamiento')}
-                  className="px-5 py-2.5 rounded-xl bg-primary text-on-primary font-bold text-sm cursor-pointer flex items-center gap-2"
+                  className="min-h-11 px-5 py-2.5 rounded-xl bg-primary text-on-primary font-bold text-sm cursor-pointer flex items-center gap-2"
                 >
                   <span className="material-symbols-outlined text-base">tune</span>
                   <span>Ir a Mis Rutinas</span>
@@ -728,19 +728,19 @@ export const WorkoutLogView: React.FC = () => {
           </div>
 
           {/* Right Column: Quick Free Workout + Routines Manager Shortcut (4 Cols) */}
-          <div className="lg:col-span-4 flex flex-col gap-space-md">
-            <div className="bg-surface-container-lowest p-space-lg rounded-2xl shadow-xs border border-surface-container flex flex-col justify-between gap-space-md hover:border-primary/50 transition-all">
+          <div className="lg:col-span-4 flex flex-col gap-3.5 sm:gap-space-md">
+            <div className="bg-surface-container-lowest p-3.5 sm:p-space-lg rounded-2xl shadow-xs border border-surface-container flex flex-col justify-between gap-3 sm:gap-space-md hover:border-primary/50 transition-all">
               <div className="flex flex-col gap-space-xs">
-                <span className="px-2.5 py-1 rounded-md bg-secondary-container text-on-secondary-container font-bold text-[11px] uppercase tracking-wider w-max">
+                <span className="hidden sm:inline-block px-2.5 py-1 rounded-md bg-secondary-container text-on-secondary-container font-bold text-[11px] uppercase tracking-wider w-max">
                   Entrenamiento Libre
                 </span>
-                <h3 className="font-headline-md text-headline-md font-bold text-on-surface mt-1">
+                <h3 className="font-headline-md text-headline-md font-bold text-on-surface mt-0.5 sm:mt-1">
                   Sesión Rápida de Gimnasio
                 </h3>
-                <p className="font-body-md text-sm text-secondary">
+                <p className="hidden sm:block font-body-md text-sm text-secondary">
                   Lanza una sesión sin plantilla previa con levantamientos básicos (Press Banca, Remo con Barra, Press Militar).
                 </p>
-                <div className="flex items-center gap-2 text-xs text-secondary mt-2 font-code-data">
+                <div className="flex items-center gap-2 text-xs text-secondary mt-1 sm:mt-2 font-code-data">
                   <span>3 Ejercicios Base</span>
                   <span>·</span>
                   <span>Registro táctil libre</span>
@@ -749,29 +749,29 @@ export const WorkoutLogView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => startQuickLiveWorkout('Entrenamiento Rápido')}
-                className="w-full py-3 px-4 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-label-md text-sm font-bold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full min-h-11 py-3 px-4 rounded-xl bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-label-md text-sm font-bold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 <span className="material-symbols-outlined text-lg">bolt</span>
                 <span>Iniciar Sesión Libre</span>
               </button>
             </div>
 
-            <div className="bg-surface-container-lowest p-space-lg rounded-2xl shadow-xs border border-surface-container flex flex-col justify-between gap-space-md hover:border-primary/50 transition-all">
+            <div className="bg-surface-container-lowest p-3.5 sm:p-space-lg rounded-2xl shadow-xs border border-surface-container flex flex-col justify-between gap-3 sm:gap-space-md hover:border-primary/50 transition-all">
               <div className="flex flex-col gap-space-xs">
-                <span className="px-2.5 py-1 rounded-md bg-surface-container text-on-surface-variant font-bold text-[11px] uppercase tracking-wider w-max">
+                <span className="hidden sm:inline-block px-2.5 py-1 rounded-md bg-surface-container text-on-surface-variant font-bold text-[11px] uppercase tracking-wider w-max">
                   Planificador
                 </span>
-                <h3 className="font-headline-md text-headline-md font-bold text-on-surface mt-1">
+                <h3 className="font-headline-md text-headline-md font-bold text-on-surface mt-0.5 sm:mt-1">
                   Mis Rutinas Personalizadas
                 </h3>
-                <p className="font-body-md text-sm text-secondary">
+                <p className="hidden sm:block font-body-md text-sm text-secondary">
                   Crea rutinas desde cero, clona plantillas base y ajusta series, rangos de repeticiones, RIR y ejercicios propios.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => navigate('rutina-de-entrenamiento')}
-                className="w-full py-3 px-4 rounded-xl bg-surface-container-low hover:bg-surface-container text-primary font-label-md text-sm font-bold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer border border-surface-container"
+                className="w-full min-h-11 py-3 px-4 rounded-xl bg-surface-container-low hover:bg-surface-container text-primary font-label-md text-sm font-bold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer border border-surface-container"
               >
                 <span className="material-symbols-outlined text-lg">tune</span>
                 <span>Gestionar Mis Rutinas</span>
@@ -781,7 +781,7 @@ export const WorkoutLogView: React.FC = () => {
         </div>
 
         {/* HISTORIAL DE SESIONES REGISTRADAS */}
-        <section className="flex flex-col gap-space-md mt-4">
+        <section className="flex flex-col gap-3 sm:gap-space-md mt-2 sm:mt-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm pb-2 border-b border-surface-container/60">
             <div className="flex flex-col gap-0.5">
               <div className="flex items-center gap-2">
@@ -793,17 +793,17 @@ export const WorkoutLogView: React.FC = () => {
                   {executedWorkoutsHistory.length} registros
                 </span>
               </div>
-              <p className="font-body-md text-xs text-secondary">
+              <p className="hidden sm:block font-body-md text-xs text-secondary">
                 Historial inmutable sincronizado en Neon DB: sesiones completadas, canceladas y telemetría de sobrecarga progresiva.
               </p>
             </div>
 
             {/* Filter Pills */}
-            <div className="flex items-center gap-1.5 bg-surface-container-low p-1 rounded-xl border border-surface-container/60 shrink-0">
+            <div className="flex flex-nowrap items-center gap-1.5 bg-surface-container-low p-1 rounded-xl border border-surface-container/60 w-full sm:w-auto overflow-x-auto no-scrollbar shrink-0">
               <button
                 type="button"
                 onClick={() => setHistoryFilter('all')}
-                className={`px-3 py-1 rounded-lg text-xs font-label-md transition-all cursor-pointer ${
+                className={`shrink-0 min-h-[38px] sm:min-h-0 px-3 py-1 rounded-lg text-xs font-label-md transition-all cursor-pointer whitespace-nowrap ${
                   historyFilter === 'all'
                     ? 'bg-surface-container-lowest text-primary font-bold shadow-xs'
                     : 'text-secondary hover:text-on-surface'
@@ -814,7 +814,7 @@ export const WorkoutLogView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setHistoryFilter('completed')}
-                className={`px-3 py-1 rounded-lg text-xs font-label-md transition-all cursor-pointer ${
+                className={`shrink-0 min-h-[38px] sm:min-h-0 px-3 py-1 rounded-lg text-xs font-label-md transition-all cursor-pointer whitespace-nowrap ${
                   historyFilter === 'completed'
                     ? 'bg-surface-container-lowest text-primary font-bold shadow-xs'
                     : 'text-secondary hover:text-on-surface'
@@ -825,7 +825,7 @@ export const WorkoutLogView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setHistoryFilter('abandoned')}
-                className={`px-3 py-1 rounded-lg text-xs font-label-md transition-all cursor-pointer ${
+                className={`shrink-0 min-h-[38px] sm:min-h-0 px-3 py-1 rounded-lg text-xs font-label-md transition-all cursor-pointer whitespace-nowrap ${
                   historyFilter === 'abandoned'
                     ? 'bg-surface-container-lowest text-amber-500 font-bold shadow-xs'
                     : 'text-secondary hover:text-on-surface'
@@ -1106,12 +1106,12 @@ export const WorkoutLogView: React.FC = () => {
   const estimatedCaloriesBurned = Math.round(sessionTonnage * 0.02 + (sessionSeconds / 60) * 5);
 
   return (
-    <div className="flex flex-col w-full animate-in fade-in duration-150 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-8">
+    <div className="flex flex-col w-full overflow-x-hidden animate-in fade-in duration-150 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-8">
       {/* Top Gym Session Header */}
-      <section className="w-full bg-surface-container-lowest px-4 sm:px-gutter-desktop py-space-lg shadow-xs border-b border-surface-container/40">
-        <div className="max-w-[1400px] mx-auto flex flex-col xl:flex-row xl:items-center xl:justify-between gap-space-lg">
+      <section className="w-full bg-surface-container-lowest px-3.5 sm:px-gutter-desktop py-3.5 sm:py-space-lg shadow-xs border-b border-surface-container/40">
+        <div className="max-w-[1400px] mx-auto flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 sm:gap-space-lg">
           <div className="flex flex-col gap-space-xs">
-            <div className="flex flex-wrap items-center gap-space-sm">
+            <div className="hidden sm:flex flex-wrap items-center gap-space-sm">
               <span className="inline-flex items-center gap-1.5 px-space-sm py-1 rounded-full bg-primary/10 text-primary font-label-sm text-label-sm tracking-wider uppercase font-semibold">
                 Sesión en curso · {activeLiveWorkout.routineDayName}
               </span>
@@ -1120,13 +1120,13 @@ export const WorkoutLogView: React.FC = () => {
                 {isDemoMode ? 'Persistencia local aislada' : 'Cuenta sincronizada'}
               </span>
             </div>
-            <h1 className="font-headline-lg text-headline-lg text-on-surface tracking-tight mt-1 font-semibold">
+            <h1 className="font-headline-lg text-headline-lg text-on-surface tracking-tight mt-0.5 sm:mt-1 font-semibold">
               {activeLiveWorkout.routineName}: {activeLiveWorkout.routineDayName}
             </h1>
-            <p className="font-body-md text-body-md text-secondary max-w-2xl">
+            <p className="hidden sm:block font-body-md text-body-md text-secondary max-w-2xl">
               Registro en tiempo real serie a serie, cálculo automático de volumen de tonelaje, RIR auditado y cronómetro de descanso integrado.
             </p>
-            <div className="flex items-center gap-space-md text-on-surface-variant font-label-md text-label-md pt-1 flex-wrap">
+            <div className="flex items-center gap-3 sm:gap-space-md text-on-surface-variant font-label-md text-label-md pt-0.5 sm:pt-1 flex-wrap">
               <span className="flex items-center gap-1 text-primary font-medium">
                 <span className="material-symbols-outlined text-base">play_circle</span>
                 Iniciado: {new Date(activeLiveWorkout.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -1134,7 +1134,7 @@ export const WorkoutLogView: React.FC = () => {
               <span className="text-outline-variant">•</span>
               <span className="flex items-center gap-1">
                 <span className="material-symbols-outlined text-base">timer</span>
-                Tiempo transcurrido:{' '}
+                Tiempo:{' '}
                 <span className="font-semibold text-on-surface font-mono tabular-nums">
                   {formatTime(sessionSeconds)}
                 </span>
@@ -1142,7 +1142,48 @@ export const WorkoutLogView: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-space-sm">
+          {/* Mobile Primary Finish CTA + Overflow Menu (< sm) */}
+          <div className="flex sm:hidden items-center gap-2 w-full">
+            <button
+              onClick={() => {
+                syncSessionSeconds();
+                setFinishError(null);
+                setIsFinishModalOpen(true);
+              }}
+              className="flex-1 min-h-11 px-4 py-2.5 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md font-semibold transition-all flex items-center justify-center gap-space-xs shadow-sm cursor-pointer whitespace-nowrap"
+              type="button"
+            >
+              <span className="material-symbols-outlined text-base">check_circle</span>
+              <span>Finalizar Entrenamiento</span>
+            </button>
+            <MobileActionMenu
+              ariaLabel="Controles de sesión en vivo"
+              items={[
+                {
+                  id: 'wake-lock',
+                  label: keepScreenAwake ? 'Desactivar pantalla activa' : 'Mantener pantalla activa',
+                  icon: keepScreenAwake ? 'stay_primary_portrait' : 'mobile_friendly',
+                  onClick: () => setKeepScreenAwake(prev => !prev),
+                },
+                {
+                  id: 'pause-session',
+                  label: isLiveSessionPaused ? 'Reanudar sesión' : 'Pausar sesión',
+                  icon: isLiveSessionPaused ? 'play_arrow' : 'pause',
+                  onClick: toggleLiveSessionPause,
+                },
+                {
+                  id: 'abandon-session',
+                  label: 'Cancelar sesión',
+                  icon: 'close',
+                  tone: 'danger',
+                  onClick: () => setIsAbandonModalOpen(true),
+                },
+              ]}
+            />
+          </div>
+
+          {/* Desktop Action Controls (>= sm) */}
+          <div className="hidden sm:flex flex-wrap items-center gap-space-sm">
             <button
               onClick={() => setKeepScreenAwake(prev => !prev)}
               title={
@@ -1209,10 +1250,10 @@ export const WorkoutLogView: React.FC = () => {
       </section>
 
       {/* Live Rest Timer and Telemetry Control Strip */}
-      <section className="w-full bg-surface-container-low/60 px-4 sm:px-gutter-desktop py-space-md shadow-xs border-b border-surface-container/40">
-        <div className="max-w-[1400px] mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-space-md items-center">
+      <section className="w-full bg-surface-container-low/60 px-3.5 sm:px-gutter-desktop py-3 sm:py-space-md shadow-xs border-b border-surface-container/40">
+        <div className="max-w-[1400px] mx-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-3 sm:gap-space-md items-center">
           {/* Rest Timer */}
-          <div className="lg:col-span-5 bg-surface-container-lowest p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col sm:flex-row items-center gap-space-md">
+          <div className="lg:col-span-5 bg-surface-container-lowest p-3.5 sm:p-space-md rounded-xl shadow-xs border border-surface-container/50 flex flex-col sm:flex-row items-center gap-3 sm:gap-space-md">
             <div className="relative w-16 h-16 shrink-0 flex items-center justify-center cursor-pointer" onClick={toggleRestTimer}>
               <svg className="w-16 h-16 transform -rotate-90" viewBox="0 0 64 64">
                 <circle
@@ -1262,24 +1303,24 @@ export const WorkoutLogView: React.FC = () => {
                   / {formatTime(maxRest)} min
                 </span>
               </div>
-              <div className="flex items-center justify-center sm:justify-start gap-1 pt-1">
+              <div className="flex items-center justify-center sm:justify-start gap-1.5 pt-1">
                 <button
                   onClick={() => adjustRestTimer(-15)}
-                  className="px-2 py-0.5 rounded bg-surface-container-low hover:bg-surface-container text-on-surface-variant font-code-data text-code-data transition-colors cursor-pointer"
+                  className="min-h-10 sm:min-h-0 px-3 sm:px-2 py-1 sm:py-0.5 rounded-lg sm:rounded bg-surface-container-low hover:bg-surface-container text-on-surface-variant font-code-data text-code-data transition-colors cursor-pointer"
                   type="button"
                 >
                   -15s
                 </button>
                 <button
                   onClick={() => adjustRestTimer(30)}
-                  className="px-2 py-0.5 rounded bg-surface-container-low hover:bg-surface-container text-on-surface-variant font-code-data text-code-data transition-colors cursor-pointer"
+                  className="min-h-10 sm:min-h-0 px-3 sm:px-2 py-1 sm:py-0.5 rounded-lg sm:rounded bg-surface-container-low hover:bg-surface-container text-on-surface-variant font-code-data text-code-data transition-colors cursor-pointer"
                   type="button"
                 >
                   +30s
                 </button>
                 <button
                   onClick={() => resetRestTimer(currentExercise?.restSeconds || 120)}
-                  className="px-2 py-0.5 rounded bg-surface-container-low hover:bg-surface-container text-secondary font-code-data text-code-data transition-colors ml-auto flex items-center gap-0.5 cursor-pointer"
+                  className="min-h-10 sm:min-h-0 px-3 sm:px-2 py-1 sm:py-0.5 rounded-lg sm:rounded bg-surface-container-low hover:bg-surface-container text-secondary font-code-data text-code-data transition-colors ml-auto flex items-center gap-0.5 cursor-pointer"
                   type="button"
                 >
                   <span className="material-symbols-outlined text-xs">restart_alt</span> Reset
@@ -1368,7 +1409,7 @@ export const WorkoutLogView: React.FC = () => {
       </section>
 
       {/* Horizontal Exercise Flow Tabs */}
-      <section className="w-full bg-surface px-4 sm:px-gutter-desktop pt-space-md pb-space-xs overflow-x-auto">
+      <section className="w-full bg-surface px-3.5 sm:px-gutter-desktop pt-3 sm:pt-space-md pb-space-xs overflow-x-auto no-scrollbar">
         <div className="max-w-[1400px] mx-auto flex items-center gap-space-sm min-w-max pb-1">
           {activeLiveWorkout.exercisesSnapshot.map((ex, idx) => {
             const isSelected = selectedExerciseIndex === idx;
@@ -1380,7 +1421,7 @@ export const WorkoutLogView: React.FC = () => {
               <button
                 key={ex.configId || idx}
                 onClick={() => setSelectedExerciseIndex(idx)}
-                className={`flex items-center gap-2 px-space-md py-2 rounded-xl transition-all cursor-pointer relative overflow-hidden ${
+                className={`shrink-0 flex items-center gap-2 px-3 sm:px-space-md py-2 rounded-xl transition-all cursor-pointer relative overflow-hidden ${
                   isSelected
                     ? 'bg-surface-container-lowest shadow-sm border border-primary text-left bg-gradient-to-r from-primary/5 to-transparent'
                     : 'bg-surface-container-low/70 hover:bg-surface-container-lowest shadow-xs border border-surface-container/40 text-left'
@@ -1419,16 +1460,16 @@ export const WorkoutLogView: React.FC = () => {
 
       {/* Main Working Area: Set Logger + Telemetry */}
       {currentExercise && (
-        <main className="w-full px-4 sm:px-gutter-desktop py-space-md">
-          <div className="max-w-[1400px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-start">
+        <main className="w-full px-3.5 sm:px-gutter-desktop py-3 sm:py-space-md">
+          <div className="max-w-[1400px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-space-lg items-start">
             {/* Left Column (8 Cols): Active Exercise & Set Table */}
-            <div className="lg:col-span-8 flex flex-col gap-space-md">
-              <article className="bg-surface-container-lowest rounded-2xl shadow-xs border border-surface-container/50 p-space-lg flex flex-col gap-space-md relative overflow-hidden">
+            <div className="lg:col-span-8 flex flex-col gap-3 sm:gap-space-md">
+              <article className="bg-surface-container-lowest rounded-2xl shadow-xs border border-surface-container/50 p-3.5 sm:p-space-lg flex flex-col gap-3 sm:gap-space-md relative overflow-hidden">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm pb-space-sm border-b border-surface-container/30">
                   <div className="flex flex-col">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary font-label-sm text-label-sm font-semibold uppercase">
-                        {MUSCLE_GROUP_LABELS[currentExercise.muscleGroup as MuscleGroup] || currentExercise.muscleGroup}
+                      <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary font-label-sm text-label-sm font-semibold">
+                        {formatMuscleSubgroupLabel(currentExercise.muscleGroup, currentExercise.exerciseName)}
                       </span>
                       <span className="px-2 py-0.5 rounded-md bg-surface-container text-on-surface font-label-sm text-label-sm capitalize">
                         {currentExercise.equipment}
@@ -1549,7 +1590,7 @@ export const WorkoutLogView: React.FC = () => {
                       return (
                         <div
                           key={set.id}
-                          className="rounded-2xl p-space-md shadow-xs bg-gradient-to-br from-surface-container-lowest to-surface-container-low flex flex-col gap-space-md border border-primary/40 mt-1"
+                          className="rounded-2xl p-3.5 sm:p-space-md shadow-xs bg-gradient-to-br from-surface-container-lowest to-surface-container-low flex flex-col gap-3 sm:gap-space-md border border-primary/40 mt-1"
                         >
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-2">
@@ -1560,14 +1601,14 @@ export const WorkoutLogView: React.FC = () => {
                                 Serie {set.setNumber} (Actual en curso)
                               </span>
                             </div>
-                            <span className="inline-flex items-center gap-1 font-label-sm text-label-sm text-primary font-bold">
+                            <span className="hidden sm:inline-flex items-center gap-1 font-label-sm text-label-sm text-primary font-bold">
                               Listo para registrar
                             </span>
                           </div>
 
                           {/* Set Type Switcher (Effective vs Warm-up vs Drop set) */}
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-label-sm text-label-sm text-secondary uppercase font-semibold">
+                          <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                            <span className="hidden sm:inline font-label-sm text-label-sm text-secondary uppercase font-semibold shrink-0">
                               Tipo de serie:
                             </span>
                             {(['effective', 'warmup', 'dropset', 'failure'] as WorkoutSetType[]).map(t => (
@@ -1575,7 +1616,7 @@ export const WorkoutLogView: React.FC = () => {
                                 key={t}
                                 type="button"
                                 onClick={() => setSelectedSetType(t)}
-                                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                                className={`shrink-0 min-h-10 sm:min-h-0 px-3 sm:px-2.5 py-1.5 sm:py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                                   selectedSetType === t
                                     ? 'bg-primary text-on-primary shadow-xs'
                                     : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
@@ -1593,9 +1634,9 @@ export const WorkoutLogView: React.FC = () => {
                           </div>
 
                           {/* Tactile Weight & Rep Steppers */}
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-space-md">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-space-md">
                             {/* Weight Stepper */}
-                            <div className="bg-surface-container-lowest p-space-sm rounded-xl shadow-xs border border-surface-container flex flex-col gap-1">
+                            <div className="bg-surface-container-lowest p-3 sm:p-space-sm rounded-xl shadow-xs border-0 sm:border border-surface-container flex flex-col gap-1">
                               <label className="font-label-sm text-label-sm text-secondary uppercase font-semibold">
                                 Carga de Trabajo
                               </label>
@@ -1603,7 +1644,7 @@ export const WorkoutLogView: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => updateWeightValue(currentWeight - 1)}
-                                  className="w-10 h-10 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface flex items-center justify-center font-bold text-lg active:scale-95 transition-all cursor-pointer"
+                                  className="w-11 h-11 min-w-11 min-h-11 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface flex items-center justify-center font-bold text-lg active:scale-95 transition-all cursor-pointer"
                                 >
                                   -
                                 </button>
@@ -1620,30 +1661,30 @@ export const WorkoutLogView: React.FC = () => {
                                       );
                                     }}
                                     onBlur={() => updateWeightValue(currentWeight)}
-                                    className="font-metric-xl text-metric-xl text-on-surface font-black tabular-nums w-24 text-center bg-transparent focus:outline-none"
+                                    className="font-metric-xl text-metric-xl text-on-surface font-black tabular-nums w-24 min-h-11 text-center bg-transparent focus:outline-none"
                                   />
                                   <span className="font-label-md text-label-md text-secondary font-semibold">kg</span>
                                 </div>
                                 <button
                                   type="button"
                                   onClick={() => updateWeightValue(currentWeight + 1)}
-                                  className="w-10 h-10 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface flex items-center justify-center font-bold text-lg active:scale-95 transition-all cursor-pointer"
+                                  className="w-11 h-11 min-w-11 min-h-11 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface flex items-center justify-center font-bold text-lg active:scale-95 transition-all cursor-pointer"
                                 >
                                   +
                                 </button>
                               </div>
-                              <div className="flex justify-center gap-1.5 mt-1">
+                              <div className="flex justify-center gap-2 mt-1.5">
                                 <button
                                   type="button"
                                   onClick={() => updateWeightValue(currentWeight - 2.5)}
-                                  className="px-2 py-0.5 rounded bg-surface-container-low text-xs text-secondary hover:text-on-surface font-medium cursor-pointer"
+                                  className="min-h-10 sm:min-h-0 px-3 sm:px-2 py-1 sm:py-0.5 rounded-lg sm:rounded bg-surface-container-low text-xs text-secondary hover:text-on-surface font-medium cursor-pointer"
                                 >
                                   -2.5 kg
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => updateWeightValue(currentWeight + 2.5)}
-                                  className="px-2 py-0.5 rounded bg-surface-container-low text-xs text-secondary hover:text-on-surface font-medium cursor-pointer"
+                                  className="min-h-10 sm:min-h-0 px-3 sm:px-2 py-1 sm:py-0.5 rounded-lg sm:rounded bg-surface-container-low text-xs text-secondary hover:text-on-surface font-medium cursor-pointer"
                                 >
                                   +2.5 kg
                                 </button>
@@ -1651,7 +1692,7 @@ export const WorkoutLogView: React.FC = () => {
                             </div>
 
                             {/* Reps Stepper */}
-                            <div className="bg-surface-container-lowest p-space-sm rounded-xl shadow-xs border border-surface-container flex flex-col gap-1">
+                            <div className="bg-surface-container-lowest p-3 sm:p-space-sm rounded-xl shadow-xs border-0 sm:border border-surface-container flex flex-col gap-1">
                               <label className="font-label-sm text-label-sm text-secondary uppercase font-semibold">
                                 Repeticiones Logradas
                               </label>
@@ -1659,7 +1700,7 @@ export const WorkoutLogView: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => updateRepsValue(currentReps - 1)}
-                                  className="w-10 h-10 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface flex items-center justify-center font-bold text-lg active:scale-95 transition-all cursor-pointer"
+                                  className="w-11 h-11 min-w-11 min-h-11 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface flex items-center justify-center font-bold text-lg active:scale-95 transition-all cursor-pointer"
                                 >
                                   -
                                 </button>
@@ -1676,30 +1717,30 @@ export const WorkoutLogView: React.FC = () => {
                                       );
                                     }}
                                     onBlur={() => updateRepsValue(currentReps)}
-                                    className="font-metric-xl text-metric-xl text-on-surface font-black tabular-nums w-16 text-center bg-transparent focus:outline-none"
+                                    className="font-metric-xl text-metric-xl text-on-surface font-black tabular-nums w-16 min-h-11 text-center bg-transparent focus:outline-none"
                                   />
                                   <span className="font-label-md text-label-md text-secondary font-semibold">reps</span>
                                 </div>
                                 <button
                                   type="button"
                                   onClick={() => updateRepsValue(currentReps + 1)}
-                                  className="w-10 h-10 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface flex items-center justify-center font-bold text-lg active:scale-95 transition-all cursor-pointer"
+                                  className="w-11 h-11 min-w-11 min-h-11 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface flex items-center justify-center font-bold text-lg active:scale-95 transition-all cursor-pointer"
                                 >
                                   +
                                 </button>
                               </div>
-                              <div className="flex justify-center gap-1.5 mt-1">
+                              <div className="flex justify-center gap-2 mt-1.5">
                                 <button
                                   type="button"
                                   onClick={() => updateRepsValue(currentReps - 1)}
-                                  className="px-2 py-0.5 rounded bg-surface-container-low text-xs text-secondary hover:text-on-surface font-medium cursor-pointer"
+                                  className="min-h-10 sm:min-h-0 px-3 sm:px-2 py-1 sm:py-0.5 rounded-lg sm:rounded bg-surface-container-low text-xs text-secondary hover:text-on-surface font-medium cursor-pointer"
                                 >
                                   -1 rep
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => updateRepsValue(currentReps + 1)}
-                                  className="px-2 py-0.5 rounded bg-surface-container-low text-xs text-secondary hover:text-on-surface font-medium cursor-pointer"
+                                  className="min-h-10 sm:min-h-0 px-3 sm:px-2 py-1 sm:py-0.5 rounded-lg sm:rounded bg-surface-container-low text-xs text-secondary hover:text-on-surface font-medium cursor-pointer"
                                 >
                                   +1 rep
                                 </button>
@@ -1709,18 +1750,18 @@ export const WorkoutLogView: React.FC = () => {
 
                           {/* RIR Selection */}
                           <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center justify-between">
+                            <div className="flex items-center justify-between gap-2">
                               <span className="font-label-sm text-label-sm text-secondary uppercase font-semibold">
-                                Esfuerzo Percibido (RIR)
+                                Esfuerzo (RIR)
                               </span>
-                              <span className="font-label-sm text-label-sm text-primary font-medium">
+                              <span className="font-label-sm text-label-sm text-primary font-medium truncate">
                                 {selectedRir === 0
                                   ? 'RIR 0: Fallo concéntrico total'
                                   : selectedRir === 1
-                                  ? 'RIR 1: Esfuerzo alto, 1 rep antes del fallo'
+                                  ? 'RIR 1: 1 rep antes del fallo'
                                   : selectedRir === 2
                                   ? 'RIR 2: 2 reps en recámara'
-                                  : 'RIR 3+: Serie ligera o aproximación'}
+                                  : 'RIR 3+: Serie ligera / aprox.'}
                               </span>
                             </div>
                             <div className="grid grid-cols-4 gap-2">
@@ -1729,7 +1770,7 @@ export const WorkoutLogView: React.FC = () => {
                                   key={r}
                                   type="button"
                                   onClick={() => setSelectedRir(r)}
-                                  className={`py-2 rounded-xl font-label-md text-label-md transition-all text-center cursor-pointer ${
+                                  className={`min-h-11 py-2 rounded-xl font-label-md text-label-md transition-all text-center cursor-pointer ${
                                     selectedRir === r
                                       ? 'bg-primary text-on-primary font-bold shadow-xs'
                                       : 'bg-surface-container-lowest hover:bg-surface-container-low text-on-surface font-semibold border border-surface-container/40'
@@ -1745,7 +1786,7 @@ export const WorkoutLogView: React.FC = () => {
                           <button
                             onClick={handleCommitCurrentSet}
                             disabled={isSubmittingSet}
-                            className="w-full py-3.5 px-space-lg rounded-xl bg-primary hover:bg-primary-container text-on-primary font-headline-sm text-headline-sm font-semibold tracking-tight shadow-sm active:scale-[0.99] transition-all flex items-center justify-center gap-space-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="w-full min-h-12 py-3.5 px-space-lg rounded-xl bg-primary hover:bg-primary-container text-on-primary font-headline-sm text-headline-sm font-semibold tracking-tight shadow-sm active:scale-[0.99] transition-all flex items-center justify-center gap-space-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             type="button"
                           >
                             <span className="material-symbols-outlined text-2xl">
@@ -1754,7 +1795,7 @@ export const WorkoutLogView: React.FC = () => {
                             <span>
                               {isSubmittingSet
                                 ? 'Guardando serie...'
-                                : `Registrar Serie ${set.setNumber} & Iniciar Descanso (${currentExercise.restSeconds}s)`}
+                                : `Registrar Serie ${set.setNumber} (${currentExercise.restSeconds}s)`}
                             </span>
                           </button>
                         </div>

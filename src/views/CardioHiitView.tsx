@@ -409,26 +409,26 @@ export const CardioHiitView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 pb-8">
+    <div className="p-3.5 sm:p-6 max-w-7xl mx-auto w-full space-y-3.5 sm:space-y-6 pb-8 overflow-x-hidden">
       {/* Header */}
-      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-outline-variant/40 pb-4">
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 border-b border-outline-variant/40 pb-3 sm:pb-4">
         <div>
-          <p className="font-label-sm text-label-sm uppercase tracking-wider text-primary font-semibold mb-1">
+          <p className="hidden sm:block font-label-sm text-label-sm uppercase tracking-wider text-primary font-semibold mb-1">
             Entrenamiento
           </p>
           <h1 className="font-headline-lg text-2xl sm:text-3xl font-bold tracking-tight text-on-surface">
             Running &amp; Cardio
           </h1>
-          <p className="text-sm text-on-surface-variant mt-1 max-w-2xl">
+          <p className="hidden sm:block text-sm text-on-surface-variant mt-1 max-w-2xl">
             Control semanal de kilómetros, cálculo automático de ritmo por kilómetro, progreso de fondo largo y acondicionamiento HIIT.
           </p>
         </div>
       </header>
 
       {/* 4 KPI Cards */}
-      <section aria-label="Resumen de rendimiento" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <section aria-label="Resumen de rendimiento" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
         {/* KPI 1: Km esta semana */}
-        <div className="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-4 flex flex-col justify-between gap-2">
+        <div className="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-3.5 sm:p-4 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between text-on-surface-variant">
             <span className="text-xs font-semibold uppercase tracking-wider">Km esta semana</span>
             <span className="material-symbols-outlined text-lg text-primary">directions_run</span>
@@ -445,7 +445,7 @@ export const CardioHiitView: React.FC = () => {
         </div>
 
         {/* KPI 2: Fondo más largo */}
-        <div className="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-4 flex flex-col justify-between gap-2">
+        <div className="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-3.5 sm:p-4 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between text-on-surface-variant">
             <span className="text-xs font-semibold uppercase tracking-wider">Fondo más largo</span>
             <span className="material-symbols-outlined text-lg text-primary">flag</span>
@@ -460,7 +460,7 @@ export const CardioHiitView: React.FC = () => {
         </div>
 
         {/* KPI 3: Ritmo medio reciente */}
-        <div className="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-4 flex flex-col justify-between gap-2">
+        <div className="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-3.5 sm:p-4 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between text-on-surface-variant">
             <span className="text-xs font-semibold uppercase tracking-wider">Ritmo medio reciente</span>
             <span className="material-symbols-outlined text-lg text-primary">speed</span>
@@ -481,7 +481,7 @@ export const CardioHiitView: React.FC = () => {
         </div>
 
         {/* KPI 4: Meta de fondo largo (editable) */}
-        <div className="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-4 flex flex-col justify-between gap-2">
+        <div className="bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-3.5 sm:p-4 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">
               Meta de fondo largo
@@ -493,7 +493,7 @@ export const CardioHiitView: React.FC = () => {
                   setGoalDraft(String(storedGoal));
                   setIsEditingGoal(true);
                 }}
-                className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+                className="min-h-9 sm:min-h-0 px-2 py-1 text-xs font-semibold text-primary hover:underline cursor-pointer"
               >
                 Editar
               </button>
@@ -511,7 +511,7 @@ export const CardioHiitView: React.FC = () => {
                   value={goalDraft}
                   onChange={e => setGoalDraft(e.target.value)}
                   aria-label="Meta de fondo largo en kilómetros"
-                  className="w-24 px-2.5 py-1.5 text-sm font-semibold rounded-lg border border-outline-variant bg-surface text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                  className="w-24 min-h-10 sm:min-h-0 px-2.5 py-1.5 text-sm font-semibold rounded-lg border border-outline-variant bg-surface text-on-surface tabular-nums focus:outline-none focus:border-primary"
                 />
                 <span className="text-xs text-on-surface-variant font-medium">km</span>
               </div>
@@ -520,14 +520,14 @@ export const CardioHiitView: React.FC = () => {
                   type="button"
                   disabled={isSavingGoal}
                   onClick={handleSaveGoal}
-                  className="px-2.5 py-1 rounded-lg bg-primary text-on-primary text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  className="min-h-10 sm:min-h-0 px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-lg bg-primary text-on-primary text-xs font-semibold cursor-pointer disabled:opacity-50"
                 >
                   {isSavingGoal ? 'Guardando...' : 'Guardar'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsEditingGoal(false)}
-                  className="px-2.5 py-1 rounded-lg bg-surface-container text-on-surface-variant text-xs font-medium cursor-pointer"
+                  className="min-h-10 sm:min-h-0 px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-lg bg-surface-container text-on-surface-variant text-xs font-medium cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -561,19 +561,19 @@ export const CardioHiitView: React.FC = () => {
       </section>
 
       {/* Quick Logger + Weekly Summary Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-6 items-start">
         {/* Quick Logger Form */}
         <section
           ref={loggerRef}
           id="quick-logger-card"
-          className="lg:col-span-5 bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-5 space-y-4"
+          className="lg:col-span-5 bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-3.5 sm:p-5 space-y-3.5 sm:space-y-4"
         >
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="font-title-md text-lg font-bold text-on-surface">
                 {editingId ? 'Editar sesión registrada' : 'Registrar sesión'}
               </h2>
-              <p className="text-xs text-on-surface-variant mt-0.5">
+              <p className="hidden sm:block text-xs text-on-surface-variant mt-0.5">
                 {editingId
                   ? 'Actualiza los datos de tu salida guardada.'
                   : 'Calcula tu ritmo automáticamente al ingresar distancia y tiempo.'}
@@ -583,7 +583,7 @@ export const CardioHiitView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => resetForm(false)}
-                className="px-2.5 py-1.5 rounded-lg bg-surface-container text-xs font-semibold text-on-surface-variant hover:text-on-surface cursor-pointer"
+                className="min-h-10 sm:min-h-0 px-2.5 py-1.5 rounded-lg bg-surface-container text-xs font-semibold text-on-surface-variant hover:text-on-surface cursor-pointer"
               >
                 Cancelar edición
               </button>
@@ -614,7 +614,7 @@ export const CardioHiitView: React.FC = () => {
                     setModality(tab.id);
                     setFormError(null);
                   }}
-                  className={`py-2 px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`min-h-11 sm:min-h-0 py-2 px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                     active
                       ? 'bg-primary text-on-primary shadow-xs'
                       : 'text-on-surface-variant hover:text-on-surface'
@@ -626,7 +626,7 @@ export const CardioHiitView: React.FC = () => {
             })}
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-3.5 sm:space-y-4">
             {/* Fecha & Tipo */}
             <div className={`grid gap-3 ${modality === 'running' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
               <div>
@@ -638,7 +638,7 @@ export const CardioHiitView: React.FC = () => {
                   type="date"
                   value={date}
                   onChange={e => setDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                  className="w-full min-h-11 px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
                 />
               </div>
 
@@ -651,7 +651,7 @@ export const CardioHiitView: React.FC = () => {
                     id="running-type"
                     value={runningType}
                     onChange={e => setRunningType(e.target.value as RunningSessionType)}
-                    className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface focus:outline-none focus:border-primary"
+                    className="w-full min-h-11 px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface focus:outline-none focus:border-primary"
                   >
                     {RUNNING_TYPE_OPTIONS.map(opt => (
                       <option key={opt.value} value={opt.value}>
@@ -664,7 +664,7 @@ export const CardioHiitView: React.FC = () => {
             </div>
 
             {modality === 'hiit' ? (
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
                 <div>
                   <label htmlFor="hiit-minutes" className="block text-xs font-semibold text-on-surface-variant mb-1">
                     Minutos
@@ -676,7 +676,7 @@ export const CardioHiitView: React.FC = () => {
                     max="600"
                     value={minutesInput}
                     onChange={e => setMinutesInput(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                    className="w-full min-h-11 px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
                   />
                 </div>
                 <div>
@@ -690,7 +690,7 @@ export const CardioHiitView: React.FC = () => {
                     max="59"
                     value={secondsInput}
                     onChange={e => setSecondsInput(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                    className="w-full min-h-11 px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
                   />
                 </div>
                 <div>
@@ -704,13 +704,13 @@ export const CardioHiitView: React.FC = () => {
                     max="200"
                     value={roundsInput}
                     onChange={e => setRoundsInput(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                    className="w-full min-h-11 px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
                   />
                 </div>
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
                   <div>
                     <label htmlFor="run-distance" className="block text-xs font-semibold text-on-surface-variant mb-1">
                       Distancia (km)
@@ -724,7 +724,7 @@ export const CardioHiitView: React.FC = () => {
                       placeholder="10.0"
                       value={distanceInput}
                       onChange={e => setDistanceInput(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm font-semibold text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                      className="w-full min-h-11 px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm font-semibold text-on-surface tabular-nums focus:outline-none focus:border-primary"
                     />
                   </div>
                   <div>
@@ -738,7 +738,7 @@ export const CardioHiitView: React.FC = () => {
                       max="600"
                       value={minutesInput}
                       onChange={e => setMinutesInput(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                      className="w-full min-h-11 px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
                     />
                   </div>
                   <div>
@@ -752,13 +752,13 @@ export const CardioHiitView: React.FC = () => {
                       max="59"
                       value={secondsInput}
                       onChange={e => setSecondsInput(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
+                      className="w-full min-h-11 px-3 py-2 rounded-lg border border-outline-variant/60 bg-surface text-sm text-on-surface tabular-nums focus:outline-none focus:border-primary"
                     />
                   </div>
                 </div>
 
                 {/* Live Pace Display */}
-                <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-surface-container-low border border-outline-variant/30">
+                <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-surface-container-low border-0 sm:border sm:border-outline-variant/30">
                   <span className="text-xs font-semibold text-on-surface-variant">Ritmo calculado</span>
                   <div className="flex items-baseline gap-2 tabular-nums">
                     <span className="text-base font-bold text-primary">
@@ -782,7 +782,7 @@ export const CardioHiitView: React.FC = () => {
                   {rpe}/10 · {getRpeDescriptor(rpe)}
                 </span>
               </div>
-              <div className="grid grid-cols-10 gap-1">
+              <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5 sm:gap-1">
                 {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(val => {
                   const selected = rpe === val;
                   return (
@@ -792,7 +792,7 @@ export const CardioHiitView: React.FC = () => {
                       onClick={() => setRpe(val)}
                       aria-label={`RPE ${val}`}
                       aria-pressed={selected}
-                      className={`py-1.5 rounded-md text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
+                      className={`min-h-11 sm:min-h-0 py-1.5 rounded-md text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
                         selected
                           ? 'bg-primary text-on-primary'
                           : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container'
@@ -834,7 +834,7 @@ export const CardioHiitView: React.FC = () => {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="w-full py-2.5 px-4 rounded-lg bg-primary text-on-primary text-sm font-semibold hover:opacity-95 transition-opacity disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2"
+              className="w-full min-h-11 py-2.5 px-4 rounded-lg bg-primary text-on-primary text-sm font-semibold hover:opacity-95 transition-opacity disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2"
             >
               <span className="material-symbols-outlined text-lg">
                 {editingId ? 'save' : 'add_circle'}
@@ -851,7 +851,7 @@ export const CardioHiitView: React.FC = () => {
         </section>
 
         {/* Session History */}
-        <section className="lg:col-span-7 bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-5 space-y-4">
+        <section className="lg:col-span-7 bg-surface-container-lowest border border-outline-variant/40 rounded-xl p-3.5 sm:p-5 space-y-3.5 sm:space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="font-title-md text-lg font-bold text-on-surface">Historial de sesiones</h2>
@@ -860,7 +860,7 @@ export const CardioHiitView: React.FC = () => {
               </p>
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-surface-container-low rounded-lg border border-outline-variant/30 self-start sm:self-auto">
+            <div className="flex flex-nowrap items-center gap-1 p-1 bg-surface-container-low rounded-lg border border-outline-variant/30 w-full sm:w-auto overflow-x-auto no-scrollbar">
               {(
                 [
                   { id: 'all', label: 'Todas' },
@@ -875,7 +875,7 @@ export const CardioHiitView: React.FC = () => {
                     key={f.id}
                     type="button"
                     onClick={() => setHistoryFilter(f.id)}
-                    className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    className={`shrink-0 whitespace-nowrap min-h-10 sm:min-h-0 px-3 sm:px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
                       active
                         ? 'bg-primary text-on-primary'
                         : 'text-on-surface-variant hover:text-on-surface'
@@ -1044,14 +1044,14 @@ export const CardioHiitView: React.FC = () => {
                                   deleteCardioSession(session.id);
                                   setConfirmDeleteId(null);
                                 }}
-                                className="px-2 py-1 rounded-md bg-error text-on-error text-xs font-semibold cursor-pointer"
+                                className="min-h-9 px-2.5 py-1 rounded-md bg-error text-on-error text-xs font-semibold cursor-pointer"
                               >
                                 Eliminar
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteId(null)}
-                                className="px-2 py-1 rounded-md bg-surface-container text-on-surface-variant text-xs cursor-pointer"
+                                className="min-h-9 px-2.5 py-1 rounded-md bg-surface-container text-on-surface-variant text-xs cursor-pointer"
                               >
                                 No
                               </button>
@@ -1062,7 +1062,7 @@ export const CardioHiitView: React.FC = () => {
                                 type="button"
                                 onClick={() => handleStartEdit(session)}
                                 aria-label="Editar sesión"
-                                className="p-1.5 rounded-md text-on-surface-variant hover:bg-surface-container"
+                                className="min-h-10 min-w-10 inline-flex items-center justify-center rounded-md text-on-surface-variant hover:bg-surface-container"
                               >
                                 <span className="material-symbols-outlined text-base">edit</span>
                               </button>
@@ -1070,7 +1070,7 @@ export const CardioHiitView: React.FC = () => {
                                 type="button"
                                 onClick={() => setConfirmDeleteId(session.id)}
                                 aria-label="Eliminar sesión"
-                                className="p-1.5 rounded-md text-on-surface-variant hover:text-error"
+                                className="min-h-10 min-w-10 inline-flex items-center justify-center rounded-md text-on-surface-variant hover:text-error"
                               >
                                 <span className="material-symbols-outlined text-base">delete</span>
                               </button>

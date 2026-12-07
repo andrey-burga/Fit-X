@@ -163,8 +163,11 @@ export function exportRoutineToPdf(
       const catalogMatch = catalogById.get(cfg.exerciseId);
       const resolved = resolvePlannedExerciseDisplay(cfg);
       const exerciseName = catalogMatch?.name || resolved.name;
-      const muscleKey = (catalogMatch?.muscleGroup || resolved.muscleGroup) as MuscleGroup;
-      const muscleLabel = MUSCLE_GROUP_LABELS[muscleKey] || muscleKey;
+      const muscleLabel =
+        MUSCLE_GROUP_LABELS[
+          (catalogMatch?.muscleGroup || resolved.muscleGroup) as MuscleGroup
+        ] ||
+        String(catalogMatch?.muscleGroup || resolved.muscleGroup || '');
 
       const repsLabel =
         cfg.repsMax && cfg.repsMax !== cfg.repsMin

@@ -1,7 +1,19 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
+import { MobileActionMenu } from '../components/common/MobileActionMenu';
 import { getAllExercises, getExerciseById } from '../data/exerciseCatalog';
-import { PlannedExerciseConfig, RoutineDay, WorkoutRoutine } from '../types/workout';
+import {
+  MACRO_FILTER_META,
+  MACRO_FILTER_ORDER,
+  MUSCLE_SUBGROUP_META,
+  MUSCLE_SUBGROUP_ORDER,
+  MuscleSubgroup,
+  PlannedExerciseConfig,
+  RoutineDay,
+  WorkoutRoutine,
+  formatMuscleSubgroupLabel,
+  normalizeMuscleSubgroup,
+} from '../types/workout';
 import { AddExerciseToRoutineModal } from '../components/modals/AddExerciseToRoutineModal';
 import { EditRoutineExerciseModal } from '../components/modals/EditRoutineExerciseModal';
 import { ManageRoutinesModal } from '../components/modals/ManageRoutinesModal';
@@ -98,35 +110,50 @@ export const WorkoutRoutineView: React.FC = () => {
     return activeRoutine.days.reduce((acc, day) => acc + day.exercises.length, 0);
   }, [activeRoutine]);
 
-  // Dynamic Muscle Breakdown for active routine
+  const [volumeBreakdownMode, setVolumeBreakdownMode] = useState<'subgroup' | 'macro'>('subgroup');
+
+  // Dynamic Muscle Breakdown for active routine (15 specific subgroups + macro-group view)
   const muscleBreakdown = useMemo(() => {
-    const counts = {
-      pecho: 0,
-      espalda: 0,
-      cuadriceps: 0,
-      isquiosGluteos: 0,
-      hombrosBrazos: 0,
-      core: 0,
-    };
+    const subgroupCounts = new Map<MuscleSubgroup, number>();
+    MUSCLE_SUBGROUP_ORDER.forEach(sg => subgroupCounts.set(sg, 0));
 
-    if (!activeRoutine) return counts;
-
-    activeRoutine.days.forEach(day => {
-      day.exercises.forEach(cfg => {
-        const resolved = resolvePlannedExerciseDisplay(cfg);
-        const mg = resolved.muscleGroup;
-        if (mg === 'pecho') counts.pecho += cfg.sets;
-        else if (mg === 'espalda') counts.espalda += cfg.sets;
-        else if (mg === 'cuadriceps') counts.cuadriceps += cfg.sets;
-        else if (mg === 'isquios' || mg === 'gluteos') counts.isquiosGluteos += cfg.sets;
-        else if (mg === 'hombros' || mg === 'biceps' || mg === 'triceps')
-          counts.hombrosBrazos += cfg.sets;
-        else if (mg === 'core') counts.core += cfg.sets;
-        else counts.espalda += cfg.sets;
+    if (activeRoutine) {
+      activeRoutine.days.forEach(day => {
+        day.exercises.forEach(cfg => {
+          const resolved = resolvePlannedExerciseDisplay(cfg);
+          const subgroup = normalizeMuscleSubgroup(resolved.muscleGroup, resolved.name);
+          subgroupCounts.set(subgroup, (subgroupCounts.get(subgroup) || 0) + cfg.sets);
+        });
       });
-    });
+    }
 
-    return counts;
+    const bySubgroup = MUSCLE_SUBGROUP_ORDER.map(subgroup => {
+      const meta = MUSCLE_SUBGROUP_META[subgroup];
+      return {
+        key: subgroup,
+        name: meta.label,
+        macroRegionLabel: meta.macroRegionLabel,
+        current: subgroupCounts.get(subgroup) || 0,
+        minRef: meta.recommendedMinWeeklySets,
+        max: meta.recommendedMaxWeeklySets,
+      };
+    })
+      .filter(item => item.current > 0)
+      .sort((a, b) => b.current - a.current);
+
+    const byMacro = MACRO_FILTER_ORDER.map(macroKey => {
+      const meta = MACRO_FILTER_META[macroKey];
+      const current = meta.subgroups.reduce((sum, sg) => sum + (subgroupCounts.get(sg) || 0), 0);
+      const max = meta.subgroups.length > 1 ? 24 : 20;
+      return {
+        key: macroKey,
+        name: meta.label,
+        current,
+        max,
+      };
+    }).sort((a, b) => b.current - a.current);
+
+    return { bySubgroup, byMacro };
   }, [activeRoutine]);
 
   // Autoregulation recommendations for current day
@@ -319,7 +346,7 @@ export const WorkoutRoutineView: React.FC = () => {
   };
 
   const myRoutinesSection = (
-    <section className="bg-surface-container-lowest rounded-2xl p-4 sm:p-space-lg shadow-xs border border-surface-container flex flex-col gap-4">
+    <section className="bg-surface-container-lowest rounded-2xl p-3.5 sm:p-space-lg shadow-xs border border-surface-container flex flex-col gap-3 sm:gap-4">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center gap-2 flex-wrap">
@@ -331,7 +358,7 @@ export const WorkoutRoutineView: React.FC = () => {
               ({workoutRoutines.length} guardadas)
             </span>
           </div>
-          <p className="font-body-md text-xs sm:text-sm text-on-surface-variant">
+          <p className="hidden sm:block font-body-md text-xs sm:text-sm text-on-surface-variant">
             Crea rutinas personalizadas desde cero, clona una plantilla base o edita tus bloques guardados en {isDemoMode ? 'modo demo local' : 'Neon DB'}.
           </p>
         </div>
@@ -340,18 +367,18 @@ export const WorkoutRoutineView: React.FC = () => {
           <button
             type="button"
             onClick={() => setShowTemplatesDrawer(prev => !prev)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface border border-surface-container text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-11 sm:min-h-0 flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface border border-surface-container text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
           >
             <span className="material-symbols-outlined text-base text-primary">content_copy</span>
-            <span>{showTemplatesDrawer ? 'Ocultar plantillas base' : 'Clonar plantilla base'}</span>
+            <span>{showTemplatesDrawer ? 'Ocultar plantillas' : 'Clonar plantilla'}</span>
           </button>
           <button
             type="button"
             onClick={() => setBuilderState({ isOpen: true, mode: 'create', routine: null })}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs sm:text-sm font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-11 sm:min-h-0 flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs sm:text-sm font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
           >
             <span className="material-symbols-outlined text-base">add</span>
-            <span>+ Crear rutina desde cero</span>
+            <span>+ Crear rutina</span>
           </button>
         </div>
       </div>
@@ -575,7 +602,7 @@ export const WorkoutRoutineView: React.FC = () => {
   // If user has zero routines, render Mis Rutinas + Builder Modal directly
   if (!activeRoutine) {
     return (
-      <div className="p-4 sm:p-gutter-desktop max-w-[1440px] mx-auto w-full flex flex-col gap-space-lg animate-in fade-in duration-150">
+      <div className="p-3.5 sm:p-gutter-desktop max-w-[1440px] mx-auto w-full flex flex-col gap-3.5 sm:gap-space-lg overflow-x-hidden animate-in fade-in duration-150">
         {myRoutinesSection}
 
         <RoutineBuilderModal
@@ -591,14 +618,14 @@ export const WorkoutRoutineView: React.FC = () => {
   }
 
   return (
-    <div className="p-4 sm:p-gutter-desktop max-w-[1440px] mx-auto w-full flex flex-col gap-space-lg animate-in fade-in duration-150">
+    <div className="p-3.5 sm:p-gutter-desktop max-w-[1440px] mx-auto w-full flex flex-col gap-3.5 sm:gap-space-lg overflow-x-hidden animate-in fade-in duration-150">
       {/* Mis Rutinas Manager */}
       {myRoutinesSection}
 
       {/* Active Routine Header & Quick Tools */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-space-md">
         <div className="flex flex-col gap-space-xs">
-          <div className="flex items-center gap-2 flex-wrap text-xs font-semibold text-primary uppercase tracking-wider">
+          <div className="hidden sm:flex items-center gap-2 flex-wrap text-xs font-semibold text-primary uppercase tracking-wider">
             <span className="material-symbols-outlined text-sm">fitness_center</span>
             <span>
               Rutina activa: {activeRoutine.name} • {formatRoutineGoalLabel(activeRoutine.goal)} •{' '}
@@ -608,12 +635,60 @@ export const WorkoutRoutineView: React.FC = () => {
           <h1 className="font-headline-lg text-headline-lg text-on-surface tracking-tight mt-0.5 font-semibold">
             Estructura Semanal de Entrenamiento
           </h1>
-          <p className="font-body-md text-body-md text-on-surface-variant max-w-4xl">
+          <p className="hidden sm:block font-body-md text-body-md text-on-surface-variant max-w-4xl">
             {activeRoutine.description || 'Configuración de días, ejercicios, rangos de repeticiones y progresión.'}
           </p>
         </div>
 
-        <div className="flex items-center gap-space-xs shrink-0 flex-wrap">
+        {/* Mobile Primary Action + Overflow Menu (< md) */}
+        <div className="flex md:hidden items-center gap-2 w-full">
+          {currentDay ? (
+            <button
+              onClick={() => setIsAddExerciseModalOpen(true)}
+              className="flex-1 min-h-11 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md shadow-sm transition-all cursor-pointer font-semibold whitespace-nowrap"
+              type="button"
+            >
+              <span className="material-symbols-outlined text-base">add</span>
+              <span>+ Añadir Ejercicio</span>
+            </button>
+          ) : (
+            <button
+              onClick={() => setBuilderState({ isOpen: true, mode: 'edit', routine: activeRoutine })}
+              className="flex-1 min-h-11 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary font-label-md text-label-md shadow-sm transition-all cursor-pointer font-semibold whitespace-nowrap"
+              type="button"
+            >
+              <span className="material-symbols-outlined text-base">edit_calendar</span>
+              <span>Editar Rutina y Días</span>
+            </button>
+          )}
+          <MobileActionMenu
+            ariaLabel="Opciones de rutina activa"
+            items={[
+              {
+                id: 'edit-routine',
+                label: 'Editar Rutina y Días',
+                icon: 'edit_calendar',
+                onClick: () => setBuilderState({ isOpen: true, mode: 'edit', routine: activeRoutine }),
+              },
+              {
+                id: 'deload-assistant',
+                label: 'Asistente de Descarga',
+                icon: 'bedtime',
+                onClick: () => setIsDeloadModalOpen(true),
+              },
+              {
+                id: 'export-pdf',
+                label: exportingRoutineId === activeRoutine.id ? 'Generando PDF...' : 'Descargar PDF',
+                icon: 'picture_as_pdf',
+                disabled: exportingRoutineId === activeRoutine.id,
+                onClick: () => handleExportSummary(activeRoutine),
+              },
+            ]}
+          />
+        </div>
+
+        {/* Desktop Action Buttons (>= md) */}
+        <div className="hidden md:flex items-center gap-space-xs shrink-0 flex-wrap">
           <button
             onClick={() => setBuilderState({ isOpen: true, mode: 'edit', routine: activeRoutine })}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-container-lowest hover:bg-surface-container text-on-surface font-label-md text-label-md shadow-xs transition-colors cursor-pointer border border-surface-container font-medium whitespace-nowrap"
@@ -785,7 +860,7 @@ export const WorkoutRoutineView: React.FC = () => {
           </span>
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-space-xs bg-surface-container-low p-1.5 rounded-2xl shadow-xs border border-surface-container/60">
+        <div className="flex flex-nowrap overflow-x-auto no-scrollbar gap-2 bg-surface-container-low p-1.5 rounded-2xl shadow-xs border border-surface-container/60 md:grid md:grid-cols-3 lg:grid-cols-6">
           {activeRoutine.days.map((day, idx) => {
             const isSelected = (currentDay?.id || activeRoutine.days[0].id) === day.id;
             const dayExercisesCount = day.exercises.length;
@@ -796,7 +871,7 @@ export const WorkoutRoutineView: React.FC = () => {
                 key={day.id}
                 onClick={() => setSelectedDayId(day.id)}
                 type="button"
-                className={`flex flex-col p-space-sm rounded-xl text-left transition-all relative overflow-hidden cursor-pointer ${
+                className={`min-w-[152px] shrink-0 md:min-w-0 flex flex-col p-3 sm:p-space-sm rounded-xl text-left transition-all relative overflow-hidden cursor-pointer ${
                   isSelected
                     ? 'bg-surface-container-lowest shadow-sm text-on-surface'
                     : 'hover:bg-surface-container-lowest/80 text-on-surface-variant'
@@ -841,15 +916,15 @@ export const WorkoutRoutineView: React.FC = () => {
       </div>
 
       {/* Split Grid: Exercises (8 Cols) + Telemetry & Guidelines (4 Cols) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-space-lg items-start">
         {/* Left Column (8 Cols): Exercises for Selected Day */}
-        <div className="lg:col-span-8 flex flex-col gap-space-md">
+        <div className="lg:col-span-8 flex flex-col gap-3 sm:gap-space-md">
           {currentDay && (
             <>
               {/* Day Overview Banner */}
-              <div className="bg-surface-container-lowest rounded-2xl p-space-lg shadow-xs border border-surface-container/50 flex flex-col md:flex-row md:items-center justify-between gap-space-md">
+              <div className="bg-surface-container-lowest rounded-2xl p-3.5 sm:p-space-lg shadow-xs border border-surface-container/50 flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-space-md">
                 <div className="flex flex-col gap-space-xs">
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div className="hidden sm:flex items-center gap-2 flex-wrap">
                     <span className="px-2.5 py-1 rounded-md bg-primary-fixed/50 text-on-primary-fixed-variant font-label-sm text-label-sm font-bold uppercase tracking-wider">
                       {currentDay.name}
                     </span>
@@ -863,7 +938,7 @@ export const WorkoutRoutineView: React.FC = () => {
                   <h2 className="font-headline-md text-headline-md text-on-surface font-semibold tracking-tight">
                     {currentDay.shortName || currentDay.name}
                   </h2>
-                  <div className="flex items-center gap-space-md text-on-surface-variant font-label-md text-label-md">
+                  <div className="flex flex-wrap items-center gap-3 sm:gap-space-md text-on-surface-variant font-label-md text-label-md">
                     <span className="flex items-center gap-1">
                       <span className="material-symbols-outlined text-sm text-primary">fitness_center</span>{' '}
                       Ejercicios:{' '}
@@ -872,13 +947,12 @@ export const WorkoutRoutineView: React.FC = () => {
                       </strong>
                     </span>
                     <span className="flex items-center gap-1">
-                      <span className="material-symbols-outlined text-sm text-primary">layers</span> Series
-                      Efectivas:{' '}
+                      <span className="material-symbols-outlined text-sm text-primary">layers</span> Series:{' '}
                       <strong className="text-on-surface font-semibold tabular-nums">
                         {currentDay.exercises.reduce((acc, ex) => acc + ex.sets, 0)}
                       </strong>
                     </span>
-                    <span className="flex items-center gap-1">
+                    <span className="hidden sm:flex items-center gap-1">
                       <span className="material-symbols-outlined text-sm text-primary">hourglass_empty</span>{' '}
                       Descanso:{' '}
                       <strong className="text-on-surface font-semibold">
@@ -888,10 +962,10 @@ export const WorkoutRoutineView: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 self-start md:self-auto flex-wrap">
+                <div className="flex items-center gap-2 w-full sm:w-auto md:self-auto flex-wrap">
                   <button
                     onClick={() => setIsAddExerciseModalOpen(true)}
-                    className="flex items-center gap-1.5 px-3 py-2 bg-surface-container hover:bg-surface-container-high text-on-surface rounded-xl font-label-md text-label-md font-medium transition-all cursor-pointer"
+                    className="min-h-11 sm:min-h-0 flex items-center justify-center gap-1.5 px-3 py-2 bg-surface-container hover:bg-surface-container-high text-on-surface rounded-xl font-label-md text-label-md font-medium transition-all cursor-pointer"
                     type="button"
                   >
                     <span className="material-symbols-outlined text-base text-primary">add</span>
@@ -900,7 +974,7 @@ export const WorkoutRoutineView: React.FC = () => {
                   <button
                     onClick={handleStartLiveSession}
                     disabled={isStartingWorkout}
-                    className="flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary-container text-on-primary rounded-xl font-label-md text-label-md font-medium shadow-xs transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="min-h-11 sm:min-h-0 flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary-container text-on-primary rounded-xl font-label-md text-label-md font-medium shadow-xs transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     type="button"
                   >
                     <span className="material-symbols-outlined text-lg">
@@ -948,7 +1022,7 @@ export const WorkoutRoutineView: React.FC = () => {
                   return (
                     <div
                       key={cfg.id}
-                      className="bg-surface-container-lowest rounded-2xl p-space-lg shadow-xs border border-surface-container/50 flex flex-col gap-space-md hover:shadow-md transition-shadow relative"
+                      className="bg-surface-container-lowest rounded-2xl p-3.5 sm:p-space-lg shadow-xs border border-surface-container/50 flex flex-col gap-3 sm:gap-space-md hover:shadow-md transition-shadow relative"
                     >
                       <div className="flex flex-col md:flex-row md:items-start justify-between gap-space-sm">
                         <div className="flex items-start gap-space-md">
@@ -980,7 +1054,7 @@ export const WorkoutRoutineView: React.FC = () => {
                             <p className="font-body-md text-body-md text-on-surface-variant text-sm">
                               Grupo principal:{' '}
                               <strong className="text-on-surface font-medium">
-                                {MUSCLE_GROUP_LABELS[resolved.muscleGroup] || resolved.muscleGroup}
+                                {formatMuscleSubgroupLabel(resolved.muscleGroup, resolved.name)}
                               </strong>
                               {cfg.targetWeightKg && cfg.targetWeightKg > 0 ? (
                                 <span className="font-code-data text-primary font-semibold">
@@ -989,10 +1063,12 @@ export const WorkoutRoutineView: React.FC = () => {
                                 </span>
                               ) : null}
                               {exercise?.secondaryMuscles && exercise.secondaryMuscles.length > 0 && (
-                                <span>
+                                <span className="hidden sm:inline">
                                   {' '}
                                   • Sinergistas:{' '}
-                                  {exercise.secondaryMuscles.map(m => m).join(', ')}
+                                  {exercise.secondaryMuscles
+                                    .map(m => MUSCLE_GROUP_LABELS[m] || formatMuscleSubgroupLabel(m))
+                                    .join(', ')}
                                 </span>
                               )}
                             </p>
@@ -1049,7 +1125,7 @@ export const WorkoutRoutineView: React.FC = () => {
                       </div>
 
                       {/* 4-Box Config Grid */}
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-space-xs bg-surface-container-low p-space-sm rounded-xl border border-surface-container/40">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-space-xs bg-surface-container-low p-space-sm rounded-xl border-0 sm:border border-surface-container/40">
                         <div className="flex flex-col p-space-xs">
                           <span className="font-label-sm text-label-sm text-on-surface-variant uppercase text-[11px]">
                             Series x Reps
@@ -1094,7 +1170,7 @@ export const WorkoutRoutineView: React.FC = () => {
                         const rec = dayRecommendationsMap.get(cfg.id);
                         if (!rec) return null;
                         return (
-                          <div className="bg-surface-container-low/70 p-2.5 rounded-xl border border-surface-container/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs animate-in fade-in duration-100">
+                          <div className="bg-surface-container-low/70 p-2.5 rounded-xl border-0 sm:border border-surface-container/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs animate-in fade-in duration-100">
                             <div className="flex items-center gap-2 flex-wrap">
                               <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-label-sm text-[11px] ${rec.actionBadge.colorClass}`}>
                                 <span className="material-symbols-outlined text-xs">{rec.actionBadge.icon}</span>
@@ -1126,7 +1202,7 @@ export const WorkoutRoutineView: React.FC = () => {
                                 setSelectedRecommendation(rec);
                                 setIsSuggestionModalOpen(true);
                               }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container-lowest hover:bg-surface-container text-primary font-semibold text-xs border border-surface-container/80 transition-colors shrink-0 cursor-pointer"
+                              className="min-h-10 sm:min-h-0 inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container-lowest hover:bg-surface-container text-primary font-semibold text-xs border border-surface-container/80 transition-colors shrink-0 cursor-pointer"
                             >
                               <span className="material-symbols-outlined text-sm">psychology</span>
                               <span>Revisar Sugerencia</span>
@@ -1160,9 +1236,9 @@ export const WorkoutRoutineView: React.FC = () => {
         </div>
 
         {/* Right Column (4 Cols): Quick Start Gym Mode & Volume Distribution */}
-        <div className="lg:col-span-4 flex flex-col gap-space-md">
+        <div className="lg:col-span-4 flex flex-col gap-3.5 sm:gap-space-md">
           {/* Gym Mode Launcher */}
-          <div className="bg-primary text-on-primary rounded-2xl p-space-lg shadow-md flex flex-col gap-space-md relative overflow-hidden">
+          <div className="bg-primary text-on-primary rounded-2xl p-3.5 sm:p-space-lg shadow-md flex flex-col gap-3 sm:gap-space-md relative overflow-hidden">
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-on-primary/10 text-on-primary font-label-sm text-label-sm font-semibold tracking-wide backdrop-blur-xs">
                 <span className="material-symbols-outlined text-xs">play_arrow</span>
@@ -1176,7 +1252,7 @@ export const WorkoutRoutineView: React.FC = () => {
               <h3 className="font-headline-md text-headline-md font-bold tracking-tight text-on-primary">
                 Iniciar sesión en vivo
               </h3>
-              <p className="font-body-md text-body-md text-on-primary/90 text-sm">
+              <p className="hidden sm:block font-body-md text-body-md text-on-primary/90 text-sm">
                 Registra cargas reales, activa el cronómetro de descanso por serie y actualiza tu historial RIR.
               </p>
             </div>
@@ -1205,7 +1281,7 @@ export const WorkoutRoutineView: React.FC = () => {
             <button
               onClick={handleStartLiveSession}
               disabled={isStartingWorkout}
-              className="w-full py-3 px-4 rounded-xl bg-surface-container-lowest text-primary hover:bg-surface-container-low font-headline-sm text-headline-sm font-bold shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full min-h-12 py-3 px-4 rounded-xl bg-surface-container-lowest text-primary hover:bg-surface-container-low font-headline-sm text-headline-sm font-bold shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               type="button"
             >
               <span className="material-symbols-outlined text-xl">
@@ -1216,7 +1292,7 @@ export const WorkoutRoutineView: React.FC = () => {
           </div>
 
           {/* AI Progression & Deload Coach Card */}
-          <div className="bg-surface-container-lowest rounded-2xl p-space-lg shadow-xs border border-surface-container/60 flex flex-col gap-space-md">
+          <div className="bg-surface-container-lowest rounded-2xl p-3.5 sm:p-space-lg shadow-xs border border-surface-container/60 flex flex-col gap-3 sm:gap-space-md">
             <div className="flex items-start justify-between gap-2 pb-2 border-b border-surface-container/40">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
@@ -1374,56 +1450,104 @@ export const WorkoutRoutineView: React.FC = () => {
           </div>
 
           {/* Muscle Volume Breakdown (Derived Dynamically) */}
-          <div className="bg-surface-container-lowest rounded-2xl p-space-lg shadow-xs border border-surface-container/50 flex flex-col gap-space-md">
-            <div className="flex items-center justify-between pb-1 border-b border-surface-container/40">
-              <div className="flex flex-col">
-                <h3 className="font-headline-sm text-headline-sm text-on-surface font-bold">
-                  Volumen Semanal por Músculo
-                </h3>
-                <span className="font-label-sm text-label-sm text-on-surface-variant">
-                  Rango óptimo hipertrofia: 12-20 series/sem
-                </span>
+          <div className="bg-surface-container-lowest rounded-2xl p-3.5 sm:p-space-lg shadow-xs border border-surface-container/50 flex flex-col gap-3 sm:gap-space-md">
+            <div className="flex flex-col gap-2 pb-2 border-b border-surface-container/40">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-col">
+                  <h3 className="font-headline-sm text-headline-sm text-on-surface font-bold">
+                    Volumen Semanal por Subgrupo
+                  </h3>
+                  <span className="hidden sm:block font-label-sm text-label-sm text-on-surface-variant">
+                    Series efectivas planificadas por músculo específico
+                  </span>
+                </div>
+                <span className="material-symbols-outlined text-lg text-primary">bar_chart</span>
               </div>
-              <span className="material-symbols-outlined text-lg text-primary">bar_chart</span>
+
+              <div className="flex items-center gap-1 p-1 bg-surface-container-low rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setVolumeBreakdownMode('subgroup')}
+                  className={`flex-1 min-h-[38px] sm:min-h-[34px] px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                    volumeBreakdownMode === 'subgroup'
+                      ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  Subgrupos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVolumeBreakdownMode('macro')}
+                  className={`flex-1 min-h-[38px] sm:min-h-[34px] px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                    volumeBreakdownMode === 'macro'
+                      ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  Macro-grupos
+                </button>
+              </div>
             </div>
 
             <div className="flex flex-col gap-space-sm pt-space-xs">
-              {[
-                { name: 'Pectoral', current: muscleBreakdown.pecho, max: 20 },
-                { name: 'Espalda & Dorsales', current: muscleBreakdown.espalda, max: 20 },
-                { name: 'Cuádriceps', current: muscleBreakdown.cuadriceps, max: 20 },
-                { name: 'Isquios & Glúteos', current: muscleBreakdown.isquiosGluteos, max: 20 },
-                { name: 'Deltoides & Brazos', current: muscleBreakdown.hombrosBrazos, max: 20 },
-                { name: 'Core & Abdomen', current: muscleBreakdown.core, max: 15 },
-              ].map(m => {
-                const pct = Math.min(100, Math.round((m.current / m.max) * 100));
-                return (
-                  <div key={m.name} className="flex flex-col gap-1">
-                    <div className="flex items-center justify-between font-label-md text-label-md">
-                      <span className="font-medium text-on-surface text-xs">{m.name}</span>
-                      <span className="font-code-data text-code-data tabular-nums text-on-surface-variant text-xs">
-                        <strong className="text-primary font-semibold">{m.current}</strong> / {m.max} series
-                      </span>
+              {volumeBreakdownMode === 'subgroup' ? (
+                muscleBreakdown.bySubgroup.length === 0 ? (
+                  <p className="text-xs text-on-surface-variant py-2">
+                    Añade ejercicios a tu rutina para ver la distribución por subgrupo muscular.
+                  </p>
+                ) : (
+                  muscleBreakdown.bySubgroup.map(m => {
+                    const pct = Math.min(100, Math.round((m.current / m.max) * 100));
+                    return (
+                      <div key={m.key} className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between font-label-md text-label-md gap-2">
+                          <span className="font-medium text-on-surface text-xs truncate">{m.name}</span>
+                          <span className="font-code-data text-code-data tabular-nums text-on-surface-variant text-xs shrink-0">
+                            <strong className="text-primary font-semibold">{m.current}</strong> / {m.max} s
+                          </span>
+                        </div>
+                        <div className="w-full h-2 rounded-sm bg-surface-container-low overflow-hidden">
+                          <div
+                            className="h-full bg-primary transition-all duration-300"
+                            style={{ width: `${Math.max(4, pct)}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })
+                )
+              ) : (
+                muscleBreakdown.byMacro.map(m => {
+                  const pct = Math.min(100, Math.round((m.current / m.max) * 100));
+                  return (
+                    <div key={m.key} className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between font-label-md text-label-md gap-2">
+                        <span className="font-medium text-on-surface text-xs truncate">{m.name}</span>
+                        <span className="font-code-data text-code-data tabular-nums text-on-surface-variant text-xs shrink-0">
+                          <strong className="text-primary font-semibold">{m.current}</strong> / {m.max} s
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-sm bg-surface-container-low overflow-hidden">
+                        <div
+                          className="h-full bg-primary transition-all duration-300"
+                          style={{ width: `${m.current > 0 ? Math.max(4, pct) : 0}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="w-full h-2 rounded-full bg-surface-container-low overflow-hidden">
-                      <div
-                        className="h-full bg-primary rounded-full transition-all duration-300"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
 
-            <div className="p-2.5 rounded-xl bg-surface-container-low text-on-surface-variant font-label-sm text-label-sm flex items-center gap-2 border border-surface-container/40 text-xs">
+            <div className="p-2.5 rounded-xl bg-surface-container-low text-on-surface-variant font-label-sm text-label-sm flex items-center gap-2 border-0 sm:border border-surface-container/40 text-xs">
               <span className="material-symbols-outlined text-sm text-primary shrink-0">check_circle</span>
               <span>Cálculo matemático derivado en tiempo real de los ejercicios asignados.</span>
             </div>
           </div>
 
           {/* Overload Rules Card */}
-          <div className="bg-surface-container-lowest rounded-2xl p-space-lg shadow-xs border border-surface-container/50 flex flex-col gap-space-md">
+          <div className="bg-surface-container-lowest rounded-2xl p-3.5 sm:p-space-lg shadow-xs border border-surface-container/50 flex flex-col gap-3 sm:gap-space-md">
             <div className="flex items-center gap-space-xs pb-1 border-b border-surface-container/40">
               <span className="material-symbols-outlined text-primary text-xl">psychology</span>
               <h3 className="font-headline-sm text-headline-sm text-on-surface font-bold">
@@ -1431,7 +1555,7 @@ export const WorkoutRoutineView: React.FC = () => {
               </h3>
             </div>
             <div className="flex flex-col gap-space-sm text-on-surface-variant font-body-md text-body-md text-xs">
-              <div className="flex items-start gap-space-xs p-space-xs rounded-xl bg-surface-container-low border border-surface-container/40">
+              <div className="flex items-start gap-space-xs p-2.5 sm:p-space-xs rounded-xl bg-surface-container-low border-0 sm:border border-surface-container/40">
                 <span className="material-symbols-outlined text-base text-primary shrink-0 mt-0.5">add_circle</span>
                 <div className="flex flex-col">
                   <span className="font-semibold text-on-surface text-label-md">Criterio de Aumento (+1.25 a +2.5 kg):</span>
@@ -1439,7 +1563,7 @@ export const WorkoutRoutineView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex items-start gap-space-xs p-space-xs rounded-xl bg-surface-container-low border border-surface-container/40">
+              <div className="flex items-start gap-space-xs p-2.5 sm:p-space-xs rounded-xl bg-surface-container-low border-0 sm:border border-surface-container/40">
                 <span className="material-symbols-outlined text-base text-primary shrink-0 mt-0.5">published_with_changes</span>
                 <div className="flex flex-col">
                   <span className="font-semibold text-on-surface text-label-md">Autorregulación Diaria:</span>

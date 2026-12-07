@@ -7,15 +7,22 @@ import {
 import {
   EquipmentRequired,
   ExerciseItem,
+  MACRO_FILTER_META,
+  MACRO_FILTER_ORDER,
+  MACRO_REGION_META,
+  MACRO_REGION_ORDER,
+  MUSCLE_SUBGROUP_LABELS,
+  MUSCLE_SUBGROUP_META,
+  MuscleFilterCategory,
   MuscleGroup,
+  MuscleSubgroup,
   PlannedExerciseConfig,
   RoutineDay,
   WorkoutRoutine,
+  formatMuscleSubgroupLabel,
+  normalizeMuscleSubgroup,
 } from '../../types/workout';
-import {
-  MUSCLE_GROUP_LABELS,
-  resolvePlannedExerciseDisplay,
-} from '../../utils/workoutHistoryHelpers';
+import { resolvePlannedExerciseDisplay } from '../../utils/workoutHistoryHelpers';
 import { useApp } from '../../context/AppContext';
 import { athleteRepo, type AiGenerateRoutineInput } from '../../services/catalystClient';
 
@@ -47,21 +54,6 @@ const WEEKDAY_OPTIONS = [
   'Sábado',
   'Domingo',
   'Flexible',
-];
-
-const MUSCLE_FILTER_CHIPS: Array<{ id: MuscleGroup | 'todos'; label: string }> = [
-  { id: 'todos', label: 'Todos' },
-  { id: 'pecho', label: 'Pecho' },
-  { id: 'espalda', label: 'Espalda' },
-  { id: 'hombros', label: 'Hombros' },
-  { id: 'cuadriceps', label: 'Cuádriceps' },
-  { id: 'isquios', label: 'Isquios' },
-  { id: 'gluteos', label: 'Glúteos' },
-  { id: 'biceps', label: 'Bíceps' },
-  { id: 'triceps', label: 'Tríceps' },
-  { id: 'gemelos', label: 'Gemelos' },
-  { id: 'core', label: 'Core' },
-  { id: 'cuerpo_completo', label: 'Full Body' },
 ];
 
 const EQUIPMENT_OPTIONS: Array<{ value: EquipmentRequired; label: string }> = [
@@ -154,6 +146,7 @@ function resolveCatalogOrCreateCustomExercise(
   rawName: string,
   muscleGroup: MuscleGroup
 ): { exercise: ExerciseItem; createdCustom: boolean } {
+  const normalizedGroup = normalizeMuscleSubgroup(muscleGroup, rawName);
   const catalog = getAllExercises();
   const targetNorm = normalizeMatchText(rawName);
 
@@ -174,9 +167,10 @@ function resolveCatalogOrCreateCustomExercise(
 
   if (targetTokens.length > 0) {
     for (const candidate of catalog) {
+      const candSubgroup = normalizeMuscleSubgroup(candidate.muscleGroup, candidate.name);
       const candNorm = normalizeMatchText(candidate.name);
       if (candNorm.includes(targetNorm) || targetNorm.includes(candNorm)) {
-        const sameMuscleBoost = candidate.muscleGroup === muscleGroup ? 0.15 : 0;
+        const sameMuscleBoost = candSubgroup === normalizedGroup ? 0.15 : 0;
         const score = 0.85 + sameMuscleBoost;
         if (score > bestScore) {
           bestScore = score;
@@ -193,7 +187,7 @@ function resolveCatalogOrCreateCustomExercise(
       const overlapCount = targetTokens.filter(t => candTokens.includes(t)).length;
       const denominator = Math.max(targetTokens.length, candTokens.length);
       const jaccardish = overlapCount / denominator;
-      const score = candidate.muscleGroup === muscleGroup ? jaccardish + 0.12 : jaccardish;
+      const score = candSubgroup === normalizedGroup ? jaccardish + 0.12 : jaccardish;
       if (overlapCount >= 2 && jaccardish >= 0.6 && score > bestScore) {
         bestScore = score;
         bestMatch = candidate;
@@ -208,7 +202,7 @@ function resolveCatalogOrCreateCustomExercise(
   // 3. Create clean custom catalog item so it persists across sessions & live logs
   const created = createCustomCatalogExercise({
     name: rawName,
-    muscleGroup,
+    muscleGroup: normalizedGroup,
     equipment: inferEquipmentFromExerciseName(rawName),
   });
   return { exercise: created, createdCustom: true };
@@ -234,13 +228,14 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
   // Exercise picker drawer/panel inside selected day
   const [isPickerOpen, setIsPickerOpen] = useState<boolean>(false);
   const [exerciseSearch, setExerciseSearch] = useState<string>('');
-  const [muscleFilter, setMuscleFilter] = useState<MuscleGroup | 'todos'>('todos');
+  const [macroFilter, setMacroFilter] = useState<MuscleFilterCategory | 'todos'>('todos');
+  const [muscleFilter, setMuscleFilter] = useState<MuscleSubgroup | 'todos'>('todos');
   const [catalogRevision, setCatalogRevision] = useState<number>(0);
 
   // Custom exercise inline creator
   const [showCustomForm, setShowCustomForm] = useState<boolean>(false);
   const [customName, setCustomName] = useState<string>('');
-  const [customMuscle, setCustomMuscle] = useState<MuscleGroup>('pecho');
+  const [customMuscle, setCustomMuscle] = useState<MuscleSubgroup>('pectoral');
   const [customEquipment, setCustomEquipment] = useState<EquipmentRequired>('maquina');
 
   const { isDemoMode } = useApp();
@@ -268,6 +263,7 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
     setIsPickerOpen(false);
     setShowCustomForm(false);
     setExerciseSearch('');
+    setMacroFilter('todos');
     setMuscleFilter('todos');
     setCustomName('');
 
@@ -392,8 +388,34 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
 
   const filteredCatalog = useMemo(() => {
     void catalogRevision;
-    return searchExercises(exerciseSearch, muscleFilter);
-  }, [exerciseSearch, muscleFilter, catalogRevision]);
+    return searchExercises(exerciseSearch, muscleFilter, undefined, macroFilter);
+  }, [exerciseSearch, muscleFilter, macroFilter, catalogRevision]);
+
+  const availableSubgroupChips = useMemo(() => {
+    if (macroFilter === 'todos') {
+      return Object.values(MUSCLE_SUBGROUP_META);
+    }
+    return MACRO_FILTER_META[macroFilter].subgroups.map(id => MUSCLE_SUBGROUP_META[id]);
+  }, [macroFilter]);
+
+  const weeklySubgroupVolume = useMemo(() => {
+    const counts = new Map<MuscleSubgroup, number>();
+    days.forEach(day => {
+      if (day.isRestDay && day.exercises.length === 0) return;
+      day.exercises.forEach(cfg => {
+        const resolved = resolvePlannedExerciseDisplay(cfg);
+        const subgroup = normalizeMuscleSubgroup(resolved.muscleGroup, resolved.name);
+        counts.set(subgroup, (counts.get(subgroup) || 0) + (Number(cfg.sets) || 0));
+      });
+    });
+    return Array.from(counts.entries())
+      .map(([subgroup, sets]) => ({
+        subgroup,
+        label: MUSCLE_SUBGROUP_LABELS[subgroup],
+        sets,
+      }))
+      .sort((a, b) => b.sets - a.sets);
+  }, [days]);
 
   const activeDay = days[selectedDayIndex] || days[0];
 
@@ -982,6 +1004,35 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                   );
                 })}
               </div>
+
+              {/* Resumen semanal por subgrupo muscular */}
+              <div className="mt-1 pt-3 border-t border-surface-container flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
+                    Series semanales por subgrupo
+                  </span>
+                  <span className="text-[11px] font-semibold text-primary tabular-nums">
+                    {weeklySubgroupVolume.length} activos
+                  </span>
+                </div>
+                {weeklySubgroupVolume.length === 0 ? (
+                  <p className="text-[11px] text-on-surface-variant">
+                    Añade ejercicios para ver el reparto semanal de series por subgrupo.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-x-2.5 gap-y-1 text-[11px] text-on-surface leading-relaxed tabular-nums">
+                    {weeklySubgroupVolume.map((entry, idx) => (
+                      <span key={entry.subgroup} className="inline-flex items-center gap-1">
+                        <span className="text-on-surface-variant">{entry.label}:</span>
+                        <strong className="text-on-surface font-bold">{entry.sets} s</strong>
+                        {idx < weeklySubgroupVolume.length - 1 && (
+                          <span className="text-outline-variant ml-1" aria-hidden="true">·</span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
             </aside>
 
             {/* Right Column (8 cols): Active Day Details + Exercises */}
@@ -1114,17 +1165,21 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                           </div>
                           <div className="sm:col-span-4 flex flex-col gap-1">
                             <label className="text-[11px] font-semibold text-on-surface-variant">
-                              Grupo muscular principal
+                              Subgrupo muscular principal
                             </label>
                             <select
                               value={customMuscle}
-                              onChange={e => setCustomMuscle(e.target.value as MuscleGroup)}
+                              onChange={e => setCustomMuscle(e.target.value as MuscleSubgroup)}
                               className="px-3 py-2 rounded-lg bg-surface-container-low border border-surface-container text-sm text-on-surface focus:outline-hidden focus:border-primary"
                             >
-                              {Object.entries(MUSCLE_GROUP_LABELS).map(([key, label]) => (
-                                <option key={key} value={key}>
-                                  {label}
-                                </option>
+                              {MACRO_REGION_ORDER.map(regionId => (
+                                <optgroup key={regionId} label={MACRO_REGION_META[regionId].label}>
+                                  {MACRO_REGION_META[regionId].subgroups.map(subId => (
+                                    <option key={subId} value={subId}>
+                                      {MUSCLE_SUBGROUP_LABELS[subId]}
+                                    </option>
+                                  ))}
+                                </optgroup>
                               ))}
                             </select>
                           </div>
@@ -1164,22 +1219,75 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                       </div>
                     )}
 
-                    {/* Muscle Chips */}
-                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                      {MUSCLE_FILTER_CHIPS.map(chip => (
+                    {/* Filtro superior por Macro-grupo */}
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
                         <button
-                          key={chip.id}
                           type="button"
-                          onClick={() => setMuscleFilter(chip.id)}
-                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold shrink-0 transition-colors cursor-pointer ${
-                            muscleFilter === chip.id
+                          onClick={() => {
+                            setMacroFilter('todos');
+                            setMuscleFilter('todos');
+                          }}
+                          className={`min-h-[38px] sm:min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
+                            macroFilter === 'todos'
+                              ? 'bg-on-surface text-surface-container-lowest'
+                              : 'bg-surface-container-lowest text-on-surface-variant border border-surface-container hover:bg-surface-container'
+                          }`}
+                        >
+                          Todos
+                        </button>
+                        {MACRO_FILTER_ORDER.map(macroId => (
+                          <button
+                            key={macroId}
+                            type="button"
+                            onClick={() => {
+                              setMacroFilter(macroId);
+                              if (
+                                muscleFilter !== 'todos' &&
+                                !MACRO_FILTER_META[macroId].subgroups.includes(muscleFilter)
+                              ) {
+                                setMuscleFilter('todos');
+                              }
+                            }}
+                            className={`min-h-[38px] sm:min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
+                              macroFilter === macroId
+                                ? 'bg-on-surface text-surface-container-lowest'
+                                : 'bg-surface-container-lowest text-on-surface-variant border border-surface-container hover:bg-surface-container'
+                            }`}
+                          >
+                            {MACRO_FILTER_META[macroId].label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Filtro secundario por Subgrupo específico */}
+                      <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                        <button
+                          type="button"
+                          onClick={() => setMuscleFilter('todos')}
+                          className={`min-h-[36px] sm:min-h-[32px] px-2.5 py-1 rounded-md text-[11px] font-semibold shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
+                            muscleFilter === 'todos'
                               ? 'bg-primary text-on-primary'
                               : 'bg-surface-container-lowest text-on-surface-variant border border-surface-container hover:bg-surface-container'
                           }`}
                         >
-                          {chip.label}
+                          {macroFilter === 'todos' ? 'Todos los subgrupos' : `Todo ${MACRO_FILTER_META[macroFilter].label}`}
                         </button>
-                      ))}
+                        {availableSubgroupChips.map(sub => (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() => setMuscleFilter(sub.id)}
+                            className={`min-h-[36px] sm:min-h-[32px] px-2.5 py-1 rounded-md text-[11px] font-semibold shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
+                              muscleFilter === sub.id
+                                ? 'bg-primary text-on-primary'
+                                : 'bg-surface-container-lowest text-on-surface-variant border border-surface-container hover:bg-surface-container'
+                            }`}
+                          >
+                            {sub.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
                     {/* Catalog Results */}
@@ -1211,8 +1319,9 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                               <div className="text-xs font-bold text-on-surface truncate">
                                 {ex.name}
                               </div>
-                              <div className="text-[11px] text-on-surface-variant capitalize truncate">
-                                {MUSCLE_GROUP_LABELS[ex.muscleGroup] || ex.muscleGroup} • {ex.equipment.replace('_', ' ')}
+                              <div className="text-[11px] text-on-surface-variant truncate">
+                                {formatMuscleSubgroupLabel(ex.muscleGroup, ex.name)} •{' '}
+                                <span className="capitalize">{ex.equipment.replace('_', ' ')}</span>
                                 {ex.isCustom ? ' • Personalizado' : ''}
                               </div>
                             </div>
@@ -1270,9 +1379,9 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                                 <div className="font-headline-sm text-sm font-bold text-on-surface truncate">
                                   {resolved.name}
                                 </div>
-                                <div className="text-[11px] text-on-surface-variant capitalize">
-                                  {MUSCLE_GROUP_LABELS[resolved.muscleGroup] || resolved.muscleGroup} •{' '}
-                                  {resolved.equipment.replace('_', ' ')}
+                                <div className="text-[11px] text-on-surface-variant">
+                                  {formatMuscleSubgroupLabel(resolved.muscleGroup, resolved.name)} •{' '}
+                                  <span className="capitalize">{resolved.equipment.replace('_', ' ')}</span>
                                   {resolved.isCustom ? ' • Personalizado' : ''}
                                 </div>
                               </div>

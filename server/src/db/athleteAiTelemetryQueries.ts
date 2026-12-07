@@ -10,6 +10,18 @@
  */
 
 import { isDatabaseConfigured, query } from './neonPool.js';
+import {
+  MUSCLE_SUBGROUP_LABELS,
+  MUSCLE_SUBGROUP_ORDER,
+  normalizeMuscleSubgroup,
+} from '../domain/muscleSubgroups.js';
+
+export interface SubgroupVolumeTelemetryItem {
+  subgroup: string;
+  label: string;
+  sets: number;
+  avgWeeklySets: number;
+}
 
 export interface Athlete14DayTelemetry {
   windowStartDate: string; // YYYY-MM-DD
@@ -29,6 +41,7 @@ export interface Athlete14DayTelemetry {
     totalTonnageKg: number;
     avgSessionRpe: number | null;
     effectiveSetsByMuscle: Record<string, number>;
+    effectiveSetsBySubgroup: SubgroupVolumeTelemetryItem[];
     topExercises: Array<{ name: string; maxWeightKg: number; effectiveSets: number }>;
   };
   runningAndCardio: {
@@ -224,21 +237,34 @@ export function summarize14DayTelemetryFromEntities(
     totalTonnageKg += weight * reps;
 
     const exId = typeof s.exerciseId === 'string' ? s.exerciseId : '';
+    const exName =
+      (typeof s.exerciseName === 'string' && s.exerciseName.trim()) || 'Ejercicio';
     const rawMg =
       (typeof s.muscleGroup === 'string' && s.muscleGroup.trim()) ||
       (exId ? workoutIdToMuscleFallback.get(exId) : undefined) ||
-      'general';
-    const mgKey = rawMg.toLowerCase();
+      '';
+    const mgKey = normalizeMuscleSubgroup(rawMg, exName);
     effectiveSetsByMuscle[mgKey] = (effectiveSetsByMuscle[mgKey] ?? 0) + 1;
 
-    const exName =
-      (typeof s.exerciseName === 'string' && s.exerciseName.trim()) || 'Ejercicio';
     const key = exName.toLowerCase();
     const prev = exerciseStats.get(key) ?? { name: exName, maxWeightKg: 0, effectiveSets: 0 };
     prev.effectiveSets += 1;
     if (weight > prev.maxWeightKg) prev.maxWeightKg = weight;
     exerciseStats.set(key, prev);
   }
+
+  const effectiveSetsBySubgroup: SubgroupVolumeTelemetryItem[] = MUSCLE_SUBGROUP_ORDER
+    .map(subgroup => {
+      const sets = effectiveSetsByMuscle[subgroup] ?? 0;
+      return {
+        subgroup,
+        label: MUSCLE_SUBGROUP_LABELS[subgroup],
+        sets,
+        avgWeeklySets: Math.round((sets / 2) * 10) / 10,
+      };
+    })
+    .filter(item => item.sets > 0)
+    .sort((a, b) => b.sets - a.sets);
 
   const topExercises = [...exerciseStats.values()]
     .sort((a, b) => b.effectiveSets - a.effectiveSets || b.maxWeightKg - a.maxWeightKg)
@@ -382,6 +408,7 @@ export function summarize14DayTelemetryFromEntities(
       totalTonnageKg: Math.round(totalTonnageKg),
       avgSessionRpe,
       effectiveSetsByMuscle,
+      effectiveSetsBySubgroup,
       topExercises,
     },
     runningAndCardio: {
@@ -491,6 +518,7 @@ export interface Athlete28DayRoutineCoachContext {
       repRange: string;
       targetRir: number | null;
     }>;
+    plannedWeeklySetsBySubgroup: Record<string, number>;
   } | null;
   strength28d: {
     completedWorkouts: number;
@@ -521,6 +549,7 @@ export interface Athlete28DayRoutineCoachContext {
       latestAvgRir: number | null;
     }>;
     effectiveSetsByMuscle: Record<string, number>;
+    effectiveSetsBySubgroup28d: SubgroupVolumeTelemetryItem[];
   };
   runningAndCardio28d: {
     totalSessions: number;
@@ -646,6 +675,7 @@ export function summarize28DayRoutineCoachContextFromEntities(
     }> = [];
 
     let totalPlannedWeeklySets = 0;
+    const plannedWeeklySetsBySubgroup: Record<string, number> = {};
 
     for (const d of rawDays) {
       if (!d || typeof d !== 'object') continue;
@@ -672,8 +702,9 @@ export function summarize28DayRoutineCoachContextFromEntities(
           (typeof exObj.exerciseName === 'string' && exObj.exerciseName.trim()) ||
           (typeof exObj.exerciseId === 'string' && exObj.exerciseId.trim()) ||
           'Ejercicio';
-        const mg =
-          (typeof exObj.muscleGroup === 'string' && exObj.muscleGroup.trim()) || 'general';
+        const rawMg = typeof exObj.muscleGroup === 'string' ? exObj.muscleGroup.trim() : '';
+        const mg = normalizeMuscleSubgroup(rawMg, exName);
+        plannedWeeklySetsBySubgroup[mg] = (plannedWeeklySetsBySubgroup[mg] ?? 0) + sets;
 
         if (plannedExercises.length < 36) {
           plannedExercises.push({
@@ -702,6 +733,7 @@ export function summarize28DayRoutineCoachContextFromEntities(
       totalPlannedWeeklySets,
       daysSummary,
       plannedExercises,
+      plannedWeeklySetsBySubgroup,
     };
   }
 
@@ -797,17 +829,17 @@ export function summarize28DayRoutineCoachContextFromEntities(
     }
 
     const exId = typeof sp.exerciseId === 'string' ? sp.exerciseId : '';
-    const mg = (
-      (typeof sp.muscleGroup === 'string' && sp.muscleGroup.trim()) ||
-      (exId ? exerciseIdToMuscle.get(exId) : undefined) ||
-      'general'
-    ).toLowerCase();
-    effectiveSetsByMuscle[mg] = (effectiveSetsByMuscle[mg] ?? 0) + 1;
-
     const exName =
       (typeof sp.exerciseName === 'string' && sp.exerciseName.trim()) ||
       exId ||
       'Ejercicio';
+    const rawMg =
+      (typeof sp.muscleGroup === 'string' && sp.muscleGroup.trim()) ||
+      (exId ? exerciseIdToMuscle.get(exId) : undefined) ||
+      '';
+    const mg = normalizeMuscleSubgroup(rawMg, exName);
+    effectiveSetsByMuscle[mg] = (effectiveSetsByMuscle[mg] ?? 0) + 1;
+
     const exKey = exName.toLowerCase();
     let exEntry = perExerciseHistory.get(exKey);
     if (!exEntry) {
@@ -927,6 +959,18 @@ export function summarize28DayRoutineCoachContextFromEntities(
     minutes: Math.round(weeklyCardioMinutes[idx]),
   }));
 
+  const effectiveSetsBySubgroup28d: SubgroupVolumeTelemetryItem[] = MUSCLE_SUBGROUP_ORDER.map(
+    subgroup => {
+      const sets = effectiveSetsByMuscle[subgroup] ?? 0;
+      return {
+        subgroup,
+        label: MUSCLE_SUBGROUP_LABELS[subgroup],
+        sets,
+        avgWeeklySets: Math.round((sets / 4) * 10) / 10,
+      };
+    }
+  ).sort((a, b) => b.sets - a.sets);
+
   return {
     windowStartDate,
     windowEndDate,
@@ -944,6 +988,7 @@ export function summarize28DayRoutineCoachContextFromEntities(
       weeklyBreakdown,
       exerciseLoadProgression,
       effectiveSetsByMuscle,
+      effectiveSetsBySubgroup28d,
     },
     runningAndCardio28d: {
       totalSessions: cardioIn28d.length,

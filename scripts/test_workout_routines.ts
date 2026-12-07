@@ -44,12 +44,25 @@ EXERCISE_CATALOG.forEach(ex => {
 });
 
 const requiredMuscles: MuscleGroup[] = [
-  'pecho', 'espalda', 'hombros', 'biceps', 'triceps', 
-  'cuadriceps', 'isquios', 'gluteos', 'gemelos', 'core', 'cuerpo_completo'
+  'cuadriceps',
+  'isquiosurales',
+  'gluteos',
+  'pantorrillas',
+  'aductores_abductores',
+  'pectoral',
+  'deltoide_anterior',
+  'deltoide_lateral',
+  'triceps',
+  'dorsal_ancho',
+  'espalda_alta_trapecio',
+  'deltoide_posterior',
+  'biceps',
+  'antebrazos',
+  'core_abdomen',
 ];
 requiredMuscles.forEach(muscle => {
   const count = getExercisesByMuscleGroup(muscle).length;
-  assert(count > 0, `Grupo muscular "${muscle}" cubierto en el catálogo (${count} ejercicios)`);
+  assert(count > 0, `Subgrupo muscular "${muscle}" cubierto en el catálogo (${count} ejercicios)`);
 });
 
 // -----------------------------------------------------------------------------
@@ -59,8 +72,11 @@ console.log('\n[TEST 2] Búsqueda y Filtros del Catálogo:');
 const benchSearch = searchExercises('banca');
 assert(benchSearch.some(ex => ex.id === 'barbell_bench_press'), 'Búsqueda por texto "banca" localiza Press de Banca');
 
-const chestOnly = searchExercises('', 'pecho');
-assert(chestOnly.every(ex => ex.muscleGroup === 'pecho'), 'Filtro por grupo "pecho" retorna exclusivamente ejercicios pectorales');
+const chestOnly = searchExercises('', 'pectoral');
+assert(chestOnly.every(ex => ex.muscleGroup === 'pectoral'), 'Filtro por subgrupo "pectoral" retorna exclusivamente ejercicios pectorales');
+
+const legacyChestFilter = searchExercises('', 'pecho');
+assert(legacyChestFilter.length === chestOnly.length && legacyChestFilter.length > 0, 'Filtro retrocompatible "pecho" resuelve a ejercicios pectorales');
 
 const barbellOnly = EXERCISE_CATALOG.filter(ex => ex.equipment === 'barra');
 assert(barbellOnly.length >= 5, `Ejercicios con barra disponibles: ${barbellOnly.length}`);
