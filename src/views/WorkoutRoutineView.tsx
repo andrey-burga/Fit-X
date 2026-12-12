@@ -32,6 +32,11 @@ import {
   ExerciseRecommendation,
   DeloadProposal,
 } from '../services/workoutAutoregulationService';
+import {
+  computeExerciseNextTarget,
+  computeWeeklySubgroupSetsMap,
+  ProgressionRecommendation,
+} from '../services/progressionEngine';
 import { athleteRepo, type AiRoutineCoachResult } from '../services/catalystClient';
 
 export const WorkoutRoutineView: React.FC = () => {
@@ -88,6 +93,7 @@ export const WorkoutRoutineView: React.FC = () => {
   const [isAnalyzingRoutineCoach, setIsAnalyzingRoutineCoach] = useState(false);
   const [aiRoutineCoachError, setAiRoutineCoachError] = useState<string | null>(null);
   const [isCloningAiDeload, setIsCloningAiDeload] = useState(false);
+  const [expandedProgressionId, setExpandedProgressionId] = useState<string | null>(null);
 
   // Fallback to first day if current day is not in active routine
   const currentDay = useMemo<RoutineDay | null>(() => {
@@ -164,6 +170,40 @@ export const WorkoutRoutineView: React.FC = () => {
     recs.forEach(r => map.set(r.configId, r));
     return map;
   }, [currentDay, executedWorkoutsHistory, workoutHistory]);
+
+  // Deterministic progression targets (0 AI tokens)
+  const weeklySubgroupSets = useMemo(() => {
+    const realized = computeWeeklySubgroupSetsMap(executedWorkoutsHistory);
+    muscleBreakdown.bySubgroup.forEach(item => {
+      realized[item.key] = Math.max(realized[item.key] || 0, item.current);
+    });
+    return realized;
+  }, [executedWorkoutsHistory, muscleBreakdown.bySubgroup]);
+
+  const dayProgressionMap = useMemo(() => {
+    const map = new Map<string, ProgressionRecommendation>();
+    if (!currentDay) return map;
+    currentDay.exercises.forEach(cfg => {
+      const resolved = resolvePlannedExerciseDisplay(cfg);
+      const subgroupSets = weeklySubgroupSets[resolved.muscleGroup] || 0;
+      map.set(
+        cfg.id,
+        computeExerciseNextTarget(
+          {
+            ...cfg,
+            exerciseName: resolved.name,
+            muscleGroup: resolved.muscleGroup,
+            equipment: resolved.equipment,
+            movementPattern: resolved.movementPattern,
+            trackingMode: resolved.trackingMode,
+          },
+          { executedWorkouts: executedWorkoutsHistory, workoutHistory },
+          subgroupSets
+        )
+      );
+    });
+    return map;
+  }, [currentDay, executedWorkoutsHistory, workoutHistory, weeklySubgroupSets]);
 
   // Overall plateau count across the entire active routine
   const plateauCountInActiveRoutine = useMemo(() => {
@@ -1090,6 +1130,72 @@ export const WorkoutRoutineView: React.FC = () => {
                                 </span>
                               )}
                             </p>
+                            {(() => {
+                              const prog = dayProgressionMap.get(cfg.id);
+                              if (!prog) return null;
+                              const isExpanded = expandedProgressionId === cfg.id;
+                              const pillColor =
+                                prog.actionType === 'increase_weight'
+                                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                                  : prog.actionType === 'increase_reps'
+                                    ? 'bg-primary/10 text-primary border-primary/25'
+                                    : prog.actionType === 'reduce_fatigue'
+                                      ? 'bg-amber-500/12 text-amber-800 dark:text-amber-300 border-amber-500/30'
+                                      : prog.actionType === 'consolidate'
+                                        ? 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/25'
+                                        : 'bg-surface-container text-on-surface-variant border-surface-container-high';
+                              const targetSummary =
+                                prog.suggestedWeightKg !== null && prog.suggestedWeightKg > 0
+                                  ? `${prog.suggestedWeightKg} kg × ${prog.suggestedReps} reps`
+                                  : `${prog.suggestedReps} reps (RIR 2-3)`;
+                              const actionSuffix =
+                                prog.actionType === 'increase_reps'
+                                  ? ` · ${prog.badgeLabel}`
+                                  : prog.actionType === 'increase_weight' && prog.incrementKg
+                                    ? ` · +${prog.incrementKg} kg`
+                                    : prog.actionType === 'reduce_fatigue'
+                                      ? ` · ${prog.suggestedSets} series`
+                                      : prog.actionType === 'consolidate'
+                                        ? ' · Consolidar'
+                                        : ' · Base';
+
+                              return (
+                                <div className="mt-1.5 flex flex-col items-start gap-1">
+                                  <button
+                                    type="button"
+                                    title={prog.rationale}
+                                    onClick={() =>
+                                      setExpandedProgressionId(curr => (curr === cfg.id ? null : cfg.id))
+                                    }
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold font-code-data tabular-nums transition-colors cursor-pointer ${pillColor}`}
+                                  >
+                                    <span className="material-symbols-outlined text-[14px]">
+                                      {prog.actionType === 'increase_weight'
+                                        ? 'arrow_upward'
+                                        : prog.actionType === 'increase_reps'
+                                          ? 'trending_up'
+                                          : prog.actionType === 'reduce_fatigue'
+                                            ? 'battery_alert'
+                                            : prog.actionType === 'consolidate'
+                                              ? 'balance'
+                                              : 'flag'}
+                                    </span>
+                                    <span>
+                                      Meta hoy: {targetSummary}
+                                      {actionSuffix}
+                                    </span>
+                                    <span className="material-symbols-outlined text-[13px] opacity-75">
+                                      {isExpanded ? 'expand_less' : 'info'}
+                                    </span>
+                                  </button>
+                                  {isExpanded && (
+                                    <div className="text-xs text-on-surface-variant bg-surface-container-low/90 border border-surface-container rounded-xl px-3 py-2 max-w-xl leading-relaxed">
+                                      {prog.rationale}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </div>
                         </div>
 

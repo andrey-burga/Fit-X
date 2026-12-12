@@ -1087,7 +1087,7 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                         onChange={e => updateDayAt(selectedDayIndex, { isRestDay: e.target.checked })}
                         className="w-4 h-4 accent-primary rounded"
                       />
-                      <span>Día de descanso (Rest Day)</span>
+                      <span>Día de descanso</span>
                     </label>
                   </div>
 

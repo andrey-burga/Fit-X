@@ -1,7 +1,13 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { MobileActionMenu } from '../components/common/MobileActionMenu';
-import { WorkoutSetType, LiveExerciseSession, ExecutedWorkout, formatMuscleSubgroupLabel } from '../types/workout';
+import {
+  WorkoutSetType,
+  LiveExerciseSession,
+  ExecutedWorkout,
+  formatMuscleSubgroupLabel,
+  normalizeMuscleSubgroup,
+} from '../types/workout';
 import { calculateEpley1RM } from '../utils/workoutCalculations';
 import { computeSessionElapsedSeconds } from '../utils/liveTimerUtils';
 import {
@@ -17,6 +23,10 @@ import {
   getLastExerciseSetsByNumber,
   resolvePlannedExerciseDisplay,
 } from '../utils/workoutHistoryHelpers';
+import {
+  computeExerciseNextTarget,
+  computeWeeklySubgroupSetsMap,
+} from '../services/progressionEngine';
 
 import { useWakeLock } from '../hooks/useWakeLock';
 import { triggerHaptic } from '../utils/haptics';
@@ -30,6 +40,7 @@ export const WorkoutLogView: React.FC = () => {
     workoutHistory,
     commitLiveSet,
     addExtraLiveSet,
+    applyLiveExerciseTarget,
     finishLiveWorkout,
     abandonLiveWorkout,
     hasRecoveredLiveSession,
@@ -69,6 +80,7 @@ export const WorkoutLogView: React.FC = () => {
   const [finishError, setFinishError] = useState<string | null>(null);
   const [isSyncingOffline, setIsSyncingOffline] = useState(false);
   const [copiedSetId, setCopiedSetId] = useState<string | null>(null);
+  const [appliedTargetKey, setAppliedTargetKey] = useState<string | null>(null);
 
   // Elapsed Session Timer (derived from absolute timestamps)
   const [sessionSeconds, setSessionSeconds] = useState<number>(() =>
@@ -182,6 +194,34 @@ export const WorkoutLogView: React.FC = () => {
     if (!nextIncompleteSet || !liveLastSetsSummary) return undefined;
     return liveLastSetsSummary.setsByNumber[nextIncompleteSet.setNumber];
   }, [nextIncompleteSet, liveLastSetsSummary]);
+
+  const weeklySubgroupSets = useMemo(
+    () => computeWeeklySubgroupSetsMap(executedWorkoutsHistory),
+    [executedWorkoutsHistory]
+  );
+
+  const currentExerciseProgression = useMemo(() => {
+    if (!currentExercise) return null;
+    const subgroup = normalizeMuscleSubgroup(
+      currentExercise.muscleGroup,
+      currentExercise.exerciseName
+    );
+    return computeExerciseNextTarget(
+      currentExercise,
+      {
+        executedWorkouts: executedWorkoutsHistory,
+        workoutHistory,
+        excludeWorkoutId: activeLiveWorkout?.id,
+      },
+      weeklySubgroupSets[subgroup] || 0
+    );
+  }, [
+    currentExercise,
+    executedWorkoutsHistory,
+    workoutHistory,
+    activeLiveWorkout?.id,
+    weeklySubgroupSets,
+  ]);
 
   // Sync working inputs with next incomplete set target values when switching exercises or completing a set
   useEffect(() => {
@@ -310,6 +350,28 @@ export const WorkoutLogView: React.FC = () => {
     window.setTimeout(() => {
       setCopiedSetId(curr => (curr === setId ? null : curr));
     }, 1400);
+  };
+
+  const handleApplySuggestedTarget = () => {
+    if (!currentExercise || !currentExerciseProgression) return;
+    applyLiveExerciseTarget(
+      selectedExerciseIndex,
+      currentExerciseProgression.suggestedWeightKg,
+      currentExerciseProgression.suggestedReps,
+      currentExerciseProgression.actionType === 'reduce_fatigue'
+        ? currentExerciseProgression.suggestedSets
+        : undefined
+    );
+    if (currentExerciseProgression.suggestedWeightKg !== null) {
+      updateWeightValue(currentExerciseProgression.suggestedWeightKg);
+    }
+    updateRepsValue(currentExerciseProgression.suggestedReps);
+    triggerHaptic('light');
+    const key = currentExercise.configId || currentExercise.exerciseId;
+    setAppliedTargetKey(key);
+    window.setTimeout(() => {
+      setAppliedTargetKey(curr => (curr === key ? null : curr));
+    }, 1600);
   };
 
   // Handle set commitment
@@ -1574,18 +1636,26 @@ export const WorkoutLogView: React.FC = () => {
                       </div>
                     </div>
 
-                    {nextIncompleteSet && nextIncompleteSet.weightKg > 0 && (
-                      <div className="bg-primary/5 p-space-sm rounded-xl flex items-center gap-2 border border-primary/20">
+                    {currentExerciseProgression && (
+                      <div
+                        title={currentExerciseProgression.rationale}
+                        className="bg-primary/5 p-space-sm rounded-xl flex items-center gap-2 border border-primary/20"
+                      >
                         <span className="material-symbols-outlined text-primary text-lg">psychology</span>
                         <div className="flex flex-col">
-                          <span className="font-label-sm text-label-sm text-primary font-semibold">Objetivo de Hoy:</span>
+                          <span className="font-label-sm text-label-sm text-primary font-semibold">
+                            Meta de Hoy ({currentExerciseProgression.badgeLabel}):
+                          </span>
                           <span className="font-label-md text-label-md text-on-surface font-bold font-code-data tracking-tight tabular-nums">
-                            {nextIncompleteSet.weightKg} kg × {nextIncompleteSet.targetRepsMin || 8}
-                            {nextIncompleteSet.targetRepsMax && nextIncompleteSet.targetRepsMax !== nextIncompleteSet.targetRepsMin
-                              ? `-${nextIncompleteSet.targetRepsMax}`
-                              : ''}{' '}
-                            {currentExercise.trackingMode === 'distance_time' ? 'seg' : 'reps'} · RIR{' '}
-                            {nextIncompleteSet.targetRir ?? 2}
+                            {currentExerciseProgression.suggestedWeightKg !== null &&
+                            currentExerciseProgression.suggestedWeightKg > 0
+                              ? `${currentExerciseProgression.suggestedWeightKg} kg × `
+                              : ''}
+                            {currentExerciseProgression.suggestedReps}{' '}
+                            {currentExercise.trackingMode === 'distance_time' ? 'seg' : 'reps'}
+                            {currentExerciseProgression.actionType === 'reduce_fatigue'
+                              ? ` · ${currentExerciseProgression.suggestedSets} series`
+                              : ''}
                           </span>
                         </div>
                       </div>
@@ -1703,32 +1773,76 @@ export const WorkoutLogView: React.FC = () => {
                               )}
                             </div>
 
-                            {prevSet ? (
-                              <button
-                                type="button"
-                                onClick={() => handleCopyPreviousSet(prevSet, set.id)}
-                                title="Copiar peso y repeticiones de tu última sesión"
-                                className={`min-h-10 sm:min-h-8 px-2.5 py-1 rounded-lg border text-xs font-code-data font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer tabular-nums shrink-0 ${
-                                  isCopied
-                                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-400'
-                                    : 'bg-surface-container-lowest hover:bg-surface-container border-surface-container text-on-surface'
-                                }`}
-                              >
-                                <span className="material-symbols-outlined text-[15px] text-primary">
-                                  {isCopied ? 'check' : 'content_copy'}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {prevSet ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyPreviousSet(prevSet, set.id)}
+                                  title="Copiar peso y repeticiones de tu última sesión"
+                                  className={`min-h-10 sm:min-h-8 px-2.5 py-1 rounded-lg border text-xs font-code-data font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer tabular-nums shrink-0 ${
+                                    isCopied
+                                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-400'
+                                      : 'bg-surface-container-lowest hover:bg-surface-container border-surface-container text-on-surface'
+                                  }`}
+                                >
+                                  <span className="material-symbols-outlined text-[15px] text-primary">
+                                    {isCopied ? 'check' : 'content_copy'}
+                                  </span>
+                                  <span>
+                                    {isCopied
+                                      ? 'Copiado'
+                                      : `Ant: ${prevSet.weightKg} kg × ${prevSet.reps}`}
+                                  </span>
+                                </button>
+                              ) : (
+                                <span className="px-2 py-1 rounded-lg bg-surface-container/60 text-secondary text-xs font-code-data shrink-0">
+                                  Ant: —
                                 </span>
-                                <span>
-                                  {isCopied
-                                    ? 'Copiado'
-                                    : `Ant: ${prevSet.weightKg} kg × ${prevSet.reps}`}
-                                </span>
-                              </button>
-                            ) : (
-                              <span className="px-2 py-1 rounded-lg bg-surface-container/60 text-secondary text-xs font-code-data shrink-0">
-                                Ant: —
-                              </span>
-                            )}
+                              )}
+
+                              {currentExerciseProgression && (
+                                <button
+                                  type="button"
+                                  onClick={handleApplySuggestedTarget}
+                                  title={currentExerciseProgression.rationale}
+                                  className={`min-h-10 sm:min-h-8 px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer tabular-nums shrink-0 ${
+                                    appliedTargetKey === (currentExercise.configId || currentExercise.exerciseId)
+                                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-400'
+                                      : 'bg-primary/10 hover:bg-primary/18 border-primary/30 text-primary'
+                                  }`}
+                                >
+                                  <span className="material-symbols-outlined text-[15px]">
+                                    {appliedTargetKey === (currentExercise.configId || currentExercise.exerciseId)
+                                      ? 'check_circle'
+                                      : 'auto_fix_high'}
+                                  </span>
+                                  <span>
+                                    {appliedTargetKey === (currentExercise.configId || currentExercise.exerciseId)
+                                      ? 'Meta aplicada'
+                                      : 'Aplicar meta sugerida'}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
                           </div>
+
+                          {currentExerciseProgression && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-primary/6 border border-primary/20 text-xs">
+                              <span className="font-semibold text-primary font-code-data tabular-nums">
+                                Meta hoy:{' '}
+                                {currentExerciseProgression.suggestedWeightKg !== null &&
+                                currentExerciseProgression.suggestedWeightKg > 0
+                                  ? `${currentExerciseProgression.suggestedWeightKg} kg × `
+                                  : ''}
+                                {currentExerciseProgression.suggestedReps}{' '}
+                                {currentExercise.trackingMode === 'distance_time' ? 'seg' : 'reps'} ·{' '}
+                                {currentExerciseProgression.badgeLabel}
+                              </span>
+                              <span className="text-[11px] text-secondary leading-snug">
+                                {currentExerciseProgression.rationale}
+                              </span>
+                            </div>
+                          )}
 
                           {/* Set Type Switcher (Effective vs Warm-up vs Drop set) */}
                           <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pb-0.5">

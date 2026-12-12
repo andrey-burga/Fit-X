@@ -295,6 +295,7 @@ interface AppContextType {
     waterLiters: number;
     mealCount?: number;
     fastingDeclared?: boolean;
+    dayType?: NutritionDayType;
     notes?: string;
   };
   hasBiometricsConfigured: boolean;
@@ -360,6 +361,7 @@ interface AppContextType {
   startQuickLiveWorkout: (name?: string) => Promise<string>;
   commitLiveSet: (exerciseIndex: number, weightKg: number, reps: number, rir: number, setType: WorkoutSetType) => Promise<void>;
   addExtraLiveSet: (exerciseIndex: number, type?: WorkoutSetType) => void;
+  applyLiveExerciseTarget: (exerciseIndex: number, weightKg: number | null, reps: number, suggestedSets?: number) => void;
   finishLiveWorkout: (
     notes?: string,
     sessionRpe?: number,
@@ -3759,6 +3761,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       waterLiters: currentDailyEntry?.waterLiters ?? 0,
       mealCount: dayLogs.length,
       fastingDeclared: Boolean(currentDailyEntry?.fastingDeclared),
+      dayType: currentDailyEntry?.dayType ?? 'base',
       notes: currentDailyEntry?.notes ?? '',
     };
   }, [isDemoMode, selectedDate, selectedDaySummary, mealLogs, dailyLogsByDate]);
@@ -5624,8 +5627,71 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
 
     setActiveLiveWorkout(updatedWorkout);
-    localStorage.setItem('vigor_active_live_session', JSON.stringify(updatedWorkout));
+    localStorage.setItem(LIVE_SESSION_STORAGE_KEY, JSON.stringify(updatedWorkout));
     showToast(`Serie extra (${type === 'dropset' ? 'Drop set' : 'Back-off'}) añadida`, 'info');
+  };
+
+  const applyLiveExerciseTarget = (
+    exerciseIndex: number,
+    weightKg: number | null,
+    reps: number,
+    suggestedSets?: number
+  ) => {
+    if (!activeLiveWorkout) return;
+    const targetEx = activeLiveWorkout.exercisesSnapshot[exerciseIndex];
+    if (!targetEx) return;
+
+    const safeReps = sanitizeNumber(reps, 1, { min: 1, max: 1000, integer: true });
+    const safeWeight =
+      weightKg !== null && Number.isFinite(weightKg)
+        ? sanitizeNumber(weightKg, 0, { min: 0, max: 1000, roundTo: 2 })
+        : null;
+
+    const completedSets = targetEx.sets.filter(s => s.completed);
+    let pendingSets = targetEx.sets.filter(s => !s.completed);
+
+    if (pendingSets.length === 0) {
+      showToast('Todas las series de este ejercicio ya fueron registradas', 'info');
+      return;
+    }
+
+    if (typeof suggestedSets === 'number' && suggestedSets >= 1) {
+      const desiredPendingCount = Math.max(1, suggestedSets - completedSets.length);
+      if (pendingSets.length > desiredPendingCount) {
+        pendingSets = pendingSets.slice(0, desiredPendingCount);
+      }
+    }
+
+    const updatedPending = pendingSets.map(s => ({
+      ...s,
+      weightKg: safeWeight !== null ? safeWeight : s.weightKg,
+      reps: safeReps,
+      targetRepsMin: safeReps,
+      targetRepsMax: Math.max(safeReps, s.targetRepsMax ?? safeReps),
+    }));
+
+    const mergedSets = [...completedSets, ...updatedPending].map((s, idx) => ({
+      ...s,
+      setNumber: idx + 1,
+    }));
+
+    const updatedExercises = activeLiveWorkout.exercisesSnapshot.map((ex, idx) =>
+      idx === exerciseIndex ? { ...ex, sets: mergedSets } : ex
+    );
+
+    const updatedWorkout: ExecutedWorkout = {
+      ...activeLiveWorkout,
+      exercisesSnapshot: updatedExercises,
+    };
+
+    setActiveLiveWorkout(updatedWorkout);
+    localStorage.setItem(LIVE_SESSION_STORAGE_KEY, JSON.stringify(updatedWorkout));
+    showToast(
+      safeWeight !== null
+        ? `Meta sugerida aplicada: ${safeWeight} kg × ${safeReps} reps`
+        : `Meta sugerida aplicada: ${safeReps} reps`,
+      'success'
+    );
   };
 
   const formatCloudWorkoutError = (err: unknown): { detail: string; statusCode?: number } => {
@@ -6330,6 +6396,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         startQuickLiveWorkout,
         commitLiveSet,
         addExtraLiveSet,
+        applyLiveExerciseTarget,
         finishLiveWorkout,
         saveCompletedWorkoutOffline,
         abandonLiveWorkout,

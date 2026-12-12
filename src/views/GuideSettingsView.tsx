@@ -420,16 +420,16 @@ export const GuideSettingsView: React.FC = () => {
   const sexFormulaSuffix = sex === 'female' ? '− 161' : '+ 5';
 
   return (
-    <div className="p-4 sm:p-gutter-desktop max-w-[1200px] mx-auto w-full flex flex-col gap-space-lg animate-in fade-in duration-150 pb-20">
+    <div className="p-3.5 sm:p-gutter-desktop max-w-[1200px] mx-auto w-full flex flex-col gap-3.5 sm:gap-space-lg overflow-x-hidden animate-in fade-in duration-150 pb-20">
       {/* Page Header */}
       <header className="flex flex-col gap-1 max-w-3xl">
-        <p className="font-label-sm text-label-sm uppercase tracking-wider text-primary font-semibold">
+        <p className="hidden sm:block font-label-sm text-label-sm uppercase tracking-wider text-primary font-semibold">
           Nutrición
         </p>
         <h1 className="font-headline-lg text-headline-lg text-on-surface font-semibold tracking-tight text-balance">
           Guía y Ajustes del Protocolo Nutricional
         </h1>
-        <p className="font-body-md text-body-md text-on-surface-variant">
+        <p className="hidden sm:block font-body-md text-body-md text-on-surface-variant">
           Calcula y ajusta tus calorías objetivo y reparto de macronutrientes (g y g/kg) a partir de los datos biométricos registrados en tu Perfil del Atleta.
         </p>
       </header>

@@ -5,9 +5,12 @@
 
 import React, { useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
+import { ThemeProvider } from './context/ThemeContext';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
+import { MobileSectionSwitcher } from './components/layout/MobileSectionSwitcher';
+import { MobileMoreSheet } from './components/layout/MobileMoreSheet';
 import { ProtectedRoute } from './components/layout/ProtectedRoute';
 import { LegalLinksFooter } from './components/layout/LegalLinksFooter';
 import { isLegalPath } from './types';
@@ -45,17 +48,15 @@ const AppContent: React.FC = () => {
   const { currentPath, authStatus, isAuthenticated, currentUser, currentUserRole } = useApp();
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
-  // Public route for invitation acceptance
   if (currentPath === 'aceptar-invitacion') {
     return (
-      <div className="min-h-screen bg-surface text-on-surface antialiased font-body-md selection:bg-primary-fixed selection:text-on-primary-fixed">
+      <div className="min-h-screen bg-background text-on-surface antialiased font-body-md selection:bg-primary-fixed selection:text-on-primary-fixed">
         <AcceptInvitationView />
         <ToastNotification />
       </div>
     );
   }
 
-  // 1. Fatal Auth Error or Failed Logout Lockdown: ProtectedRoute displays lockdown error UI
   if (authStatus === 'error') {
     return (
       <ProtectedRoute>
@@ -68,7 +69,6 @@ const AppContent: React.FC = () => {
     typeof window !== 'undefined' &&
     window.location.pathname.replace(/\/+$/, '') === '/auth/callback';
 
-  // 2. Initializing state on /auth/callback or protected routes: ProtectedRoute displays the secure branded loader
   if (
     authStatus === 'initializing' &&
     (isAuthCallbackPathname ||
@@ -81,7 +81,6 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 3. Public Legal Pages (/legal, /privacidad, /terminos, /cookies): Accessible without authentication
   if (isLegalPath(currentPath)) {
     return (
       <>
@@ -91,7 +90,6 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 4. Public Landing Page: Accessible immediately without an authenticated session
   if (currentPath === 'landing') {
     return (
       <>
@@ -102,7 +100,6 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 4. Email Verification Gate: Prevent Firestore access until email is confirmed
   if (authStatus === 'email_verification_required') {
     return (
       <ProtectedRoute>
@@ -111,7 +108,6 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 5. Unauthenticated: Full private layout is stripped; dedicated LoginView rendered
   if (
     authStatus === 'unauthenticated' ||
     !isAuthenticated ||
@@ -120,7 +116,7 @@ const AppContent: React.FC = () => {
     currentPath === 'recuperar-password'
   ) {
     return (
-      <div className="min-h-screen bg-surface text-on-surface antialiased font-body-md selection:bg-primary-fixed selection:text-on-primary-fixed">
+      <div className="min-h-screen bg-background text-on-surface antialiased font-body-md selection:bg-primary-fixed selection:text-on-primary-fixed">
         <LoginView />
         <InstallPwaBanner />
         <ToastNotification />
@@ -128,11 +124,10 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 5. Onboarding Gate: If authenticated user has not completed onboarding or is currently at onboarding
   if (currentUser?.onboardingCompleted === false || currentPath === 'onboarding') {
     return (
       <ProtectedRoute>
-        <div className="min-h-screen bg-surface text-on-surface antialiased font-body-md selection:bg-primary-fixed selection:text-on-primary-fixed">
+        <div className="min-h-screen bg-background text-on-surface antialiased font-body-md selection:bg-primary-fixed selection:text-on-primary-fixed">
           <OnboardingView />
           <ToastNotification />
         </div>
@@ -180,31 +175,25 @@ const AppContent: React.FC = () => {
     }
   };
 
-  // 3. Authenticated: Render full private shell
   return (
     <ProtectedRoute>
-      <div className="min-h-screen bg-surface flex text-on-surface antialiased font-body-md selection:bg-primary-fixed selection:text-on-primary-fixed">
-        {/* Persistent / Mobile Responsive Sidebar */}
+      <div className="min-h-screen bg-background flex text-on-surface antialiased font-body-md selection:bg-primary-fixed selection:text-on-primary-fixed transition-colors">
         <Sidebar />
 
-        {/* Main Content Area */}
         <div className="flex-1 flex flex-col min-w-0 md:pl-64 lg:pl-72 overflow-x-hidden">
-          {/* Top Header */}
           <Header onOpenSearch={() => setIsSearchOpen(true)} />
 
-          {/* View Content with padding for top fixed header + safe-area and mobile bottom nav */}
           <main className="flex-1 pt-[calc(4.15rem+var(--sat))] md:pt-[calc(4.25rem+var(--sat))] pb-[calc(5.5rem+var(--sab))] md:pb-8">
+            <MobileSectionSwitcher />
             {renderActiveView()}
           </main>
 
-          {/* Discreet Legal & Contact Footer */}
           <LegalLinksFooter className="pb-[calc(5.5rem+var(--sab))] md:pb-5" />
         </div>
 
-        {/* Mobile Bottom Navigation (< md) */}
         <MobileBottomNav />
+        <MobileMoreSheet />
 
-        {/* Global Modals & Drawers */}
         <RegisterMealDrawer />
         <AuthModal />
         <NotificationPanel />
@@ -221,8 +210,10 @@ const AppContent: React.FC = () => {
 
 export default function App() {
   return (
-    <AppProvider>
-      <AppContent />
-    </AppProvider>
+    <ThemeProvider>
+      <AppProvider>
+        <AppContent />
+      </AppProvider>
+    </ThemeProvider>
   );
 }

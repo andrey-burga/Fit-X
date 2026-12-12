@@ -958,14 +958,14 @@ export const AdminUsersView: React.FC = () => {
   const isInspectingSelf = Boolean(detailUser && currentUser?.id && detailUser.uid === currentUser.id);
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto flex flex-col gap-6 text-on-surface">
+    <div className="p-3.5 sm:p-6 max-w-7xl mx-auto w-full flex flex-col gap-3.5 sm:gap-6 text-on-surface overflow-x-hidden">
       {/* 1. Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-surface-container pb-4">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4 border-b border-surface-container pb-3 sm:pb-4">
         <div className="min-w-0">
           <h1 className="font-headline-md text-xl sm:text-2xl font-bold tracking-tight text-on-surface">
             Centro de Mando Administrativo
           </h1>
-          <p className="text-xs sm:text-sm text-on-surface-variant mt-1">
+          <p className="hidden sm:block text-xs sm:text-sm text-on-surface-variant mt-1">
             Gobernanza RBAC, telemetría de plataforma en tiempo real, invitaciones y auditoría de seguridad ·{' '}
             <span className="font-medium text-on-surface">{formatRoleLabel(currentUserRole)}</span>
           </p>

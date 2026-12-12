@@ -522,17 +522,17 @@ export const AthleteProfileView: React.FC = () => {
   const canChangePassword = !isDemoMode && currentUser?.authProvider !== 'google.com';
 
   return (
-    <div className="p-4 sm:p-gutter-desktop max-w-[1280px] mx-auto w-full flex flex-col gap-space-lg animate-in fade-in duration-150 pb-20">
+    <div className="p-3.5 sm:p-gutter-desktop max-w-[1280px] mx-auto w-full flex flex-col gap-3.5 sm:gap-space-lg overflow-x-hidden animate-in fade-in duration-150 pb-20">
       {/* Header */}
-      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-surface-container">
-        <div>
-          <p className="font-label-sm text-label-sm uppercase tracking-wider text-primary font-semibold mb-1">
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pb-3 sm:pb-4 border-b border-surface-container">
+        <div className="min-w-0">
+          <p className="hidden sm:block font-label-sm text-label-sm uppercase tracking-wider text-primary font-semibold mb-1">
             Cuenta y Rendimiento
           </p>
           <h1 className="font-headline-lg text-2xl sm:text-3xl font-bold tracking-tight text-on-surface">
             Perfil del Atleta
           </h1>
-          <p className="text-xs sm:text-sm text-on-surface-variant max-w-2xl mt-1">
+          <p className="hidden sm:block text-xs sm:text-sm text-on-surface-variant max-w-2xl mt-1">
             Centro único de identidad, seguridad, biometría corporal y objetivos deportivos sincronizados con Protocolo Nutricional y Running.
           </p>
         </div>
