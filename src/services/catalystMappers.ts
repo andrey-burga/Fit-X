@@ -865,6 +865,9 @@ function toCleanRoutineDays(days: RoutineDay[]): WorkoutRoutineRecord['days'] {
           catItem?.name || cfg.exerciseName
         ),
         equipment: toCleanEquipment(catItem?.equipment || cfg.equipment),
+        ...(cfg.trackingMode || catItem?.trackingMode
+          ? { trackingMode: cfg.trackingMode || catItem?.trackingMode }
+          : {}),
         orderIndex: typeof cfg.orderIndex === 'number' ? cfg.orderIndex : idx + 1,
         sets: Math.max(1, Number(cfg.sets) || 3),
         repsMin: Math.max(1, Number(cfg.repsMin) || 8),
@@ -898,6 +901,9 @@ function fromCleanRoutineDays(days: WorkoutRoutineRecord['days']): RoutineDay[] 
           ? { muscleGroup: normalizeMuscleSubgroup(catItem?.muscleGroup || cfg.muscleGroup, resolvedName) }
           : {}),
         ...(cfg.equipment ? { equipment: cfg.equipment } : {}),
+        ...(cfg.trackingMode || catItem?.trackingMode
+          ? { trackingMode: cfg.trackingMode || catItem?.trackingMode }
+          : {}),
       orderIndex: typeof cfg.orderIndex === 'number' ? cfg.orderIndex : idx + 1,
       sets: cfg.sets ?? 3,
       repsMin: cfg.repsMin ?? 8,

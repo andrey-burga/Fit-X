@@ -1,5 +1,11 @@
 import React, { useState, useMemo } from 'react';
-import { createCustomCatalogExercise, searchExercises } from '../../data/exerciseCatalog';
+import {
+  createCustomCatalogExercise,
+  searchExercises,
+  toEquipmentLabel,
+  toExerciseItemFromHybridRecord,
+} from '../../data/exerciseCatalog';
+import { useApp } from '../../context/AppContext';
 import {
   EquipmentRequired,
   ExerciseItem,
@@ -35,11 +41,16 @@ export const AddExerciseToRoutineModal: React.FC<AddExerciseToRoutineModalProps>
   const [selectedExercise, setSelectedExercise] = useState<ExerciseItem | null>(null);
   const [catalogRevision, setCatalogRevision] = useState(0);
 
+  const { hybridExercises, createPersonalExercise } = useApp();
+
   // Inline custom exercise creator
   const [showCustomForm, setShowCustomForm] = useState(false);
   const [customName, setCustomName] = useState('');
   const [customMuscle, setCustomMuscle] = useState<MuscleSubgroup>('pectoral');
   const [customEquipment, setCustomEquipment] = useState<EquipmentRequired>('maquina');
+  const [customSavePersonal, setCustomSavePersonal] = useState(true);
+  const [isCreatingCustom, setIsCreatingCustom] = useState(false);
+  const [customError, setCustomError] = useState<string | null>(null);
 
   // Default configuration for the new exercise
   const [sets, setSets] = useState(3);
@@ -54,8 +65,9 @@ export const AddExerciseToRoutineModal: React.FC<AddExerciseToRoutineModalProps>
 
   const filteredExercises = useMemo(() => {
     void catalogRevision;
+    void hybridExercises;
     return searchExercises(searchQuery, selectedMuscle, undefined, selectedMacro);
-  }, [searchQuery, selectedMuscle, selectedMacro, catalogRevision]);
+  }, [searchQuery, selectedMuscle, selectedMacro, catalogRevision, hybridExercises]);
 
   const availableSubgroupChips = useMemo(() => {
     if (selectedMacro === 'todos') return Object.values(MUSCLE_SUBGROUP_META);
@@ -75,27 +87,54 @@ export const AddExerciseToRoutineModal: React.FC<AddExerciseToRoutineModalProps>
       setSets(4);
       setRepsMin(6);
       setRepsMax(8);
-      setRestSeconds(150);
+      setRestSeconds(ex.defaultRestSeconds ?? 120);
       setTargetRir(2);
     } else if (ex.movementPattern === 'aislamiento') {
       setSets(3);
       setRepsMin(12);
       setRepsMax(15);
-      setRestSeconds(60);
+      setRestSeconds(ex.defaultRestSeconds ?? 60);
       setTargetRir(1);
     } else {
       setSets(3);
       setRepsMin(8);
       setRepsMax(10);
-      setRestSeconds(90);
+      setRestSeconds(ex.defaultRestSeconds ?? 90);
       setTargetRir(2);
     }
-    setNotes(ex.instructions?.[0] || '');
+    setNotes(ex.technicalNotes || ex.instructions?.[0] || '');
   };
 
-  const handleCreateCustomExercise = () => {
+  const handleCreateCustomExercise = async () => {
     const trimmed = customName.trim();
     if (!trimmed) return;
+    setCustomError(null);
+    if (customSavePersonal) {
+      setIsCreatingCustom(true);
+      try {
+        const record = await createPersonalExercise({
+          name: trimmed,
+          muscleSubgroup: customMuscle,
+          equipment: toEquipmentLabel(customEquipment),
+          trackingMode: customEquipment === 'peso_corporal' ? 'bodyweight_reps' : 'weight_reps',
+          defaultRestSeconds: 90,
+          technicalNotes: '',
+        });
+        const created = toExerciseItemFromHybridRecord(record);
+        setCatalogRevision(r => r + 1);
+        setCustomName('');
+        setShowCustomForm(false);
+        handleSelect(created);
+      } catch (err) {
+        setCustomError(
+          err instanceof Error ? err.message : 'No se pudo guardar en Mis Ejercicios.'
+        );
+      } finally {
+        setIsCreatingCustom(false);
+      }
+      return;
+    }
+
     const created = createCustomCatalogExercise({
       name: trimmed,
       muscleGroup: customMuscle,
@@ -117,6 +156,7 @@ export const AddExerciseToRoutineModal: React.FC<AddExerciseToRoutineModalProps>
         exerciseName: selectedExercise.name,
         muscleGroup: selectedExercise.muscleGroup,
         equipment: selectedExercise.equipment,
+        ...(selectedExercise.trackingMode ? { trackingMode: selectedExercise.trackingMode } : {}),
         sets: Math.max(1, Math.min(30, sets)),
         repsMin: Math.max(1, Math.min(200, repsMin)),
         repsMax: Math.max(repsMin, Math.min(200, repsMax)),
@@ -237,14 +277,26 @@ export const AddExerciseToRoutineModal: React.FC<AddExerciseToRoutineModalProps>
                     <option value="bandas">Bandas</option>
                   </select>
                 </div>
-                <div className="flex justify-end gap-2">
+                {customError && (
+                  <p className="text-[11px] font-medium text-error">{customError}</p>
+                )}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-xs text-on-surface cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={customSavePersonal}
+                      onChange={e => setCustomSavePersonal(e.target.checked)}
+                      className="w-4 h-4 accent-primary rounded"
+                    />
+                    <span>Guardar en Mis Ejercicios para futuras rutinas</span>
+                  </label>
                   <button
                     type="button"
-                    onClick={handleCreateCustomExercise}
-                    disabled={!customName.trim()}
-                    className="px-3 py-1.5 rounded-lg bg-primary text-on-primary text-xs font-bold cursor-pointer disabled:opacity-50"
+                    onClick={() => void handleCreateCustomExercise()}
+                    disabled={!customName.trim() || isCreatingCustom}
+                    className="px-3 py-1.5 rounded-lg bg-primary text-on-primary text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
                   >
-                    Guardar y seleccionar
+                    {isCreatingCustom ? 'Guardando...' : 'Guardar y seleccionar'}
                   </button>
                 </div>
               </div>
@@ -358,9 +410,9 @@ export const AddExerciseToRoutineModal: React.FC<AddExerciseToRoutineModalProps>
                           <span className="font-headline-sm text-sm font-semibold text-on-surface">
                             {ex.name}
                           </span>
-                          {ex.isCustom && (
-                            <span className="text-[10px] font-bold uppercase text-primary">
-                              Personalizado
+                          {(ex.scope === 'personal' || ex.isCustom) && (
+                            <span className="px-1.5 py-0.5 rounded bg-primary/12 text-[10px] font-bold text-primary">
+                              Personal
                             </span>
                           )}
                           {isSelected && (

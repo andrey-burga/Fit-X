@@ -138,6 +138,34 @@ export function translateAuditLog(log: AdminAuditLog): TranslatedAuditEvent {
         tone: 'danger',
         detailSummary: log.reason || 'Intento bloqueado por política de seguridad.',
       };
+    case 'global_exercise_created':
+      return {
+        label: 'Ejercicio global creado',
+        category: 'security',
+        tone: 'success',
+        detailSummary: log.reason || 'Nuevo ejercicio añadido al catálogo oficial.',
+      };
+    case 'global_exercise_updated':
+      return {
+        label: 'Ejercicio global editado',
+        category: 'security',
+        tone: 'primary',
+        detailSummary: log.reason || 'Ejercicio del catálogo oficial actualizado.',
+      };
+    case 'global_exercise_deleted':
+      return {
+        label: 'Ejercicio global eliminado',
+        category: 'security',
+        tone: 'warning',
+        detailSummary: log.reason || 'Ejercicio retirado del catálogo oficial.',
+      };
+    case 'global_exercises_imported':
+      return {
+        label: 'Importación masiva de ejercicios',
+        category: 'security',
+        tone: 'primary',
+        detailSummary: log.reason || 'Lote JSON importado al catálogo global de ejercicios.',
+      };
     default:
       return {
         label: String(log.action).replace(/_/g, ' '),

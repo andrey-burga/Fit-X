@@ -15,8 +15,20 @@ export type AccountStatus = 'active' | 'suspended';
 export type InviteStatus = 'pending' | 'redeeming' | 'redeemed' | 'revoked' | 'expired';
 
 import type { FoodOrigin, HybridFoodCategory, HybridFoodRecord } from '../../types/nutrition';
+import type {
+  ExerciseScope,
+  ExerciseTrackingMode,
+  HybridExerciseRecord,
+} from '../../types/workout';
 
-export type { FoodOrigin, HybridFoodCategory, HybridFoodRecord };
+export type {
+  ExerciseScope,
+  ExerciseTrackingMode,
+  FoodOrigin,
+  HybridExerciseRecord,
+  HybridFoodCategory,
+  HybridFoodRecord,
+};
 
 export type UserDataEntityType =
   | 'BIOMETRICS'
@@ -33,7 +45,8 @@ export type UserDataEntityType =
   | 'NOTIFICATION'
   | 'DAILY_LOG'
   | 'biometric_log'
-  | 'CUSTOM_FOOD';
+  | 'CUSTOM_FOOD'
+  | 'CUSTOM_EXERCISE';
 
 export const CATALYST_BUDGET_LIMITS = {
   MAX_ITEM_BYTES: 400 * 1024,
@@ -382,6 +395,7 @@ export interface PlannedExerciseConfig {
   exerciseName: string;
   muscleGroup: MuscleGroup;
   equipment: EquipmentRequired;
+  trackingMode?: ExerciseTrackingMode;
   orderIndex?: number;
   sets: number;
   repsMin: number;

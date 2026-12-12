@@ -24,7 +24,9 @@ import {
 import {
   coerceLocaleFiniteNumber,
   DomainValidationError,
+  validateExerciseCatalogPayload,
   validateFoodCatalogPayload,
+  validateGlobalExercisesBulkImport,
   validateGlobalFoodsBulkImport,
   validateSafeIdentifier,
 } from '../validators/domainValidators.js';
@@ -38,6 +40,13 @@ import {
   listGlobalFoods,
   updateGlobalFood,
 } from '../db/foodCatalogQueries.js';
+import {
+  bulkImportGlobalExercises,
+  createGlobalExercise,
+  deleteGlobalExercise,
+  listGlobalExercises,
+  updateGlobalExercise,
+} from '../db/exerciseCatalogQueries.js';
 import {
   estimateFoodWithGemini,
   GeminiAiError,
@@ -1763,7 +1772,7 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
     handler: async ctx => {
       const actor = await authenticateForSpec(ctx);
       const body = asPlainObject(ctx.req.body);
-      const result = await generateRoutineWithGemini(actor.catalystUserId, {
+      const result = await generateRoutineWithGemini(actor, ctx.athleteService, {
         goal: body.goal,
         daysPerWeek: body.daysPerWeek,
         experienceLevel: body.experienceLevel,
@@ -1975,6 +1984,209 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
           success: true,
           ...result,
         },
+      };
+    },
+  },
+  {
+    ...specById('exercises.list'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const [rawGlobal, rawPersonalItems] = await Promise.all([
+        listGlobalExercises(),
+        ctx.athleteService.listPersonalExercises(actor),
+      ]);
+      const globalExercises = rawGlobal.map(item => ({
+        ...item,
+        scope: 'global' as const,
+      }));
+      const personalExercises = rawPersonalItems.map(item => ({
+        ...(item.payload as Record<string, unknown>),
+        id: String(item.payload?.id ?? item.entityId),
+        scope: 'personal' as const,
+        createdAt: String(item.payload?.createdAt || item.createdAt),
+      }));
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          globalExercises,
+          personalExercises,
+          exercises: [...personalExercises, ...globalExercises],
+        },
+      };
+    },
+  },
+  {
+    ...specById('athlete.exercises.create'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const exerciseId =
+        body.id !== undefined && body.id !== null && String(body.id).trim() !== ''
+          ? validateSafeIdentifier(body.id, 'id')
+          : generateEntityId('ex');
+      const item = await ctx.athleteService.createPersonalExercise(actor, exerciseId, body);
+      return {
+        status: 201,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          exercise: {
+            ...item.payload,
+            scope: 'personal',
+          },
+          item,
+        },
+      };
+    },
+  },
+  {
+    ...specById('athlete.exercises.delete'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const res = await ctx.athleteService.deletePersonalExercise(actor, ctx.params.exerciseId);
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: { success: true, ...res },
+      };
+    },
+  },
+  {
+    ...specById('admin.exercises.create'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const validated = validateExerciseCatalogPayload(body);
+      const customId =
+        body.id !== undefined && body.id !== null && String(body.id).trim() !== ''
+          ? validateSafeIdentifier(body.id, 'id')
+          : undefined;
+      const exercise = await createGlobalExercise({
+        ...validated,
+        ...(customId ? { id: customId } : {}),
+      });
+      await ctx.adminService.recordCatalogAuditEvent(actor, {
+        action: 'global_exercise_created',
+        targetId: exercise.id,
+        reason: `Creación de ejercicio global: ${exercise.name} (${exercise.muscleSubgroup})`,
+        changes: {
+          name: exercise.name,
+          muscleSubgroup: exercise.muscleSubgroup,
+          equipment: exercise.equipment,
+          trackingMode: exercise.trackingMode,
+        },
+      });
+      return {
+        status: 201,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          exercise: {
+            ...exercise,
+            scope: 'global' as const,
+          },
+        },
+      };
+    },
+  },
+  {
+    ...specById('admin.exercises.import'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const rawBody = ctx.req.body;
+      const rawItems = Array.isArray(rawBody)
+        ? rawBody
+        : asPlainObject(rawBody).items;
+      const validatedItems = validateGlobalExercisesBulkImport(rawItems);
+      const result = await bulkImportGlobalExercises(validatedItems);
+      await ctx.adminService.recordCatalogAuditEvent(actor, {
+        action: 'global_exercises_imported',
+        targetId: 'global_exercises',
+        reason: `Importación masiva de ejercicios (${result.insertedCount} nuevos, ${result.updatedCount} actualizados)`,
+        changes: {
+          insertedCount: result.insertedCount,
+          updatedCount: result.updatedCount,
+          totalItems: result.items.length,
+        },
+      });
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          insertedCount: result.insertedCount,
+          updatedCount: result.updatedCount,
+          items: result.items.map(exercise => ({
+            ...exercise,
+            scope: 'global' as const,
+          })),
+        },
+      };
+    },
+  },
+  {
+    ...specById('admin.exercises.update'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const exerciseId = ctx.params.exerciseId;
+      const body = asPlainObject(ctx.req.body);
+      const validated = validateExerciseCatalogPayload(body);
+      const updated = await updateGlobalExercise(exerciseId, validated);
+      if (!updated) {
+        throw new DomainValidationError(
+          'EXERCISE_NOT_FOUND',
+          `Ejercicio global '${exerciseId}' no encontrado.`,
+          404
+        );
+      }
+      await ctx.adminService.recordCatalogAuditEvent(actor, {
+        action: 'global_exercise_updated',
+        targetId: updated.id,
+        reason: `Actualización de ejercicio global: ${updated.name}`,
+        changes: {
+          name: updated.name,
+          muscleSubgroup: updated.muscleSubgroup,
+          equipment: updated.equipment,
+          trackingMode: updated.trackingMode,
+        },
+      });
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          exercise: {
+            ...updated,
+            scope: 'global' as const,
+          },
+        },
+      };
+    },
+  },
+  {
+    ...specById('admin.exercises.delete'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const exerciseId = ctx.params.exerciseId;
+      const deleted = await deleteGlobalExercise(exerciseId);
+      if (!deleted) {
+        throw new DomainValidationError(
+          'EXERCISE_NOT_FOUND',
+          `Ejercicio global '${exerciseId}' no encontrado.`,
+          404
+        );
+      }
+      await ctx.adminService.recordCatalogAuditEvent(actor, {
+        action: 'global_exercise_deleted',
+        targetId: exerciseId,
+        reason: `Eliminación de ejercicio global: ${exerciseId}`,
+      });
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: { success: true, deleted: true, exerciseId },
       };
     },
   },

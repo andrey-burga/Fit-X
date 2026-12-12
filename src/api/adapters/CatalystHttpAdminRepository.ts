@@ -18,6 +18,7 @@ import type {
   AdminStatsModel,
   AdminUserEntityCounts,
   AuditLogModel,
+  HybridExerciseRecord,
   HybridFoodRecord,
   UserAccountModel,
   UserRole,
@@ -25,10 +26,11 @@ import type {
 import {
   CleanSlateRepositoryError,
   type AdminDirectoryFilter,
+  type HybridExerciseInput,
   type HybridFoodInput,
   type IAdminGovernanceRepository,
 } from '../contracts/repositories';
-import { validateHybridFoodInput } from '../domain/validators';
+import { validateHybridExerciseInput, validateHybridFoodInput } from '../domain/validators';
 import { CatalystHttpTransport, type HttpTransportConfig } from './httpTransport';
 
 function assertSafeIdentifier(id: string, fieldName: string): string {
@@ -412,6 +414,90 @@ export class CatalystHttpAdminRepository implements IAdminGovernanceRepository {
     }>({
       method: 'POST',
       path: '/api/v1/admin/foods/import',
+      body: { items },
+    });
+    return {
+      insertedCount: Number(res.data?.insertedCount ?? 0),
+      updatedCount: Number(res.data?.updatedCount ?? 0),
+      items: Array.isArray(res.data?.items) ? res.data.items : [],
+    };
+  }
+
+  async createGlobalExercise(input: HybridExerciseInput): Promise<HybridExerciseRecord> {
+    validateHybridExerciseInput(input as unknown as Record<string, unknown>);
+    if (input.id !== undefined && input.id.trim() !== '') {
+      assertSafeIdentifier(input.id, 'exercise.id');
+    }
+    const res = await this.transport.request<{ exercise?: HybridExerciseRecord }>({
+      method: 'POST',
+      path: '/api/v1/admin/exercises',
+      body: input,
+    });
+    if (!res.data?.exercise) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_GLOBAL_EXERCISE_RESPONSE',
+        'POST /api/v1/admin/exercises no devolvió el ejercicio creado.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+    return res.data.exercise;
+  }
+
+  async updateGlobalExercise(
+    exerciseId: string,
+    input: HybridExerciseInput
+  ): Promise<HybridExerciseRecord> {
+    const safeId = assertSafeIdentifier(exerciseId, 'exerciseId');
+    validateHybridExerciseInput(input as unknown as Record<string, unknown>);
+    const res = await this.transport.request<{ exercise?: HybridExerciseRecord }>({
+      method: 'PUT',
+      path: `/api/v1/admin/exercises/${encodeURIComponent(safeId)}`,
+      body: input,
+    });
+    if (!res.data?.exercise) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_GLOBAL_EXERCISE_RESPONSE',
+        `PUT /api/v1/admin/exercises/${safeId} no devolvió el ejercicio actualizado.`,
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+    return res.data.exercise;
+  }
+
+  async deleteGlobalExercise(exerciseId: string): Promise<void> {
+    const safeId = assertSafeIdentifier(exerciseId, 'exerciseId');
+    await this.transport.request<{ deleted?: boolean }>({
+      method: 'DELETE',
+      path: `/api/v1/admin/exercises/${encodeURIComponent(safeId)}`,
+    });
+  }
+
+  async bulkImportGlobalExercises(
+    items: HybridExerciseInput[]
+  ): Promise<{ insertedCount: number; updatedCount: number; items: HybridExerciseRecord[] }> {
+    if (!Array.isArray(items) || items.length === 0 || items.length > 200) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_BULK_EXERCISES_IMPORT',
+        'El lote debe contener entre 1 y 200 ejercicios.',
+        400,
+        { origin: 'client_synthetic' }
+      );
+    }
+    for (const item of items) {
+      validateHybridExerciseInput(item as unknown as Record<string, unknown>);
+      if (item.id !== undefined && item.id.trim() !== '') {
+        assertSafeIdentifier(item.id, 'item.id');
+      }
+    }
+    const res = await this.transport.request<{
+      insertedCount?: number;
+      updatedCount?: number;
+      items?: HybridExerciseRecord[];
+    }>({
+      method: 'POST',
+      path: '/api/v1/admin/exercises/import',
       body: { items },
     });
     return {

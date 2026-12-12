@@ -20,6 +20,7 @@ import {
   type DailyLogRecord,
   type ExecutedWorkoutRecord,
   type GroceryItemRecord,
+  type HybridExerciseRecord,
   type HybridFoodRecord,
   type MealLogRecord,
   type MealPlanRecord,
@@ -40,6 +41,7 @@ import {
   type AiRoutineCoachResult,
   type AiWeeklyCoachResult,
   type CleanSlateWorkspaceSnapshot,
+  type HybridExerciseInput,
   type HybridFoodInput,
   type IAthleteWorkspaceRepository,
   type OnboardingCompletionInput,
@@ -50,6 +52,7 @@ import {
   validateCardioInput,
   validateDailyLogInput,
   validateGroceryInput,
+  validateHybridExerciseInput,
   validateHybridFoodInput,
   validateMealLogInput,
   validateMealPlanInput,
@@ -1346,5 +1349,61 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
       carbsPer100g: Number(res.data.carbsPer100g ?? 0),
       fatsPer100g: Number(res.data.fatsPer100g ?? 0),
     };
+  }
+
+  async listHybridExercises(): Promise<{
+    globalExercises: HybridExerciseRecord[];
+    personalExercises: HybridExerciseRecord[];
+    exercises: HybridExerciseRecord[];
+  }> {
+    const res = await this.transport.request<{
+      globalExercises?: HybridExerciseRecord[];
+      personalExercises?: HybridExerciseRecord[];
+      exercises?: HybridExerciseRecord[];
+    }>({
+      method: 'GET',
+      path: '/api/v1/exercises',
+    });
+
+    const globalExercises = Array.isArray(res.data?.globalExercises) ? res.data.globalExercises : [];
+    const personalExercises = Array.isArray(res.data?.personalExercises) ? res.data.personalExercises : [];
+    const exercises = Array.isArray(res.data?.exercises)
+      ? res.data.exercises
+      : [...personalExercises, ...globalExercises];
+
+    return { globalExercises, personalExercises, exercises };
+  }
+
+  async createPersonalExercise(input: HybridExerciseInput): Promise<HybridExerciseRecord> {
+    validateHybridExerciseInput(input as unknown as Record<string, unknown>);
+    if (input.id !== undefined && input.id.trim() !== '') {
+      assertSafeIdentifier(input.id, 'exercise.id');
+    }
+    const res = await this.transport.request<{ exercise?: HybridExerciseRecord; item?: unknown }>({
+      method: 'POST',
+      path: '/api/v1/athlete/exercises',
+      body: input,
+    });
+    const unwrapped = res.data?.exercise ?? unwrapSinglePayload<HybridExerciseRecord>(res.data?.item);
+    if (!unwrapped) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_EXERCISE_RESPONSE',
+        'POST /api/v1/athlete/exercises no devolvió el ejercicio creado.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+    return {
+      ...unwrapped,
+      scope: 'personal',
+    };
+  }
+
+  async deletePersonalExercise(exerciseId: string): Promise<void> {
+    const safeId = assertSafeIdentifier(exerciseId, 'exerciseId');
+    await this.transport.request<{ deleted?: boolean }>({
+      method: 'DELETE',
+      path: `/api/v1/athlete/exercises/${encodeURIComponent(safeId)}`,
+    });
   }
 }

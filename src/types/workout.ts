@@ -45,6 +45,21 @@ export type EquipmentRequired =
   | 'kettlebell'
   | 'bandas';
 
+export type ExerciseTrackingMode = 'weight_reps' | 'bodyweight_reps' | 'distance_time';
+export type ExerciseScope = 'global' | 'personal';
+
+export interface HybridExerciseRecord {
+  id: string;
+  name: string;
+  muscleSubgroup: MuscleGroup;
+  equipment: string;
+  trackingMode: ExerciseTrackingMode;
+  defaultRestSeconds: number;
+  technicalNotes: string;
+  scope: ExerciseScope;
+  createdAt?: string;
+}
+
 export interface ExerciseItem {
   id: string;                         // Identificador estable único
   name: string;                       // Nombre canónico en español
@@ -52,6 +67,10 @@ export interface ExerciseItem {
   secondaryMuscles?: MuscleGroup[];   // Músculos secundarios/sinergistas
   movementPattern: MovementPattern;   // Patrón biomecánico
   equipment: EquipmentRequired;       // Equipamiento principal
+  trackingMode?: ExerciseTrackingMode;
+  defaultRestSeconds?: number;
+  technicalNotes?: string;
+  scope?: ExerciseScope;
   instructions?: string[];            // Pautas técnicas de ejecución
   variants?: string[];                // IDs de ejercicios sustitutos justificados
   isCustom?: boolean;                 // true si fue creado por el usuario
@@ -71,6 +90,7 @@ export interface PlannedExerciseConfig {
   targetRir?: number;                 // RIR objetivo (ej: 1 o 2)
   targetWeightKg?: number;            // Carga objetivo prescrita / recomendada (ej: 85.0 kg)
   restSeconds: number;                // Descanso entre series en segundos (ej: 120)
+  trackingMode?: ExerciseTrackingMode;
   tempo?: string;                     // Cadencia opcional (ej: '3-1-X-0')
   notes?: string;                     // Pautas específicas de técnica o progresión
 }
@@ -133,6 +153,7 @@ export interface LiveExerciseSession {
   muscleGroup: MuscleGroup;
   movementPattern: MovementPattern;
   equipment: EquipmentRequired;
+  trackingMode?: ExerciseTrackingMode;
   tempo?: string;
   restSeconds: number;
   notes?: string;

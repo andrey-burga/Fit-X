@@ -35,6 +35,7 @@ import {
 } from '../services/nutritionMath';
 import type {
   AiEstimateFoodResult,
+  HybridExerciseInput,
   HybridFoodInput,
 } from '../api/contracts/repositories';
 import {
@@ -70,6 +71,7 @@ import {
   LiveWorkoutSet,
   WorkoutSetType,
   RoutineDay,
+  HybridExerciseRecord,
 } from '../types/workout';
 import {
   instantiateRoutineFromTemplate,
@@ -91,7 +93,12 @@ import {
   playRestCompletionAlert,
   savePersistedRestTimerState,
 } from '../utils/liveTimerUtils';
-import { getExerciseById } from '../data/exerciseCatalog';
+import {
+  EXERCISE_CATALOG,
+  getExerciseById,
+  setRuntimeExercisesCatalog,
+  toEquipmentLabel,
+} from '../data/exerciseCatalog';
 import { getLastExerciseLift, resolvePlannedExerciseDisplay } from '../utils/workoutHistoryHelpers';
 import { createDemoExecutedWorkoutsHistory } from '../data/demoWorkoutsSeed';
 import {
@@ -418,6 +425,15 @@ interface AppContextType {
   createPersonalFood: (input: HybridFoodInput) => Promise<FoodItem>;
   deletePersonalFood: (foodId: string) => Promise<void>;
   estimateFoodWithAi: (name: string) => Promise<AiEstimateFoodResult>;
+
+  // Hybrid Exercise Catalog (Global PostgreSQL + Personal Athlete Exercises)
+  hybridExercises: HybridExerciseRecord[];
+  globalExercises: HybridExerciseRecord[];
+  personalExercises: HybridExerciseRecord[];
+  exercisesCatalogLoading: boolean;
+  refreshExercisesCatalog: () => Promise<HybridExerciseRecord[]>;
+  createPersonalExercise: (input: HybridExerciseInput) => Promise<HybridExerciseRecord>;
+  deletePersonalExercise: (exerciseId: string) => Promise<void>;
 }
 
 const defaultUser: UserProfile = {
@@ -431,6 +447,7 @@ const defaultUser: UserProfile = {
 };
 
 const DEMO_PERSONAL_FOODS_KEY = 'vigor_personal_foods_demo';
+const DEMO_PERSONAL_EXERCISES_KEY = 'vigor_personal_exercises_demo';
 
 function buildStaticFallbackGlobalFoods(): FoodItem[] {
   return NUTRITION_CATALOG.map(item => ({
@@ -441,6 +458,27 @@ function buildStaticFallbackGlobalFoods(): FoodItem[] {
   }));
 }
 
+function buildStaticFallbackGlobalExercises(): HybridExerciseRecord[] {
+  return EXERCISE_CATALOG.map(item => {
+    const isHeavyCompound =
+      item.movementPattern === 'sentadilla' ||
+      item.movementPattern === 'bisagra_cadera' ||
+      item.movementPattern === 'empuje_horizontal' ||
+      item.movementPattern === 'traccion_horizontal';
+    return {
+      id: item.id,
+      name: item.name,
+      muscleSubgroup: item.muscleGroup,
+      equipment: toEquipmentLabel(item.equipment),
+      trackingMode:
+        item.trackingMode || (item.equipment === 'peso_corporal' ? 'bodyweight_reps' : 'weight_reps'),
+      defaultRestSeconds: item.defaultRestSeconds ?? (isHeavyCompound ? 120 : 90),
+      technicalNotes: item.technicalNotes || item.instructions?.join(' ') || '',
+      scope: 'global',
+    };
+  });
+}
+
 function loadDemoPersonalFoods(): FoodItem[] {
   if (typeof localStorage === 'undefined') return [];
   try {
@@ -448,6 +486,18 @@ function loadDemoPersonalFoods(): FoodItem[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as FoodItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadDemoPersonalExercises(): HybridExerciseRecord[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(DEMO_PERSONAL_EXERCISES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as HybridExerciseRecord[]) : [];
   } catch {
     return [];
   }
@@ -1298,6 +1348,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     [personalFoods, globalFoods]
   );
 
+  // Hybrid Exercise Catalog State
+  const [globalExercises, setGlobalExercises] = useState<HybridExerciseRecord[]>(() =>
+    buildStaticFallbackGlobalExercises()
+  );
+  const [personalExercises, setPersonalExercises] = useState<HybridExerciseRecord[]>(() => {
+    const isDemo = localStorage.getItem('vigor_is_demo') === 'true';
+    return isDemo ? loadDemoPersonalExercises() : [];
+  });
+  const [exercisesCatalogLoading, setExercisesCatalogLoading] = useState(false);
+
+  const hybridExercises = useMemo(
+    () => [...personalExercises, ...globalExercises],
+    [personalExercises, globalExercises]
+  );
+
   // Modals
   const [isRecipeModalOpen, setIsRecipeModalOpen] = useState(false);
   const [recipeModalData, setRecipeModalData] = useState<{
@@ -1661,6 +1726,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setGlobalFoods(fallbackGlobal);
       setPersonalFoods([]);
       setRuntimeFoodsCatalog(fallbackGlobal);
+    }
+
+    try {
+      const exCatalogRes = await athleteRepo.listHybridExercises();
+      const nextGlobalEx =
+        exCatalogRes.globalExercises.length > 0
+          ? exCatalogRes.globalExercises
+          : buildStaticFallbackGlobalExercises();
+      setGlobalExercises(nextGlobalEx);
+      setPersonalExercises(exCatalogRes.personalExercises);
+      setRuntimeExercisesCatalog([...exCatalogRes.personalExercises, ...nextGlobalEx]);
+    } catch {
+      const fallbackEx = buildStaticFallbackGlobalExercises();
+      setGlobalExercises(fallbackEx);
+      setPersonalExercises([]);
+      setRuntimeExercisesCatalog(fallbackEx);
     }
 
     setAuthStatus('authenticated');
@@ -2575,6 +2656,106 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return athleteRepo.estimateFoodWithAi(name);
     },
     [isDemoMode, sessionUid]
+  );
+
+  // Sync active hybrid exercise catalog into runtime exerciseCatalog lookup
+  useEffect(() => {
+    setRuntimeExercisesCatalog(hybridExercises);
+  }, [hybridExercises]);
+
+  const refreshExercisesCatalog = useCallback(async (): Promise<HybridExerciseRecord[]> => {
+    if (isDemoMode || !sessionUid) {
+      const demoGlobal = buildStaticFallbackGlobalExercises();
+      const demoPersonal = loadDemoPersonalExercises();
+      setGlobalExercises(demoGlobal);
+      setPersonalExercises(demoPersonal);
+      const combined = [...demoPersonal, ...demoGlobal];
+      setRuntimeExercisesCatalog(combined);
+      return combined;
+    }
+
+    setExercisesCatalogLoading(true);
+    try {
+      const res = await athleteRepo.listHybridExercises();
+      const nextGlobal =
+        res.globalExercises.length > 0
+          ? res.globalExercises
+          : buildStaticFallbackGlobalExercises();
+      setGlobalExercises(nextGlobal);
+      setPersonalExercises(res.personalExercises);
+      const combined = [...res.personalExercises, ...nextGlobal];
+      setRuntimeExercisesCatalog(combined);
+      return combined;
+    } catch (err: any) {
+      showToast(err?.message || 'No se pudo actualizar el catálogo de ejercicios.', 'warning');
+      return hybridExercises;
+    } finally {
+      setExercisesCatalogLoading(false);
+    }
+  }, [hybridExercises, isDemoMode, sessionUid, showToast]);
+
+  const createPersonalExercise = useCallback(
+    async (input: HybridExerciseInput): Promise<HybridExerciseRecord> => {
+      if (isDemoMode || !sessionUid) {
+        const created: HybridExerciseRecord = {
+          id: input.id || `ex_demo_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`,
+          name: input.name.trim(),
+          muscleSubgroup: input.muscleSubgroup,
+          equipment: toEquipmentLabel(input.equipment),
+          trackingMode: input.trackingMode || 'weight_reps',
+          defaultRestSeconds: input.defaultRestSeconds ?? 90,
+          technicalNotes: (input.technicalNotes || '').trim(),
+          scope: 'personal',
+          createdAt: new Date().toISOString(),
+        };
+        setPersonalExercises(prev => {
+          const next = [created, ...prev.filter(ex => ex.id !== created.id)];
+          try {
+            localStorage.setItem(DEMO_PERSONAL_EXERCISES_KEY, JSON.stringify(next));
+          } catch {}
+          setRuntimeExercisesCatalog([...next, ...globalExercises]);
+          return next;
+        });
+        showToast('Ejercicio guardado en Mis Ejercicios', 'success');
+        return created;
+      }
+
+      const created = await athleteRepo.createPersonalExercise(input);
+      setPersonalExercises(prev => {
+        const next = [created, ...prev.filter(ex => ex.id !== created.id)];
+        setRuntimeExercisesCatalog([...next, ...globalExercises]);
+        return next;
+      });
+      showToast('Ejercicio guardado en Mis Ejercicios', 'success');
+      return created;
+    },
+    [globalExercises, isDemoMode, sessionUid, showToast]
+  );
+
+  const deletePersonalExercise = useCallback(
+    async (exerciseId: string): Promise<void> => {
+      if (isDemoMode || !sessionUid) {
+        setPersonalExercises(prev => {
+          const next = prev.filter(ex => ex.id !== exerciseId);
+          try {
+            localStorage.setItem(DEMO_PERSONAL_EXERCISES_KEY, JSON.stringify(next));
+          } catch {}
+          setRuntimeExercisesCatalog([...next, ...globalExercises]);
+          return next;
+        });
+        showToast('Ejercicio eliminado de Mis Ejercicios', 'info');
+        return;
+      }
+
+      await athleteRepo.deletePersonalExercise(exerciseId);
+      setPersonalExercises(prev => {
+        const next = prev.filter(ex => ex.id !== exerciseId);
+        setRuntimeExercisesCatalog([...next, ...globalExercises]);
+        return next;
+      });
+      showToast('Ejercicio eliminado de Mis Ejercicios', 'info');
+    },
+    [globalExercises, isDemoMode, sessionUid, showToast]
   );
 
   // Notifications Operations
@@ -4927,15 +5108,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       ...(catItem?.equipment || config?.equipment
         ? { equipment: config?.equipment || catItem?.equipment }
         : {}),
+      ...(config?.trackingMode || catItem?.trackingMode
+        ? { trackingMode: config?.trackingMode || catItem?.trackingMode }
+        : {}),
       orderIndex: nextOrder,
       sets: config?.sets ?? 3,
       repsMin: config?.repsMin ?? 8,
       repsMax: config?.repsMax ?? 10,
       targetRir: config?.targetRir ?? 2,
       ...(config?.targetWeightKg !== undefined ? { targetWeightKg: config.targetWeightKg } : {}),
-      restSeconds: config?.restSeconds ?? 90,
+      restSeconds: config?.restSeconds ?? catItem?.defaultRestSeconds ?? 90,
       tempo: config?.tempo ?? '2-0-1-0',
-      notes: config?.notes ?? '',
+      notes: config?.notes ?? catItem?.technicalNotes ?? '',
     };
 
     const updatedDays = routine.days.map(d => {
@@ -5080,10 +5264,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         muscleGroup: resolved.muscleGroup,
         movementPattern: (resolved.movementPattern as LiveExerciseSession['movementPattern']) || 'empuje_horizontal',
         equipment: resolved.equipment,
+        trackingMode: resolved.trackingMode,
         tempo: cfg.tempo || '2-0-1-0',
-        restSeconds: cfg.restSeconds || 120,
+        restSeconds: cfg.restSeconds || resolved.defaultRestSeconds || 120,
         notes: cfg.notes || '',
-        cue: resolved.instructions?.[0] || 'Control excéntrico estricto y retracción escapular activa.',
+        cue:
+          cfg.notes ||
+          resolved.technicalNotes ||
+          resolved.instructions?.[0] ||
+          'Control excéntrico estricto y retracción escapular activa.',
         historicalRecord: lastLift ? lastLift.label : undefined,
         sets,
       };
@@ -6189,6 +6378,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         createPersonalFood,
         deletePersonalFood,
         estimateFoodWithAi,
+
+        hybridExercises,
+        globalExercises,
+        personalExercises,
+        exercisesCatalogLoading,
+        refreshExercisesCatalog,
+        createPersonalExercise,
+        deletePersonalExercise,
       }}
     >
       {children}

@@ -29,6 +29,7 @@ import {
   validateBiometricsPayload,
   validateCardioPayload,
   validateDailyLogPayload,
+  validateExerciseCatalogPayload,
   validateExecutedWorkoutCreate,
   validateFoodCatalogPayload,
   validateGroceryPayload,
@@ -2013,5 +2014,68 @@ export class AthleteDataService {
     const pk = KeyBuilders.userPk(actor.catalystUserId);
     const res = await this.db.deleteItem('UserData', { pk, sk: KeyBuilders.customFoodSk(safeId) });
     return { deleted: res.deleted, foodId: safeId };
+  }
+
+  async listPersonalExercises(actor: AuthoritativeActor): Promise<UserDataItem[]> {
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const all = await this.queryAllBySortPrefix(pk, 'EXERCISE#');
+    return all.sort((a, b) =>
+      String(a.payload?.name ?? '').localeCompare(String(b.payload?.name ?? ''), 'es')
+    );
+  }
+
+  async createPersonalExercise(
+    actor: AuthoritativeActor,
+    exerciseId: string,
+    payload: Record<string, unknown>
+  ): Promise<UserDataItem> {
+    const safeId = validateSafeIdentifier(exerciseId, 'exerciseId');
+    const validated = validateExerciseCatalogPayload(payload);
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const sk = KeyBuilders.customExerciseSk(safeId);
+    const existing = await this.db.fetchItem<UserDataItem>('UserData', { pk, sk }, { consistent_read: true });
+    if (existing) {
+      throw new DomainValidationError(
+        'EXERCISE_ALREADY_EXISTS',
+        `El ejercicio personal '${safeId}' ya existe.`,
+        409
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const item: UserDataItem = {
+      pk,
+      sk,
+      uid: actor.catalystUserId,
+      entityType: 'CUSTOM_EXERCISE',
+      entityId: safeId,
+      entityDateKey: `CUSTOM_EXERCISE#${nowIso}#${safeId}`,
+      payload: {
+        id: safeId,
+        name: validated.name,
+        muscleSubgroup: validated.muscleSubgroup,
+        equipment: validated.equipment,
+        trackingMode: validated.trackingMode,
+        defaultRestSeconds: validated.defaultRestSeconds,
+        technicalNotes: validated.technicalNotes,
+        scope: 'personal',
+        createdAt: nowIso,
+      },
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      version: 1,
+    };
+    await this.db.insertItem('UserData', item);
+    return item;
+  }
+
+  async deletePersonalExercise(
+    actor: AuthoritativeActor,
+    exerciseId: string
+  ): Promise<{ deleted: boolean; exerciseId: string }> {
+    const safeId = validateSafeIdentifier(exerciseId, 'exerciseId');
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const res = await this.db.deleteItem('UserData', { pk, sk: KeyBuilders.customExerciseSk(safeId) });
+    return { deleted: res.deleted, exerciseId: safeId };
   }
 }

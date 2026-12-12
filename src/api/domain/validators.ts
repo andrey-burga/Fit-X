@@ -9,6 +9,7 @@
 
 import { CATALYST_BUDGET_LIMITS } from '../contracts/cleanSlateModels';
 import { CleanSlateRepositoryError } from '../contracts/repositories';
+import { MUSCLE_SUBGROUP_ORDER } from '../../types/training';
 
 function isNonEmptyString(val: unknown, maxLen = 500): val is string {
   return typeof val === 'string' && val.trim().length > 0 && val.length <= maxLen;
@@ -434,6 +435,55 @@ export function validateHybridFoodInput(payload: Record<string, unknown>): void 
     throw new CleanSlateRepositoryError(
       'INVALID_FOOD_MACROS',
       'Proteína, carbohidratos y grasas por 100g deben estar entre 0 y 100 g.',
+      400
+    );
+  }
+}
+
+const VALID_SUBGROUPS_SET = new Set<string>(MUSCLE_SUBGROUP_ORDER);
+const VALID_TRACKING_MODES_SET = new Set<string>(['weight_reps', 'bodyweight_reps', 'distance_time']);
+
+export function validateHybridExerciseInput(payload: Record<string, unknown>): void {
+  if (!isNonEmptyString(payload.name, 160) || String(payload.name).trim().length < 2) {
+    throw new CleanSlateRepositoryError(
+      'INVALID_EXERCISE_NAME',
+      'El nombre del ejercicio debe tener entre 2 y 160 caracteres.',
+      400
+    );
+  }
+  const subgroup = typeof payload.muscleSubgroup === 'string' ? payload.muscleSubgroup.trim() : '';
+  if (!VALID_SUBGROUPS_SET.has(subgroup)) {
+    throw new CleanSlateRepositoryError(
+      'INVALID_MUSCLE_SUBGROUP',
+      'Selecciona uno de los 15 subgrupos musculares oficiales.',
+      400
+    );
+  }
+  if (payload.trackingMode !== undefined && !VALID_TRACKING_MODES_SET.has(String(payload.trackingMode))) {
+    throw new CleanSlateRepositoryError(
+      'INVALID_TRACKING_MODE',
+      'Selecciona una modalidad de seguimiento válida.',
+      400
+    );
+  }
+  if (
+    payload.defaultRestSeconds !== undefined &&
+    !isFiniteNumber(payload.defaultRestSeconds, 15, 600)
+  ) {
+    throw new CleanSlateRepositoryError(
+      'INVALID_REST_SECONDS',
+      'El descanso sugerido debe estar entre 15 y 600 segundos.',
+      400
+    );
+  }
+  if (
+    payload.technicalNotes !== undefined &&
+    typeof payload.technicalNotes === 'string' &&
+    payload.technicalNotes.length > 1000
+  ) {
+    throw new CleanSlateRepositoryError(
+      'INVALID_TECHNICAL_NOTES',
+      'Las notas técnicas no pueden exceder 1,000 caracteres.',
       400
     );
   }

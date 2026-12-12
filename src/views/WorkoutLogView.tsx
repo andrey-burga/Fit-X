@@ -1579,6 +1579,16 @@ export const WorkoutLogView: React.FC = () => {
                       <span className="px-2 py-0.5 rounded-md bg-surface-container text-on-surface font-label-sm text-label-sm capitalize">
                         {currentExercise.equipment}
                       </span>
+                      {currentExercise.trackingMode === 'bodyweight_reps' && (
+                        <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary font-label-sm text-label-sm font-semibold">
+                          Peso corporal / Lastre
+                        </span>
+                      )}
+                      {currentExercise.trackingMode === 'distance_time' && (
+                        <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary font-label-sm text-label-sm font-semibold">
+                          Distancia / Tiempo
+                        </span>
+                      )}
                       {currentExercise.tempo && (
                         <span className="text-secondary font-label-sm text-label-sm flex items-center gap-1">
                           <span className="material-symbols-outlined text-xs">replay</span>
@@ -1597,7 +1607,9 @@ export const WorkoutLogView: React.FC = () => {
                       const targetRirLabel = refSet?.targetRir ?? 2;
                       return (
                         <span className="font-body-md text-body-md text-secondary tabular-nums">
-                          Objetivo: {currentExercise.sets.length} series · {repRangeLabel} reps · RIR objetivo {targetRirLabel} · Descanso {currentExercise.restSeconds}s
+                          Objetivo: {currentExercise.sets.length} series · {repRangeLabel}{' '}
+                          {currentExercise.trackingMode === 'distance_time' ? 'seg / reps' : 'reps'} · RIR objetivo{' '}
+                          {targetRirLabel} · Descanso {currentExercise.restSeconds}s
                         </span>
                       );
                     })()}
@@ -1626,7 +1638,8 @@ export const WorkoutLogView: React.FC = () => {
                             {nextIncompleteSet.targetRepsMax && nextIncompleteSet.targetRepsMax !== nextIncompleteSet.targetRepsMin
                               ? `-${nextIncompleteSet.targetRepsMax}`
                               : ''}{' '}
-                            reps · RIR {nextIncompleteSet.targetRir ?? 2}
+                            {currentExercise.trackingMode === 'distance_time' ? 'seg' : 'reps'} · RIR{' '}
+                            {nextIncompleteSet.targetRir ?? 2}
                           </span>
                         </div>
                       </div>
@@ -1647,8 +1660,16 @@ export const WorkoutLogView: React.FC = () => {
                 <div className="flex flex-col gap-space-sm mt-2">
                   <div className="grid grid-cols-12 px-space-sm text-secondary font-label-sm text-label-sm uppercase tracking-wider font-semibold">
                     <div className="col-span-3 sm:col-span-2">Serie / Tipo</div>
-                    <div className="col-span-3 sm:col-span-3 text-center">Carga (kg)</div>
-                    <div className="col-span-2 sm:col-span-2 text-center">Reps</div>
+                    <div className="col-span-3 sm:col-span-3 text-center">
+                      {currentExercise.trackingMode === 'bodyweight_reps'
+                        ? 'Lastre (kg)'
+                        : currentExercise.trackingMode === 'distance_time'
+                        ? 'Carga / Dist.'
+                        : 'Carga (kg)'}
+                    </div>
+                    <div className="col-span-2 sm:col-span-2 text-center">
+                      {currentExercise.trackingMode === 'distance_time' ? 'Seg / Reps' : 'Reps'}
+                    </div>
                     <div className="col-span-2 sm:col-span-2 text-center">RIR / Est.</div>
                     <div className="col-span-2 sm:col-span-3 text-right">Confirmar</div>
                   </div>
@@ -1795,7 +1816,11 @@ export const WorkoutLogView: React.FC = () => {
                             {/* Weight Stepper */}
                             <div className="bg-surface-container-lowest p-3 sm:p-space-sm rounded-xl shadow-xs border-0 sm:border border-surface-container flex flex-col gap-1">
                               <label className="font-label-sm text-label-sm text-secondary uppercase font-semibold">
-                                Carga de Trabajo
+                                {currentExercise.trackingMode === 'bodyweight_reps'
+                                  ? 'Lastre adicional (0 = peso corporal)'
+                                  : currentExercise.trackingMode === 'distance_time'
+                                  ? 'Carga / Distancia (kg o m)'
+                                  : 'Carga de Trabajo'}
                               </label>
                               <div className="flex items-center justify-between gap-2 mt-1">
                                 <button
@@ -1851,7 +1876,9 @@ export const WorkoutLogView: React.FC = () => {
                             {/* Reps Stepper */}
                             <div className="bg-surface-container-lowest p-3 sm:p-space-sm rounded-xl shadow-xs border-0 sm:border border-surface-container flex flex-col gap-1">
                               <label className="font-label-sm text-label-sm text-secondary uppercase font-semibold">
-                                Repeticiones Logradas
+                                {currentExercise.trackingMode === 'distance_time'
+                                  ? 'Segundos / Repeticiones'
+                                  : 'Repeticiones Logradas'}
                               </label>
                               <div className="flex items-center justify-between gap-2 mt-1">
                                 <button
@@ -1876,7 +1903,9 @@ export const WorkoutLogView: React.FC = () => {
                                     onBlur={() => updateRepsValue(currentReps)}
                                     className="font-metric-xl text-metric-xl text-on-surface font-black tabular-nums w-16 min-h-11 text-center bg-transparent focus:outline-none"
                                   />
-                                  <span className="font-label-md text-label-md text-secondary font-semibold">reps</span>
+                                  <span className="font-label-md text-label-md text-secondary font-semibold">
+                                    {currentExercise.trackingMode === 'distance_time' ? 'seg' : 'reps'}
+                                  </span>
                                 </div>
                                 <button
                                   type="button"
@@ -1892,14 +1921,14 @@ export const WorkoutLogView: React.FC = () => {
                                   onClick={() => updateRepsValue(currentReps - 1)}
                                   className="min-h-10 sm:min-h-0 px-3 sm:px-2 py-1 sm:py-0.5 rounded-lg sm:rounded bg-surface-container-low text-xs text-secondary hover:text-on-surface font-medium cursor-pointer"
                                 >
-                                  -1 rep
+                                  -1
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => updateRepsValue(currentReps + 1)}
                                   className="min-h-10 sm:min-h-0 px-3 sm:px-2 py-1 sm:py-0.5 rounded-lg sm:rounded bg-surface-container-low text-xs text-secondary hover:text-on-surface font-medium cursor-pointer"
                                 >
-                                  +1 rep
+                                  +1
                                 </button>
                               </div>
                             </div>

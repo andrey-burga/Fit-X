@@ -10,10 +10,15 @@
 import type {
   AdminInvitationModel,
   AuditLogModel,
+  HybridExerciseRecord,
   HybridFoodRecord,
   UserAccountModel,
 } from '../api/contracts/cleanSlateModels.ts';
-import type { AiEstimateFoodResult, HybridFoodInput } from '../api/contracts/repositories.ts';
+import type {
+  AiEstimateFoodResult,
+  HybridExerciseInput,
+  HybridFoodInput,
+} from '../api/contracts/repositories.ts';
 import { adminRepo, athleteRepo, authRepo } from './catalystClient';
 import {
   AdminUserSummary,
@@ -571,4 +576,40 @@ export async function estimateAdminFoodMacrosWithAi(
   name: string
 ): Promise<AiEstimateFoodResult> {
   return athleteRepo.estimateFoodWithAi(name);
+}
+
+// ---------------------------------------------------------------------------
+// Global Exercise Catalog Management (Admin / Superadmin)
+// ---------------------------------------------------------------------------
+
+export async function fetchGlobalExercisesCatalog(): Promise<HybridExerciseRecord[]> {
+  const { actorUid, isDemo } = resolveActorContext();
+  if (isDemo || actorUid === 'demo-user') {
+    return [];
+  }
+  const res = await athleteRepo.listHybridExercises();
+  return res.globalExercises;
+}
+
+export async function createAdminGlobalExercise(
+  input: HybridExerciseInput
+): Promise<HybridExerciseRecord> {
+  return adminRepo.createGlobalExercise(input);
+}
+
+export async function updateAdminGlobalExercise(
+  exerciseId: string,
+  input: HybridExerciseInput
+): Promise<HybridExerciseRecord> {
+  return adminRepo.updateGlobalExercise(exerciseId, input);
+}
+
+export async function deleteAdminGlobalExercise(exerciseId: string): Promise<void> {
+  await adminRepo.deleteGlobalExercise(exerciseId);
+}
+
+export async function importAdminGlobalExercises(
+  items: HybridExerciseInput[]
+): Promise<{ insertedCount: number; updatedCount: number; items: HybridExerciseRecord[] }> {
+  return adminRepo.bulkImportGlobalExercises(items);
 }

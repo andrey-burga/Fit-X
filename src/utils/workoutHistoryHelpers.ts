@@ -40,21 +40,36 @@ export function resolvePlannedExerciseDisplay(cfg: PlannedExerciseConfig): {
   name: string;
   muscleGroup: MuscleSubgroup;
   equipment: EquipmentRequired;
+  trackingMode: 'weight_reps' | 'bodyweight_reps' | 'distance_time';
+  defaultRestSeconds: number;
+  technicalNotes?: string;
   instructions?: string[];
   movementPattern: string;
   variants?: string[];
   isCustom: boolean;
+  scope: 'global' | 'personal';
 } {
   const catalogItem = getExerciseById(cfg.exerciseId);
   const resolvedName = catalogItem?.name || cfg.exerciseName || cfg.exerciseId;
+  const resolvedEquipment = catalogItem?.equipment || cfg.equipment || 'barra';
+  const resolvedTrackingMode =
+    cfg.trackingMode ||
+    catalogItem?.trackingMode ||
+    (resolvedEquipment === 'peso_corporal' ? 'bodyweight_reps' : 'weight_reps');
+  const resolvedNotes = cfg.notes || catalogItem?.technicalNotes || catalogItem?.instructions?.[0];
+  const isCustom = Boolean(catalogItem?.isCustom || cfg.exerciseId.startsWith('custom_'));
   return {
     name: resolvedName,
     muscleGroup: normalizeMuscleSubgroup(catalogItem?.muscleGroup || cfg.muscleGroup, resolvedName),
-    equipment: catalogItem?.equipment || cfg.equipment || 'barra',
-    instructions: catalogItem?.instructions,
+    equipment: resolvedEquipment,
+    trackingMode: resolvedTrackingMode,
+    defaultRestSeconds: cfg.restSeconds || catalogItem?.defaultRestSeconds || 90,
+    technicalNotes: resolvedNotes,
+    instructions: catalogItem?.instructions || (resolvedNotes ? [resolvedNotes] : undefined),
     movementPattern: catalogItem?.movementPattern || 'compuesto',
     variants: catalogItem?.variants,
-    isCustom: Boolean(catalogItem?.isCustom || cfg.exerciseId.startsWith('custom_')),
+    isCustom,
+    scope: catalogItem?.scope || (isCustom ? 'personal' : 'global'),
   };
 }
 

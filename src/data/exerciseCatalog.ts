@@ -1,6 +1,8 @@
 import {
   EquipmentRequired,
   ExerciseItem,
+  ExerciseTrackingMode,
+  HybridExerciseRecord,
   MovementPattern,
   MuscleGroup,
   MUSCLE_SUBGROUP_LABELS,
@@ -727,8 +729,127 @@ export const createCustomCatalogExercise = (input: {
   return newExercise;
 };
 
+const EQUIPMENT_LABEL_TO_REQUIRED: Record<string, EquipmentRequired> = {
+  barra: 'barra',
+  mancuernas: 'mancuerna',
+  mancuerna: 'mancuerna',
+  polea: 'polea',
+  máquina: 'maquina',
+  maquina: 'maquina',
+  'peso corporal': 'peso_corporal',
+  peso_corporal: 'peso_corporal',
+  'kettlebell / otro': 'kettlebell',
+  kettlebell: 'kettlebell',
+  bandas: 'bandas',
+};
+
+const EQUIPMENT_REQUIRED_TO_LABEL: Record<EquipmentRequired, string> = {
+  barra: 'Barra',
+  mancuerna: 'Mancuernas',
+  polea: 'Polea',
+  maquina: 'Máquina',
+  peso_corporal: 'Peso Corporal',
+  kettlebell: 'Kettlebell / Otro',
+  bandas: 'Kettlebell / Otro',
+};
+
+export const GLOBAL_EXERCISE_EQUIPMENT_OPTIONS = [
+  'Barra',
+  'Mancuernas',
+  'Polea',
+  'Máquina',
+  'Peso Corporal',
+  'Kettlebell / Otro',
+] as const;
+
+export function toEquipmentRequired(raw?: string): EquipmentRequired {
+  const key = (raw || '').trim().toLowerCase();
+  if (EQUIPMENT_LABEL_TO_REQUIRED[key]) return EQUIPMENT_LABEL_TO_REQUIRED[key];
+  if (key.includes('mancuerna')) return 'mancuerna';
+  if (key.includes('polea') || key.includes('cable')) return 'polea';
+  if (key.includes('maquina') || key.includes('máquina')) return 'maquina';
+  if (key.includes('corporal') || key.includes('calisten')) return 'peso_corporal';
+  if (key.includes('kettlebell')) return 'kettlebell';
+  if (key.includes('banda')) return 'bandas';
+  return 'barra';
+}
+
+export function toEquipmentLabel(raw?: string): string {
+  if (!raw) return 'Barra';
+  const trimmed = raw.trim();
+  const req = toEquipmentRequired(trimmed);
+  if (GLOBAL_EXERCISE_EQUIPMENT_OPTIONS.includes(trimmed as (typeof GLOBAL_EXERCISE_EQUIPMENT_OPTIONS)[number])) {
+    return trimmed;
+  }
+  return EQUIPMENT_REQUIRED_TO_LABEL[req] || 'Barra';
+}
+
+function inferMovementPatternFromName(name: string, equipment: EquipmentRequired): MovementPattern {
+  const n = name.toLowerCase();
+  if (n.includes('sentadilla') || n.includes('prensa') || n.includes('hack')) return 'sentadilla';
+  if (n.includes('zancada') || n.includes('búlgara') || n.includes('bulgara')) return 'zancada';
+  if (n.includes('peso muerto') || n.includes('hip thrust') || n.includes('rumano') || n.includes('buenos días')) {
+    return 'bisagra_cadera';
+  }
+  if (n.includes('press militar') || n.includes('press de hombro')) return 'empuje_vertical';
+  if (n.includes('press') || n.includes('fondo') || n.includes('flexion')) return 'empuje_horizontal';
+  if (n.includes('dominada') || n.includes('jalón') || n.includes('jalon')) return 'traccion_vertical';
+  if (n.includes('remo')) return 'traccion_horizontal';
+  if (n.includes('paseo') || n.includes('transporte') || n.includes('granjero')) return 'transporte';
+  if (equipment === 'peso_corporal' && n.includes('dominada')) return 'traccion_vertical';
+  return 'aislamiento';
+}
+
+export function toExerciseItemFromHybridRecord(record: HybridExerciseRecord): ExerciseItem {
+  const staticMatch = EXERCISE_CATALOG.find(item => item.id === record.id);
+  const equipment = toEquipmentRequired(record.equipment);
+  const normalizedGroup = normalizeMuscleSubgroup(record.muscleSubgroup, record.name);
+  const trackingMode: ExerciseTrackingMode =
+    record.trackingMode === 'bodyweight_reps' || record.trackingMode === 'distance_time'
+      ? record.trackingMode
+      : 'weight_reps';
+  const notes = record.technicalNotes?.trim();
+
+  return {
+    id: record.id,
+    name: record.name,
+    muscleGroup: normalizedGroup,
+    secondaryMuscles: staticMatch?.secondaryMuscles,
+    movementPattern: staticMatch?.movementPattern || inferMovementPatternFromName(record.name, equipment),
+    equipment,
+    trackingMode,
+    defaultRestSeconds: Number.isFinite(record.defaultRestSeconds) ? record.defaultRestSeconds : 90,
+    technicalNotes: notes || staticMatch?.instructions?.join(' ') || '',
+    scope: record.scope,
+    instructions: notes
+      ? [notes]
+      : staticMatch?.instructions || ['Ejecución controlada manteniendo tensión y técnica estricta.'],
+    variants: staticMatch?.variants,
+    isCustom: record.scope === 'personal',
+  };
+}
+
+let runtimeHybridExercisesCatalog: ExerciseItem[] = [];
+
+export const setRuntimeExercisesCatalog = (records: HybridExerciseRecord[]): void => {
+  runtimeHybridExercisesCatalog = records.map(toExerciseItemFromHybridRecord);
+};
+
+export const getRuntimeExercisesCatalog = (): ExerciseItem[] => {
+  return runtimeHybridExercisesCatalog;
+};
+
 export const getAllExercises = (): ExerciseItem[] => {
-  return [...getCustomExercises(), ...EXERCISE_CATALOG];
+  const localCustom = getCustomExercises();
+  if (runtimeHybridExercisesCatalog.length > 0) {
+    const knownIds = new Set(runtimeHybridExercisesCatalog.map(ex => ex.id));
+    const knownNames = new Set(runtimeHybridExercisesCatalog.map(ex => ex.name.trim().toLowerCase()));
+    const extraLocalCustom = localCustom.filter(
+      ex => !knownIds.has(ex.id) && !knownNames.has(ex.name.trim().toLowerCase())
+    );
+    return [...extraLocalCustom, ...runtimeHybridExercisesCatalog];
+  }
+  return [...localCustom, ...EXERCISE_CATALOG];
 };
 
 /**

@@ -172,7 +172,11 @@ export type AdminAuditAction =
   | 'superadmin_bootstrapped_offline'
   | 'superadmin_bootstrap_recovered_offline'
   | 'access_denied'
-  | 'directory_synced';
+  | 'directory_synced'
+  | 'global_exercise_created'
+  | 'global_exercise_updated'
+  | 'global_exercise_deleted'
+  | 'global_exercises_imported';
 
 export type AdminAuditQuickFilter = 'all' | 'access' | 'invitations' | 'security';
 

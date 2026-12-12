@@ -41,7 +41,8 @@ export type UserDataEntityType =
   | 'CARDIO_SESSION'
   | 'NOTIFICATION'
   | 'biometric_log'
-  | 'CUSTOM_FOOD';
+  | 'CUSTOM_FOOD'
+  | 'CUSTOM_EXERCISE';
 
 export const CATALYST_PLATFORM_LIMITS = {
   MAX_ITEM_BYTES: 400 * 1024, // 400 KB official Catalyst NoSQL hard limit
@@ -259,6 +260,7 @@ export const KeyBuilders = {
   notificationSk: (createdAtIso: string, notificationId: string) =>
     `NOTIF#${assertNonEmptyId(createdAtIso, 'createdAtIso')}#${assertNonEmptyId(notificationId, 'notificationId')}`,
   customFoodSk: (foodId: string) => `FOOD#${assertNonEmptyId(foodId, 'foodId')}`,
+  customExerciseSk: (exerciseId: string) => `EXERCISE#${assertNonEmptyId(exerciseId, 'exerciseId')}`,
 
   invitePk: (inviteId: string) => `INVITE#${assertNonEmptyId(inviteId, 'inviteId')}`,
 

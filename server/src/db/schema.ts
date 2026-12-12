@@ -8,6 +8,7 @@
 import { isDatabaseConfigured, withTransaction } from './neonPool.js';
 import { seedInitialSuperadminIfEmpty } from './authQueries.js';
 import { seedGlobalFoodsIfEmpty } from './foodCatalogQueries.js';
+import { seedGlobalExercisesIfEmpty } from './exerciseCatalogQueries.js';
 
 const SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -115,6 +116,23 @@ const SCHEMA_STATEMENTS: readonly string[] = [
 
   `CREATE INDEX IF NOT EXISTS idx_global_foods_name_lower
     ON global_foods (LOWER(name));`,
+
+  `CREATE TABLE IF NOT EXISTS global_exercises (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    muscle_subgroup TEXT NOT NULL,
+    equipment TEXT NOT NULL DEFAULT 'Barra',
+    tracking_mode TEXT NOT NULL DEFAULT 'weight_reps',
+    default_rest_seconds INTEGER NOT NULL DEFAULT 90,
+    technical_notes TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );`,
+
+  `CREATE INDEX IF NOT EXISTS idx_global_exercises_subgroup
+    ON global_exercises (muscle_subgroup);`,
+
+  `CREATE INDEX IF NOT EXISTS idx_global_exercises_name_lower
+    ON global_exercises (LOWER(name));`,
 ];
 
 let pendingMigration: Promise<{ initialized: boolean; skipped: boolean }> | null = null;
@@ -139,6 +157,7 @@ export async function ensureDatabaseSchema(): Promise<{
       });
       await seedInitialSuperadminIfEmpty();
       await seedGlobalFoodsIfEmpty();
+      await seedGlobalExercisesIfEmpty();
       migrationCompleted = true;
       console.log(
         JSON.stringify({
@@ -150,6 +169,7 @@ export async function ensureDatabaseSchema(): Promise<{
             'audit_logs',
             'system_control',
             'global_foods',
+            'global_exercises',
           ],
         })
       );

@@ -26,8 +26,27 @@ import {
   HybridFoodRecord,
 } from '../types/nutrition';
 import {
+  ExerciseTrackingMode,
+  HybridExerciseRecord,
+  MACRO_REGION_META,
+  MACRO_REGION_ORDER,
+  MUSCLE_SUBGROUP_LABELS,
+  MUSCLE_SUBGROUP_ORDER,
+  MuscleMacroRegion,
+  MuscleSubgroup,
+  formatMuscleSubgroupLabel,
+  matchesMuscleFilter,
+  normalizeMuscleSubgroup,
+} from '../types/workout';
+import {
+  GLOBAL_EXERCISE_EQUIPMENT_OPTIONS,
+  toEquipmentLabel,
+} from '../data/exerciseCatalog';
+import {
+  createAdminGlobalExercise,
   createAdminGlobalFood,
   createInvitation,
+  deleteAdminGlobalExercise,
   deleteAdminGlobalFood,
   estimateAdminFoodMacrosWithAi,
   fetchAdminInvitations,
@@ -35,11 +54,14 @@ import {
   fetchAdminUserDetail,
   fetchAdminUserDirectory,
   fetchAuditLogs,
+  fetchGlobalExercisesCatalog,
   fetchGlobalFoodsCatalog,
+  importAdminGlobalExercises,
   importAdminGlobalFoods,
   requestUserPasswordReset,
   revokeInvitation,
   revokeUserSessions,
+  updateAdminGlobalExercise,
   updateAdminGlobalFood,
   updateUserRole,
   updateUserStatus,
@@ -53,7 +75,13 @@ import {
   translateAuditLog,
 } from '../utils/adminAuditFormat';
 
-type AdminTab = 'users' | 'invitations' | 'audit' | 'foods';
+type AdminTab = 'users' | 'invitations' | 'audit' | 'foods' | 'exercises';
+
+const TRACKING_MODE_LABELS: Record<ExerciseTrackingMode, string> = {
+  weight_reps: 'Peso × Reps',
+  bodyweight_reps: 'Peso corporal / Lastre',
+  distance_time: 'Distancia / Tiempo',
+};
 
 const EMPTY_OVERVIEW: AdminPlatformOverview = {
   totalUsers: 0,
@@ -103,7 +131,7 @@ function getInviteStatusClass(status: AdminInvitationModel['status']): string {
 }
 
 export const AdminUsersView: React.FC = () => {
-  const { currentUserRole, currentUser, showToast, refreshFoodsCatalog } = useApp();
+  const { currentUserRole, currentUser, showToast, refreshFoodsCatalog, refreshExercisesCatalog } = useApp();
   const isSuperadmin = currentUserRole === 'superadmin';
 
   // Active tab
@@ -183,6 +211,26 @@ export const AdminUsersView: React.FC = () => {
   const [importFoodsJson, setImportFoodsJson] = useState<string>('');
   const [isImportingFoods, setIsImportingFoods] = useState<boolean>(false);
 
+  // Global Exercise Catalog state
+  const [globalExercisesList, setGlobalExercisesList] = useState<HybridExerciseRecord[]>([]);
+  const [loadingExercises, setLoadingExercises] = useState<boolean>(false);
+  const [exerciseSearch, setExerciseSearch] = useState<string>('');
+  const [exerciseMacroFilter, setExerciseMacroFilter] = useState<MuscleMacroRegion | 'all'>('all');
+  const [exerciseSubgroupFilter, setExerciseSubgroupFilter] = useState<MuscleSubgroup | 'all'>('all');
+  const [isExerciseModalOpen, setIsExerciseModalOpen] = useState<boolean>(false);
+  const [editingGlobalExercise, setEditingGlobalExercise] = useState<HybridExerciseRecord | null>(null);
+  const [exFormName, setExFormName] = useState<string>('');
+  const [exFormSubgroup, setExFormSubgroup] = useState<MuscleSubgroup>('pectoral');
+  const [exFormEquipment, setExFormEquipment] = useState<string>('Barra');
+  const [exFormTrackingMode, setExFormTrackingMode] = useState<ExerciseTrackingMode>('weight_reps');
+  const [exFormRestSeconds, setExFormRestSeconds] = useState<string>('90');
+  const [exFormNotes, setExFormNotes] = useState<string>('');
+  const [isSavingGlobalExercise, setIsSavingGlobalExercise] = useState<boolean>(false);
+  const [deleteTargetExercise, setDeleteTargetExercise] = useState<HybridExerciseRecord | null>(null);
+  const [isImportExercisesModalOpen, setIsImportExercisesModalOpen] = useState<boolean>(false);
+  const [importExercisesJson, setImportExercisesJson] = useState<string>('');
+  const [isImportingExercises, setIsImportingExercises] = useState<boolean>(false);
+
   const loadOverview = useCallback(async () => {
     setOverviewLoading(true);
     try {
@@ -257,10 +305,23 @@ export const AdminUsersView: React.FC = () => {
     }
   }, [showToast]);
 
+  const loadGlobalExercises = useCallback(async () => {
+    setLoadingExercises(true);
+    try {
+      const items = await fetchGlobalExercisesCatalog();
+      setGlobalExercisesList(items);
+    } catch (err: any) {
+      showToast(err.message || 'Error al cargar catálogo global de ejercicios', 'warning');
+    } finally {
+      setLoadingExercises(false);
+    }
+  }, [showToast]);
+
   useEffect(() => {
     void loadOverview();
     void loadGlobalFoods();
-  }, [loadOverview, loadGlobalFoods]);
+    void loadGlobalExercises();
+  }, [loadOverview, loadGlobalFoods, loadGlobalExercises]);
 
   useEffect(() => {
     void loadDirectory();
@@ -273,8 +334,10 @@ export const AdminUsersView: React.FC = () => {
       void loadAuditLogs();
     } else if (activeTab === 'foods') {
       void loadGlobalFoods();
+    } else if (activeTab === 'exercises') {
+      void loadGlobalExercises();
     }
-  }, [activeTab, loadInvitations, loadAuditLogs, loadGlobalFoods]);
+  }, [activeTab, loadInvitations, loadAuditLogs, loadGlobalFoods, loadGlobalExercises]);
 
   const handleOpenInspector = async (uid: string) => {
     setIsInspectorOpen(true);
@@ -717,6 +780,181 @@ export const AdminUsersView: React.FC = () => {
     }
   };
 
+  const filteredGlobalExercises = useMemo(() => {
+    const q = exerciseSearch.trim().toLowerCase();
+    return globalExercisesList.filter(ex => {
+      if (
+        exerciseMacroFilter !== 'all' &&
+        !matchesMuscleFilter(ex.muscleSubgroup, ex.name, exerciseMacroFilter)
+      ) {
+        return false;
+      }
+      if (
+        exerciseSubgroupFilter !== 'all' &&
+        normalizeMuscleSubgroup(ex.muscleSubgroup, ex.name) !== exerciseSubgroupFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      const subgroupLabel = formatMuscleSubgroupLabel(ex.muscleSubgroup, ex.name).toLowerCase();
+      return (
+        ex.name.toLowerCase().includes(q) ||
+        subgroupLabel.includes(q) ||
+        ex.equipment.toLowerCase().includes(q) ||
+        (ex.technicalNotes || '').toLowerCase().includes(q)
+      );
+    });
+  }, [globalExercisesList, exerciseSearch, exerciseMacroFilter, exerciseSubgroupFilter]);
+
+  const openCreateExerciseModal = () => {
+    setEditingGlobalExercise(null);
+    setExFormName('');
+    setExFormSubgroup('pectoral');
+    setExFormEquipment('Barra');
+    setExFormTrackingMode('weight_reps');
+    setExFormRestSeconds('90');
+    setExFormNotes('');
+    setIsExerciseModalOpen(true);
+  };
+
+  const openEditExerciseModal = (ex: HybridExerciseRecord) => {
+    setEditingGlobalExercise(ex);
+    setExFormName(ex.name);
+    setExFormSubgroup(normalizeMuscleSubgroup(ex.muscleSubgroup, ex.name));
+    setExFormEquipment(toEquipmentLabel(ex.equipment));
+    setExFormTrackingMode(ex.trackingMode || 'weight_reps');
+    setExFormRestSeconds(String(ex.defaultRestSeconds || 90));
+    setExFormNotes(ex.technicalNotes || '');
+    setIsExerciseModalOpen(true);
+  };
+
+  const handleSaveGlobalExercise = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = exFormName.trim();
+    if (cleanName.length < 2) {
+      showToast('El nombre del ejercicio debe tener al menos 2 caracteres.', 'warning');
+      return;
+    }
+    const parsedRest = Math.round(Number(exFormRestSeconds || 90));
+    if (!Number.isFinite(parsedRest) || parsedRest < 15 || parsedRest > 600) {
+      showToast('El descanso por defecto debe estar entre 15 y 600 segundos.', 'warning');
+      return;
+    }
+
+    setIsSavingGlobalExercise(true);
+    try {
+      const payload = {
+        name: cleanName,
+        muscleSubgroup: exFormSubgroup,
+        equipment: exFormEquipment.trim() || 'Barra',
+        trackingMode: exFormTrackingMode,
+        defaultRestSeconds: parsedRest,
+        technicalNotes: exFormNotes.trim().slice(0, 600),
+      };
+
+      if (editingGlobalExercise) {
+        await updateAdminGlobalExercise(editingGlobalExercise.id, payload);
+        showToast(`Ejercicio "${cleanName}" actualizado en catálogo global.`, 'success');
+      } else {
+        await createAdminGlobalExercise(payload);
+        showToast(`Ejercicio "${cleanName}" publicado en catálogo global.`, 'success');
+      }
+      setIsExerciseModalOpen(false);
+      await loadGlobalExercises();
+      await refreshExercisesCatalog();
+    } catch (err: any) {
+      showToast(err.message || 'No se pudo guardar el ejercicio global', 'warning');
+    } finally {
+      setIsSavingGlobalExercise(false);
+    }
+  };
+
+  const handleConfirmDeleteGlobalExercise = async () => {
+    if (!deleteTargetExercise) return;
+    setIsSavingGlobalExercise(true);
+    try {
+      await deleteAdminGlobalExercise(deleteTargetExercise.id);
+      showToast(`Ejercicio "${deleteTargetExercise.name}" eliminado del catálogo global.`, 'info');
+      setDeleteTargetExercise(null);
+      await loadGlobalExercises();
+      await refreshExercisesCatalog();
+    } catch (err: any) {
+      showToast(err.message || 'No se pudo eliminar el ejercicio global', 'warning');
+    } finally {
+      setIsSavingGlobalExercise(false);
+    }
+  };
+
+  const handleImportGlobalExercisesSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(importExercisesJson);
+    } catch {
+      showToast('El texto ingresado no es un JSON válido.', 'warning');
+      return;
+    }
+
+    if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > 200) {
+      showToast('Ingresa un arreglo JSON de entre 1 y 200 ejercicios.', 'warning');
+      return;
+    }
+
+    const normalized = [];
+    for (let i = 0; i < parsed.length; i++) {
+      const row = parsed[i] as Record<string, unknown>;
+      const name = typeof row?.name === 'string' ? row.name.trim() : '';
+      const rawSubgroup = String(
+        row?.muscleSubgroup ?? row?.muscle_subgroup ?? row?.muscleGroup ?? ''
+      );
+      const muscleSubgroup = normalizeMuscleSubgroup(rawSubgroup, name);
+      if (name.length < 2) {
+        showToast(`Elemento #${i + 1} inválido: el nombre debe tener al menos 2 caracteres.`, 'warning');
+        return;
+      }
+      if (!MUSCLE_SUBGROUP_ORDER.includes(muscleSubgroup)) {
+        showToast(`Elemento #${i + 1} inválido: subgrupo muscular no reconocido.`, 'warning');
+        return;
+      }
+      const equipment = toEquipmentLabel(String(row?.equipment ?? 'Barra'));
+      const rawMode = String(row?.trackingMode ?? row?.tracking_mode ?? 'weight_reps');
+      const trackingMode: ExerciseTrackingMode =
+        rawMode === 'bodyweight_reps' || rawMode === 'distance_time' ? rawMode : 'weight_reps';
+      const restRaw = Number(row?.defaultRestSeconds ?? row?.default_rest_seconds ?? 90);
+      const defaultRestSeconds =
+        Number.isFinite(restRaw) && restRaw >= 15 && restRaw <= 600 ? Math.round(restRaw) : 90;
+      const technicalNotes = String(row?.technicalNotes ?? row?.technical_notes ?? '')
+        .trim()
+        .slice(0, 600);
+
+      normalized.push({
+        name,
+        muscleSubgroup,
+        equipment,
+        trackingMode,
+        defaultRestSeconds,
+        technicalNotes,
+      });
+    }
+
+    setIsImportingExercises(true);
+    try {
+      const res = await importAdminGlobalExercises(normalized);
+      showToast(
+        `Importación lista: ${res.insertedCount} nuevos y ${res.updatedCount} actualizados.`,
+        'success'
+      );
+      setIsImportExercisesModalOpen(false);
+      setImportExercisesJson('');
+      await loadGlobalExercises();
+      await refreshExercisesCatalog();
+    } catch (err: any) {
+      showToast(err.message || 'No se pudo importar el lote de ejercicios', 'warning');
+    } finally {
+      setIsImportingExercises(false);
+    }
+  };
+
   const isInspectingSelf = Boolean(detailUser && currentUser?.id && detailUser.uid === currentUser.id);
 
   return (
@@ -742,6 +980,7 @@ export const AdminUsersView: React.FC = () => {
               if (activeTab === 'invitations') void loadInvitations();
               if (activeTab === 'audit') void loadAuditLogs();
               if (activeTab === 'foods') void loadGlobalFoods();
+              if (activeTab === 'exercises') void loadGlobalExercises();
             }}
             className="min-h-[44px] px-3.5 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container text-on-surface border border-surface-container text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
@@ -901,6 +1140,17 @@ export const AdminUsersView: React.FC = () => {
           }`}
         >
           Catálogo de Alimentos · <span className="tabular-nums">{globalFoodsList.length}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('exercises')}
+          className={`min-h-[40px] px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'exercises'
+              ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+              : 'text-on-surface-variant hover:text-on-surface'
+          }`}
+        >
+          Catálogo de Ejercicios · <span className="tabular-nums">{globalExercisesList.length}</span>
         </button>
       </div>
 
@@ -2269,6 +2519,451 @@ export const AdminUsersView: React.FC = () => {
                 className="min-h-[40px] px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs disabled:opacity-50 cursor-pointer"
               >
                 {isSavingGlobalFood ? 'Eliminando...' : 'Confirmar eliminación'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 8. TAB 5: Global Verified Exercise Catalog */}
+      {activeTab === 'exercises' && (
+        <section className="flex flex-col gap-4">
+          <div className="p-4 bg-surface-container-low rounded-xl border border-surface-container flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+            <div className="flex flex-col sm:flex-row gap-2 flex-1 flex-wrap">
+              <div className="relative flex-1 min-w-[200px] lg:max-w-xs">
+                <span className="material-symbols-outlined absolute left-3 top-2.5 text-on-surface-variant text-[18px]">
+                  search
+                </span>
+                <input
+                  type="text"
+                  placeholder="Buscar ejercicio, equipo o notas..."
+                  value={exerciseSearch}
+                  onChange={e => setExerciseSearch(e.target.value)}
+                  className="w-full min-h-[40px] pl-9 pr-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface placeholder:text-on-surface-variant/70 border border-transparent focus:border-primary focus:outline-hidden"
+                />
+              </div>
+
+              <select
+                value={exerciseMacroFilter}
+                onChange={e => {
+                  const next = e.target.value as MuscleMacroRegion | 'all';
+                  setExerciseMacroFilter(next);
+                  setExerciseSubgroupFilter('all');
+                }}
+                aria-label="Filtrar región muscular"
+                className="min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+              >
+                <option value="all">Todas las regiones</option>
+                {MACRO_REGION_ORDER.map(region => (
+                  <option key={region} value={region}>
+                    {MACRO_REGION_META[region].label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={exerciseSubgroupFilter}
+                onChange={e => setExerciseSubgroupFilter(e.target.value as MuscleSubgroup | 'all')}
+                aria-label="Filtrar subgrupo muscular"
+                className="min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+              >
+                <option value="all">Todos los subgrupos (15)</option>
+                {(exerciseMacroFilter === 'all'
+                  ? MUSCLE_SUBGROUP_ORDER
+                  : MACRO_REGION_META[exerciseMacroFilter].subgroups
+                ).map(subgroup => (
+                  <option key={subgroup} value={subgroup}>
+                    {MUSCLE_SUBGROUP_LABELS[subgroup]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setImportExercisesJson('');
+                  setIsImportExercisesModalOpen(true);
+                }}
+                className="min-h-[40px] px-3.5 py-2 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span className="material-symbols-outlined text-[16px]">upload_file</span>
+                <span>Importar JSON</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={openCreateExerciseModal}
+                className="min-h-[40px] px-4 py-2 rounded-lg bg-primary hover:bg-primary/90 text-on-primary text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span className="material-symbols-outlined text-[16px]">add</span>
+                <span>Nuevo ejercicio</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-surface-container-low rounded-xl border border-surface-container overflow-hidden">
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-surface-container bg-surface-container/40 text-[11px] text-on-surface-variant font-semibold">
+                    <th className="py-3 px-4">Ejercicio</th>
+                    <th className="py-3 px-4">Subgrupo muscular</th>
+                    <th className="py-3 px-4">Equipamiento</th>
+                    <th className="py-3 px-4">Modo de registro</th>
+                    <th className="py-3 px-4 text-right">Descanso</th>
+                    <th className="py-3 px-4">Notas técnicas</th>
+                    <th className="py-3 px-4 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-surface-container text-xs">
+                  {loadingExercises ? (
+                    <tr>
+                      <td colSpan={7} className="py-12 text-center text-on-surface-variant">
+                        Cargando catálogo global de ejercicios...
+                      </td>
+                    </tr>
+                  ) : filteredGlobalExercises.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-12 text-center text-on-surface-variant">
+                        No hay ejercicios que coincidan con tu búsqueda.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredGlobalExercises.map(ex => (
+                      <tr key={ex.id} className="hover:bg-surface-container/30 transition-colors">
+                        <td className="py-3 px-4 font-semibold text-on-surface">{ex.name}</td>
+                        <td className="py-3 px-4 text-primary font-medium">
+                          {formatMuscleSubgroupLabel(ex.muscleSubgroup, ex.name)}
+                        </td>
+                        <td className="py-3 px-4 text-on-surface-variant">{toEquipmentLabel(ex.equipment)}</td>
+                        <td className="py-3 px-4">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-surface-container text-[11px] font-medium text-on-surface">
+                            {TRACKING_MODE_LABELS[ex.trackingMode || 'weight_reps']}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-semibold text-on-surface tabular-nums">
+                          {ex.defaultRestSeconds}s
+                        </td>
+                        <td className="py-3 px-4 text-on-surface-variant max-w-xs truncate">
+                          {ex.technicalNotes || '—'}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="inline-flex items-center gap-1.5 justify-end">
+                            <button
+                              type="button"
+                              onClick={() => openEditExerciseModal(ex)}
+                              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-medium cursor-pointer whitespace-nowrap"
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTargetExercise(ex)}
+                              className="min-h-[36px] px-2.5 py-1 rounded-lg border border-error/30 text-error hover:bg-error-container/20 font-medium cursor-pointer whitespace-nowrap"
+                            >
+                              Eliminar
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Cards */}
+            <div className="md:hidden divide-y divide-surface-container">
+              {loadingExercises ? (
+                <div className="py-10 text-center text-xs text-on-surface-variant">
+                  Cargando catálogo global de ejercicios...
+                </div>
+              ) : filteredGlobalExercises.length === 0 ? (
+                <div className="py-10 px-4 text-center text-xs text-on-surface-variant">
+                  No hay ejercicios que coincidan con tu búsqueda.
+                </div>
+              ) : (
+                filteredGlobalExercises.map(ex => (
+                  <div key={ex.id} className="p-4 flex flex-col gap-2 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-on-surface truncate">{ex.name}</p>
+                        <p className="text-[11px] text-primary font-medium mt-0.5">
+                          {formatMuscleSubgroupLabel(ex.muscleSubgroup, ex.name)} · {toEquipmentLabel(ex.equipment)}
+                        </p>
+                      </div>
+                      <span className="font-bold text-on-surface tabular-nums shrink-0">
+                        {ex.defaultRestSeconds}s
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] text-on-surface-variant">
+                      <span className="px-2 py-0.5 rounded bg-surface-container text-on-surface font-medium">
+                        {TRACKING_MODE_LABELS[ex.trackingMode || 'weight_reps']}
+                      </span>
+                      {ex.technicalNotes && <span className="truncate">{ex.technicalNotes}</span>}
+                    </div>
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditExerciseModal(ex)}
+                        className="min-h-[40px] px-3 py-1.5 rounded-lg bg-surface-container text-on-surface font-medium cursor-pointer"
+                      >
+                        Editar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTargetExercise(ex)}
+                        className="min-h-[40px] px-3 py-1.5 rounded-lg border border-error/30 text-error font-medium cursor-pointer"
+                      >
+                        Eliminar
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 15. Create / Edit Global Exercise Modal */}
+      {isExerciseModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="global-exercise-modal-title"
+        >
+          <div
+            className="fixed inset-0 bg-inverse-surface/40 backdrop-blur-xs"
+            onClick={() => setIsExerciseModalOpen(false)}
+          />
+          <div className="relative w-full max-w-lg bg-surface-container-lowest rounded-2xl p-5 shadow-xl z-10 border border-surface-container max-h-[90vh] overflow-y-auto">
+            <h3 id="global-exercise-modal-title" className="text-base font-bold text-on-surface">
+              {editingGlobalExercise ? 'Editar ejercicio global' : 'Nuevo ejercicio verificado'}
+            </h3>
+            <p className="text-xs text-on-surface-variant mt-1">
+              Visible inmediatamente para todos los atletas y para el Generador de Rutinas IA en Neon DB.
+            </p>
+
+            <form onSubmit={handleSaveGlobalExercise} className="mt-4 flex flex-col gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                  Nombre del ejercicio *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={exFormName}
+                  onChange={e => setExFormName(e.target.value)}
+                  placeholder="Ej. Remo en máquina Hammer unilateral"
+                  className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                    Subgrupo muscular (15 canónicos) *
+                  </label>
+                  <select
+                    value={exFormSubgroup}
+                    onChange={e => setExFormSubgroup(e.target.value as MuscleSubgroup)}
+                    className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+                  >
+                    {MACRO_REGION_ORDER.map(region => (
+                      <optgroup key={region} label={MACRO_REGION_META[region].label}>
+                        {MACRO_REGION_META[region].subgroups.map(sg => (
+                          <option key={sg} value={sg}>
+                            {MUSCLE_SUBGROUP_LABELS[sg]}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                    Equipamiento *
+                  </label>
+                  <select
+                    value={exFormEquipment}
+                    onChange={e => setExFormEquipment(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+                  >
+                    {GLOBAL_EXERCISE_EQUIPMENT_OPTIONS.map(opt => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                    Modo de registro *
+                  </label>
+                  <select
+                    value={exFormTrackingMode}
+                    onChange={e => setExFormTrackingMode(e.target.value as ExerciseTrackingMode)}
+                    className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+                  >
+                    <option value="weight_reps">Peso × Reps</option>
+                    <option value="bodyweight_reps">Peso corporal / Lastre</option>
+                    <option value="distance_time">Distancia / Tiempo</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                    Descanso sugerido (seg) *
+                  </label>
+                  <input
+                    type="number"
+                    min={15}
+                    max={600}
+                    step={5}
+                    required
+                    value={exFormRestSeconds}
+                    onChange={e => setExFormRestSeconds(e.target.value)}
+                    className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface tabular-nums border border-transparent focus:border-primary focus:outline-hidden"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-on-surface-variant mb-1.5">
+                  Notas técnicas y biomecánica
+                </label>
+                <textarea
+                  rows={3}
+                  maxLength={600}
+                  value={exFormNotes}
+                  onChange={e => setExFormNotes(e.target.value)}
+                  placeholder="Ej. Control excéntrico de 2-3 s, escápulas retraídas y recorrido completo sin inercia."
+                  className="w-full p-3 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 mt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsExerciseModalOpen(false)}
+                  className="min-h-[40px] px-3.5 py-2 rounded-lg bg-surface-container text-on-surface text-xs font-medium cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingGlobalExercise}
+                  className="min-h-[40px] px-4 py-2 rounded-lg bg-primary text-on-primary font-semibold text-xs disabled:opacity-50 cursor-pointer"
+                >
+                  {isSavingGlobalExercise
+                    ? 'Guardando...'
+                    : editingGlobalExercise
+                      ? 'Guardar cambios'
+                      : 'Publicar ejercicio'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 16. Bulk Import Global Exercises Modal */}
+      {isImportExercisesModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="import-exercises-title"
+        >
+          <div
+            className="fixed inset-0 bg-inverse-surface/40 backdrop-blur-xs"
+            onClick={() => setIsImportExercisesModalOpen(false)}
+          />
+          <div className="relative w-full max-w-lg bg-surface-container-lowest rounded-2xl p-5 shadow-xl z-10 border border-surface-container">
+            <h3 id="import-exercises-title" className="text-base font-bold text-on-surface">
+              Importar ejercicios globales (JSON)
+            </h3>
+            <p className="text-xs text-on-surface-variant mt-1">
+              Pega un arreglo JSON con hasta 200 ejercicios (`name`, `muscleSubgroup`, `equipment`,
+              `trackingMode`, `defaultRestSeconds`, `technicalNotes`).
+            </p>
+
+            <form onSubmit={handleImportGlobalExercisesSubmit} className="mt-4 flex flex-col gap-3">
+              <textarea
+                rows={8}
+                required
+                value={importExercisesJson}
+                onChange={e => setImportExercisesJson(e.target.value)}
+                placeholder={'[\n  {\n    "name": "Remo en máquina Hammer unilateral",\n    "muscleSubgroup": "dorsal_ancho",\n    "equipment": "Máquina",\n    "trackingMode": "weight_reps",\n    "defaultRestSeconds": 90,\n    "technicalNotes": "Lleva el codo pegado al costado hacia la cadera."\n  }\n]'}
+                className="w-full p-3 bg-surface-container rounded-lg text-xs font-mono text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
+              />
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsImportExercisesModalOpen(false)}
+                  className="min-h-[40px] px-3.5 py-2 rounded-lg bg-surface-container text-on-surface text-xs font-medium cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isImportingExercises}
+                  className="min-h-[40px] px-4 py-2 rounded-lg bg-primary text-on-primary font-semibold text-xs disabled:opacity-50 cursor-pointer"
+                >
+                  {isImportingExercises ? 'Importando...' : 'Importar lote'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 17. Delete Global Exercise Confirmation Modal */}
+      {deleteTargetExercise && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-exercise-title"
+        >
+          <div
+            className="fixed inset-0 bg-inverse-surface/40 backdrop-blur-xs"
+            onClick={() => setDeleteTargetExercise(null)}
+          />
+          <div className="relative w-full max-w-md bg-surface-container-lowest rounded-2xl p-5 shadow-xl z-10 border border-surface-container">
+            <h3 id="delete-exercise-title" className="text-base font-bold text-on-surface">
+              Eliminar ejercicio global
+            </h3>
+            <p className="text-xs text-on-surface-variant mt-1">
+              ¿Deseas eliminar <strong className="text-on-surface">{deleteTargetExercise.name}</strong>{' '}
+              del catálogo verificado? Tus rutinas e historiales existentes seguirán funcionando sin cambios.
+            </p>
+
+            <div className="flex items-center justify-end gap-2 mt-4">
+              <button
+                type="button"
+                onClick={() => setDeleteTargetExercise(null)}
+                className="min-h-[40px] px-3.5 py-2 rounded-lg bg-surface-container text-on-surface text-xs font-medium cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteGlobalExercise}
+                disabled={isSavingGlobalExercise}
+                className="min-h-[40px] px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs disabled:opacity-50 cursor-pointer"
+              >
+                {isSavingGlobalExercise ? 'Eliminando...' : 'Confirmar eliminación'}
               </button>
             </div>
           </div>

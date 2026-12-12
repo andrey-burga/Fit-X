@@ -3,6 +3,8 @@ import {
   createCustomCatalogExercise,
   getAllExercises,
   searchExercises,
+  toEquipmentLabel,
+  toExerciseItemFromHybridRecord,
 } from '../../data/exerciseCatalog';
 import {
   EquipmentRequired,
@@ -94,15 +96,16 @@ function buildDefaultPlannedConfig(exercise: ExerciseItem, orderIndex: number): 
     exerciseName: exercise.name,
     muscleGroup: exercise.muscleGroup,
     equipment: exercise.equipment,
+    ...(exercise.trackingMode ? { trackingMode: exercise.trackingMode } : {}),
     orderIndex,
     sets: isHeavyCompound ? 4 : 3,
     repsMin: isIsolation ? 12 : isHeavyCompound ? 6 : 8,
     repsMax: isIsolation ? 15 : isHeavyCompound ? 8 : 10,
     targetRir: isIsolation ? 1 : 2,
     targetWeightKg: undefined,
-    restSeconds: isHeavyCompound ? 150 : isIsolation ? 60 : 90,
+    restSeconds: exercise.defaultRestSeconds ?? (isHeavyCompound ? 120 : isIsolation ? 60 : 90),
     tempo: '2-0-1-0',
-    notes: exercise.instructions?.[0] || '',
+    notes: exercise.technicalNotes || exercise.instructions?.[0] || '',
   };
 }
 
@@ -237,8 +240,10 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
   const [customName, setCustomName] = useState<string>('');
   const [customMuscle, setCustomMuscle] = useState<MuscleSubgroup>('pectoral');
   const [customEquipment, setCustomEquipment] = useState<EquipmentRequired>('maquina');
+  const [customSavePersonal, setCustomSavePersonal] = useState<boolean>(true);
+  const [isCreatingCustom, setIsCreatingCustom] = useState<boolean>(false);
 
-  const { isDemoMode } = useApp();
+  const { isDemoMode, hybridExercises, createPersonalExercise } = useApp();
 
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -388,8 +393,9 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
 
   const filteredCatalog = useMemo(() => {
     void catalogRevision;
+    void hybridExercises;
     return searchExercises(exerciseSearch, muscleFilter, undefined, macroFilter);
-  }, [exerciseSearch, muscleFilter, macroFilter, catalogRevision]);
+  }, [exerciseSearch, muscleFilter, macroFilter, catalogRevision, hybridExercises]);
 
   const availableSubgroupChips = useMemo(() => {
     if (macroFilter === 'todos') {
@@ -498,12 +504,42 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
     setErrorMessage(null);
   };
 
-  const handleCreateAndAddCustomExercise = () => {
+  const handleCreateAndAddCustomExercise = async () => {
     const trimmed = customName.trim();
     if (!trimmed) {
       setErrorMessage('Escribe el nombre del ejercicio personalizado.');
       return;
     }
+
+    setErrorMessage(null);
+    if (customSavePersonal) {
+      setIsCreatingCustom(true);
+      try {
+        const record = await createPersonalExercise({
+          name: trimmed,
+          muscleSubgroup: customMuscle,
+          equipment: toEquipmentLabel(customEquipment),
+          trackingMode: customEquipment === 'peso_corporal' ? 'bodyweight_reps' : 'weight_reps',
+          defaultRestSeconds: 90,
+          technicalNotes: '',
+        });
+        const createdItem = toExerciseItemFromHybridRecord(record);
+        setCatalogRevision(r => r + 1);
+        handleAddExerciseToSelectedDay(createdItem);
+        setCustomName('');
+        setShowCustomForm(false);
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : 'No se pudo guardar el ejercicio en Mis Ejercicios.'
+        );
+      } finally {
+        setIsCreatingCustom(false);
+      }
+      return;
+    }
+
     const created = createCustomCatalogExercise({
       name: trimmed,
       muscleGroup: customMuscle,
@@ -1200,21 +1236,33 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                             </select>
                           </div>
                         </div>
-                        <div className="flex justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setShowCustomForm(false)}
-                            className="px-3 py-1.5 rounded-lg bg-surface-container text-xs font-semibold text-on-surface cursor-pointer"
-                          >
-                            Cancelar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleCreateAndAddCustomExercise}
-                            className="px-3.5 py-1.5 rounded-lg bg-primary text-on-primary text-xs font-bold cursor-pointer hover:bg-primary-container"
-                          >
-                            Crear y añadir al día
-                          </button>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+                          <label className="inline-flex items-center gap-2 text-xs text-on-surface cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={customSavePersonal}
+                              onChange={e => setCustomSavePersonal(e.target.checked)}
+                              className="w-4 h-4 accent-primary rounded"
+                            />
+                            <span>Guardar en Mis Ejercicios para futuras rutinas</span>
+                          </label>
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setShowCustomForm(false)}
+                              className="px-3 py-1.5 rounded-lg bg-surface-container text-xs font-semibold text-on-surface cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleCreateAndAddCustomExercise()}
+                              disabled={isCreatingCustom}
+                              className="px-3.5 py-1.5 rounded-lg bg-primary text-on-primary text-xs font-bold cursor-pointer hover:bg-primary-container disabled:opacity-50"
+                            >
+                              {isCreatingCustom ? 'Guardando...' : 'Crear y añadir al día'}
+                            </button>
+                          </div>
                         </div>
                       </div>
                     )}
@@ -1316,13 +1364,19 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                             className="p-2.5 rounded-xl bg-surface-container-lowest hover:border-primary border border-surface-container text-left flex items-center justify-between gap-2 transition-colors cursor-pointer"
                           >
                             <div className="min-w-0">
-                              <div className="text-xs font-bold text-on-surface truncate">
-                                {ex.name}
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-bold text-on-surface truncate">
+                                  {ex.name}
+                                </span>
+                                {(ex.scope === 'personal' || ex.isCustom) && (
+                                  <span className="px-1.5 py-0.5 rounded bg-primary/12 text-primary text-[10px] font-bold shrink-0">
+                                    Personal
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[11px] text-on-surface-variant truncate">
                                 {formatMuscleSubgroupLabel(ex.muscleGroup, ex.name)} •{' '}
                                 <span className="capitalize">{ex.equipment.replace('_', ' ')}</span>
-                                {ex.isCustom ? ' • Personalizado' : ''}
                               </div>
                             </div>
                             <span className="material-symbols-outlined text-primary text-lg shrink-0">

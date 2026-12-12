@@ -33,6 +33,7 @@ import {
   normalizeMuscleSubgroup,
   type MuscleSubgroup,
 } from '../domain/muscleSubgroups.js';
+import { listGlobalExercises, type GlobalExerciseRecord } from '../db/exerciseCatalogQueries.js';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 export const GEMINI_MODEL_FALLBACKS = [
@@ -777,7 +778,8 @@ function normalizeRepRange(rawRange: unknown): string {
 }
 
 export async function generateRoutineWithGemini(
-  uid: string,
+  actor: AuthoritativeActor,
+  athleteService: AthleteDataService,
   input: {
     goal?: unknown;
     daysPerWeek?: unknown;
@@ -806,19 +808,92 @@ export async function generateRoutineWithGemini(
     typeof input.focusNotes === 'string' ? input.focusNotes.trim().slice(0, 1000) : '';
 
   const ai = getConfiguredGeminiClient();
-  aiRateLimiter.consume(uid);
+  aiRateLimiter.consume(actor.catalystUserId);
+
+  const [globalCatalog, personalItems] = await Promise.all([
+    listGlobalExercises().catch(() => [] as GlobalExerciseRecord[]),
+    athleteService.listPersonalExercises(actor).catch(() => []),
+  ]);
+
+  const personalCatalog = personalItems
+    .map(item => {
+      const p = (item.payload || {}) as Record<string, unknown>;
+      const name = typeof p.name === 'string' ? p.name.trim() : '';
+      if (!name) return null;
+      return {
+        id: String(p.id || item.entityId),
+        name,
+        muscleSubgroup: normalizeMuscleSubgroup(
+          typeof p.muscleSubgroup === 'string' ? p.muscleSubgroup : undefined,
+          name
+        ),
+        equipment: typeof p.equipment === 'string' ? p.equipment : 'Barra',
+        defaultRestSeconds:
+          typeof p.defaultRestSeconds === 'number' && Number.isFinite(p.defaultRestSeconds)
+            ? p.defaultRestSeconds
+            : 90,
+        technicalNotes: typeof p.technicalNotes === 'string' ? p.technicalNotes : '',
+        scope: 'personal' as const,
+      };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+  const unifiedCatalog = [
+    ...personalCatalog,
+    ...globalCatalog.map(ex => ({
+      id: ex.id,
+      name: ex.name,
+      muscleSubgroup: ex.muscleSubgroup,
+      equipment: ex.equipment,
+      defaultRestSeconds: ex.defaultRestSeconds,
+      technicalNotes: ex.technicalNotes,
+      scope: 'global' as const,
+    })),
+  ];
+
+  const catalogByNormalizedName = new Map(
+    unifiedCatalog.map(ex => [ex.name.trim().toLowerCase(), ex] as const)
+  );
+
+  // Compact catalog digest grouped cleanly so Gemini prioritizes real exercises from Neon DB
+  const catalogDigestLines: string[] = [];
+  if (personalCatalog.length > 0) {
+    catalogDigestLines.push(
+      `Ejercicios personales del atleta (priorizar si encajan): ${personalCatalog
+        .slice(0, 25)
+        .map(ex => `${ex.name} [${ex.muscleSubgroup}]`)
+        .join(' | ')}`
+    );
+  }
+  const bySubgroup = new Map<MuscleSubgroup, string[]>();
+  for (const ex of globalCatalog) {
+    const list = bySubgroup.get(ex.muscleSubgroup) || [];
+    if (list.length < 6) {
+      list.push(ex.name);
+      bySubgroup.set(ex.muscleSubgroup, list);
+    }
+  }
+  for (const subgroup of MUSCLE_SUBGROUP_ORDER) {
+    const names = bySubgroup.get(subgroup);
+    if (names && names.length > 0) {
+      catalogDigestLines.push(`- ${subgroup}: ${names.join(', ')}`);
+    }
+  }
 
   const systemInstruction = [
     'Eres un Arquitecto de Programación Deportiva y Ciencia del Entrenamiento (NSCA / hipertrofia basada en evidencia y entrenamiento híbrido con running).',
     'Diseña una rutina semanal realista, equilibrada en volumen por subgrupo muscular específico y lista para ejecutar en gimnasio.',
     'Reglas estrictas:',
-    '- Usa nombres de ejercicios estándar y claros en español (ej. "Press de Banca Plano con Barra", "Press Inclinado con Mancuernas (30°)", "Remo en Polea Baja con Agarre Neutro", "Jalón al Pecho en Polea Alta", "Sentadilla Trasera con Barra", "Peso Muerto Rumano con Barra", "Prensa de Piernas Inclinada 45°", "Curl Femoral Sentado en Máquina", "Elevaciones Laterales con Mancuernas", "Press Militar con Mancuernas", "Curl de Bíceps con Barra Z", "Extensión de Tríceps en Polea con Cuerda", "Elevación de Talones de Pie en Máquina", "Plancha Abdominal con Lastre").',
+    '- Prioriza usar exactamente los nombres del Catálogo Oficial de VigorCore (y los ejercicios personales del atleta si aplican) siempre que haya una opción adecuada.',
     `- Clasifica cada ejercicio usando EXACTAMENTE uno de los 15 subgrupos oficiales en muscleGroup: ${MUSCLE_SUBGROUP_ORDER.join(', ')}.`,
     '- Ordena cada sesión empezando por movimientos multiarticulares pesados (RIR 1-2, 120-180s descanso) seguidos de accesorios/aislamiento (RIR 1-2, 60-90s descanso).',
     '- Si el atleta menciona running o fondos (ej. sábado), distribuye la fatiga de piernas lejos del día de fondo largo o incluye el día correspondiente según corresponda.',
     '- Respeta exactamente el número de días de entrenamiento solicitados (puedes incluir días de descanso si la estructura semanal lo requiere, marcando isRestDay=true y exercises=[]).',
     '- Responde exclusivamente en español siguiendo el esquema JSON solicitado.',
-  ].join('\n');
+    catalogDigestLines.length > 0 ? '\nCatálogo Oficial Disponible en Plataforma:\n' + catalogDigestLines.join('\n') : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const userPrompt = [
     `Objetivo principal: ${goal}`,
@@ -869,17 +944,23 @@ export async function generateRoutineWithGemini(
             typeof ex.name === 'string' && ex.name.trim()
               ? ex.name.trim().slice(0, 120)
               : 'Ejercicio Principal';
+          const catalogMatch = catalogByNormalizedName.get(exName.toLowerCase());
+          const resolvedRest =
+            typeof ex.restSeconds === 'number' && Number.isFinite(ex.restSeconds)
+              ? Math.round(clampRound(ex.restSeconds, 30, 300, 0))
+              : catalogMatch?.defaultRestSeconds ?? 90;
+          const resolvedNotes =
+            typeof ex.notes === 'string' && ex.notes.trim()
+              ? ex.notes.trim().slice(0, 260)
+              : catalogMatch?.technicalNotes || 'Ejecución controlada manteniendo técnica estricta.';
           return {
-            name: exName,
-            muscleGroup: normalizeMuscleGroup(ex.muscleGroup, exName),
+            name: catalogMatch?.name || exName,
+            muscleGroup: catalogMatch?.muscleSubgroup || normalizeMuscleGroup(ex.muscleGroup, exName),
             sets: Math.round(clampRound(ex.sets, 1, 10, 0)),
             repRange: normalizeRepRange(ex.repRange),
             targetRir: clampRound(ex.targetRir, 0, 5, 1),
-            restSeconds: Math.round(clampRound(ex.restSeconds, 30, 300, 0)),
-            notes:
-              typeof ex.notes === 'string' && ex.notes.trim()
-                ? ex.notes.trim().slice(0, 260)
-                : 'Ejecución controlada manteniendo técnica estricta.',
+            restSeconds: resolvedRest,
+            notes: resolvedNotes,
           };
         });
 

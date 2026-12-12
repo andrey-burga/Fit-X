@@ -10,6 +10,12 @@
  */
 
 import { assertCatalystItemSize } from '../nosql/cleanSlateEngine.js';
+import { MUSCLE_SUBGROUP_ORDER, type MuscleSubgroup } from '../domain/muscleSubgroups.js';
+import {
+  normalizeExerciseEquipmentLabel,
+  VALID_TRACKING_MODES,
+  type ExerciseTrackingMode,
+} from '../db/exerciseCatalogQueries.js';
 
 export class DomainValidationError extends Error {
   constructor(
@@ -910,6 +916,132 @@ export function validateGlobalFoodsBulkImport(rawItems: unknown): Array<Validate
     const id = obj.id !== undefined && obj.id !== null && String(obj.id).trim() !== ''
       ? validateSafeIdentifier(obj.id, `items[${idx}].id`)
       : undefined;
+    return { ...validated, ...(id ? { id } : {}) };
+  });
+}
+
+const CANONICAL_EXERCISE_SUBGROUPS = new Set<string>(MUSCLE_SUBGROUP_ORDER);
+const VALID_TRACKING_MODES_SET = new Set<string>(VALID_TRACKING_MODES);
+
+export interface ValidatedExercisePayload {
+  name: string;
+  muscleSubgroup: MuscleSubgroup;
+  equipment: string;
+  trackingMode: ExerciseTrackingMode;
+  defaultRestSeconds: number;
+  technicalNotes: string;
+}
+
+export function validateExerciseCatalogPayload(
+  payload: Record<string, unknown>
+): ValidatedExercisePayload {
+  const rawName = typeof payload.name === 'string' ? payload.name.trim() : '';
+  if (rawName.length < 2 || rawName.length > 160) {
+    throw new DomainValidationError(
+      'INVALID_EXERCISE_ITEM',
+      'El nombre del ejercicio debe tener entre 2 y 160 caracteres.',
+      400
+    );
+  }
+
+  const rawSubgroupVal =
+    payload.muscleSubgroup ?? payload.muscle_subgroup ?? payload.muscleGroup ?? '';
+  const rawSubgroup = typeof rawSubgroupVal === 'string' ? rawSubgroupVal.trim() : '';
+  if (!CANONICAL_EXERCISE_SUBGROUPS.has(rawSubgroup)) {
+    throw new DomainValidationError(
+      'INVALID_MUSCLE_SUBGROUP',
+      `El subgrupo muscular '${rawSubgroup || '(vacío)'}' no es válido. Debe ser uno de los 15 subgrupos canónicos: ${MUSCLE_SUBGROUP_ORDER.join(', ')}.`,
+      400
+    );
+  }
+
+  const rawEquipment = payload.equipment;
+  if (
+    rawEquipment !== undefined &&
+    rawEquipment !== null &&
+    (typeof rawEquipment !== 'string' || rawEquipment.trim().length > 60)
+  ) {
+    throw new DomainValidationError(
+      'INVALID_EXERCISE_EQUIPMENT',
+      'El equipamiento no puede superar 60 caracteres.',
+      400
+    );
+  }
+  const equipment = normalizeExerciseEquipmentLabel(rawEquipment);
+
+  const rawTrackingVal = payload.trackingMode ?? payload.tracking_mode ?? 'weight_reps';
+  const rawTracking = typeof rawTrackingVal === 'string' ? rawTrackingVal.trim() : '';
+  if (!VALID_TRACKING_MODES_SET.has(rawTracking)) {
+    throw new DomainValidationError(
+      'INVALID_TRACKING_MODE',
+      "trackingMode debe ser 'weight_reps', 'bodyweight_reps' o 'distance_time'.",
+      400
+    );
+  }
+
+  const rawRestVal = payload.defaultRestSeconds ?? payload.default_rest_seconds;
+  const coercedRest =
+    rawRestVal === undefined || rawRestVal === null || String(rawRestVal).trim() === ''
+      ? 90
+      : coerceLocaleFiniteNumber(rawRestVal);
+  if (coercedRest === undefined || coercedRest < 15 || coercedRest > 600) {
+    throw new DomainValidationError(
+      'INVALID_REST_SECONDS',
+      'defaultRestSeconds debe estar entre 15 y 600 segundos.',
+      400
+    );
+  }
+
+  const rawNotesVal = payload.technicalNotes ?? payload.technical_notes ?? '';
+  if (
+    rawNotesVal !== undefined &&
+    rawNotesVal !== null &&
+    (typeof rawNotesVal !== 'string' || rawNotesVal.trim().length > 1000)
+  ) {
+    throw new DomainValidationError(
+      'INVALID_TECHNICAL_NOTES',
+      'technicalNotes no puede superar 1000 caracteres.',
+      400
+    );
+  }
+  const technicalNotes = typeof rawNotesVal === 'string' ? rawNotesVal.trim() : '';
+
+  assertPayloadSizeBudget(payload);
+
+  return {
+    name: rawName,
+    muscleSubgroup: rawSubgroup as MuscleSubgroup,
+    equipment,
+    trackingMode: rawTracking as ExerciseTrackingMode,
+    defaultRestSeconds: Math.round(coercedRest),
+    technicalNotes,
+  };
+}
+
+export function validateGlobalExercisesBulkImport(
+  rawItems: unknown
+): Array<ValidatedExercisePayload & { id?: string }> {
+  if (!Array.isArray(rawItems) || rawItems.length === 0 || rawItems.length > 200) {
+    throw new DomainValidationError(
+      'INVALID_BULK_EXERCISES_IMPORT',
+      'La importación debe incluir un arreglo JSON de entre 1 y 200 ejercicios.',
+      400
+    );
+  }
+  return rawItems.map((entry, idx) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new DomainValidationError(
+        'INVALID_BULK_EXERCISES_IMPORT',
+        `El elemento en índice ${idx} no es un objeto válido.`,
+        400
+      );
+    }
+    const obj = entry as Record<string, unknown>;
+    const validated = validateExerciseCatalogPayload(obj);
+    const id =
+      obj.id !== undefined && obj.id !== null && String(obj.id).trim() !== ''
+        ? validateSafeIdentifier(obj.id, `items[${idx}].id`)
+        : undefined;
     return { ...validated, ...(id ? { id } : {}) };
   });
 }

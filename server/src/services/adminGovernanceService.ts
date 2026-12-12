@@ -1511,4 +1511,29 @@ export class AdminGovernanceService {
       startKey: query.startKey,
     });
   }
+
+  async recordCatalogAuditEvent(
+    actor: AuthoritativeActor,
+    input: {
+      action:
+        | 'global_exercise_created'
+        | 'global_exercise_updated'
+        | 'global_exercise_deleted'
+        | 'global_exercises_imported';
+      targetId: string;
+      reason: string;
+      changes?: Record<string, unknown>;
+    }
+  ): Promise<void> {
+    this.assertPermission(actor, 'users:list');
+    await this.appendAuditLog({
+      action: input.action,
+      actorUid: actor.catalystUserId,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      targetUid: input.targetId,
+      reason: input.reason.slice(0, 300),
+      changes: input.changes,
+    });
+  }
 }
