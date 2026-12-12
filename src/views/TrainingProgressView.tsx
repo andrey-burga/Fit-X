@@ -106,7 +106,25 @@ export const TrainingProgressView: React.FC = () => {
   const [isAnalyzingAiCoach, setIsAnalyzingAiCoach] = useState(false);
   const [aiCoachError, setAiCoachError] = useState<string | null>(null);
 
-  const handleAnalyze14Days = async () => {
+  useEffect(() => {
+    if (isDemoMode || !currentUser?.id) return;
+    let active = true;
+    athleteRepo
+      .getCachedWeeklyCoachWithAi()
+      .then(cached => {
+        if (active && cached) {
+          setAiCoachResult(cached);
+        }
+      })
+      .catch(() => {
+        // Silent cache check failure; user can still trigger generation manually
+      });
+    return () => {
+      active = false;
+    };
+  }, [isDemoMode, currentUser?.id]);
+
+  const handleAnalyze14Days = async (forceRefresh = false) => {
     setAiCoachError(null);
     if (isDemoMode) {
       setAiCoachError('Inicia sesión con tu cuenta para ejecutar el análisis IA sobre tus últimos 14 días.');
@@ -114,7 +132,7 @@ export const TrainingProgressView: React.FC = () => {
     }
     setIsAnalyzingAiCoach(true);
     try {
-      const result = await athleteRepo.generateWeeklyCoachWithAi();
+      const result = await athleteRepo.generateWeeklyCoachWithAi({ forceRefresh });
       setAiCoachResult(result);
     } catch (err: any) {
       setAiCoachError(
@@ -412,23 +430,34 @@ export const TrainingProgressView: React.FC = () => {
               Diagnóstico cruzado de fuerza, series efectivas, running, adherencia calórica, hidratación y peso corporal de tus últimos 14 días.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={isAnalyzingAiCoach}
-            onClick={handleAnalyze14Days}
-            className="min-h-11 sm:min-h-[40px] w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0 self-start sm:self-auto"
-          >
-            <span className="material-symbols-outlined text-[16px]">
-              {isAnalyzingAiCoach ? 'hourglass_top' : 'auto_awesome'}
-            </span>
-            <span>
-              {isAnalyzingAiCoach
-                ? 'Analizando últimos 14 días...'
-                : aiCoachResult
-                  ? 'Actualizar análisis (14 días)'
-                  : 'Analizar mis últimos 14 días'}
-            </span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-between sm:justify-end shrink-0">
+            {aiCoachResult && !isAnalyzingAiCoach && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                <span className="material-symbols-outlined text-[14px]">check_circle</span>
+                <span>
+                  Al día con tus últimos registros
+                  {aiCoachResult.cached ? ' · Caché' : ''}
+                </span>
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={isAnalyzingAiCoach}
+              onClick={() => handleAnalyze14Days(Boolean(aiCoachResult))}
+              className="min-h-11 sm:min-h-[40px] w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0 self-start sm:self-auto"
+            >
+              <span className="material-symbols-outlined text-[16px]">
+                {isAnalyzingAiCoach ? 'hourglass_top' : aiCoachResult ? 'refresh' : 'auto_awesome'}
+              </span>
+              <span>
+                {isAnalyzingAiCoach
+                  ? 'Analizando últimos 14 días...'
+                  : aiCoachResult
+                    ? 'Actualizar análisis'
+                    : 'Analizar mis últimos 14 días'}
+              </span>
+            </button>
+          </div>
         </div>
 
         {aiCoachError && (

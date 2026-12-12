@@ -1,4 +1,5 @@
 import type { ExecutedWorkout } from '../types/workout';
+import { triggerHaptic } from './haptics';
 
 export const LIVE_SESSION_STORAGE_KEY = 'vigor_active_live_session';
 export const LIVE_REST_TIMER_STORAGE_KEY = 'vigor_live_rest_timer';
@@ -143,13 +144,7 @@ export function computeRestRemainingSeconds(
 }
 
 export function playRestCompletionAlert(): void {
-  try {
-    if (typeof navigator !== 'undefined') {
-      navigator.vibrate?.([200, 100, 200]);
-    }
-  } catch {
-    // Ignore vibration restrictions
-  }
+  triggerHaptic([160, 70, 160]);
 
   try {
     if (typeof window !== 'undefined') {

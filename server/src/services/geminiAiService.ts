@@ -13,6 +13,8 @@
 
 import { GoogleGenAI, Type, type GenerateContentParameters, type Schema } from '@google/genai';
 import {
+  formatRoutineCoachCompactPrompt,
+  formatWeeklyCoachCompactPrompt,
   get14DayAthleteTelemetryFromPg,
   get28DayRoutineCoachContextFromPg,
   summarize14DayTelemetryFromEntities,
@@ -21,6 +23,13 @@ import {
   type Athlete28DayRoutineCoachContext,
   type TelemetryRawEntity,
 } from '../db/athleteAiTelemetryQueries.js';
+import {
+  computeAthleteDataFingerprintFromEntities,
+  computeAthleteDataFingerprintFromPg,
+  getCachedAiAnalysis,
+  upsertCachedAiAnalysis,
+  type AiAnalysisCacheType,
+} from '../db/aiAnalysisCacheQueries.js';
 import { redactSecretsFromString } from '../sdk/catalystSdkBridge.js';
 import type { AthleteDataService } from './athleteDataService.js';
 import type { AuthoritativeActor } from '../types/cleanSlate.js';
@@ -167,7 +176,19 @@ export interface WeeklyCoachAnalysisResponse {
   windowStartDate: string;
   windowEndDate: string;
   metricsSnapshot: Athlete14DayTelemetry;
+  cached?: boolean;
+  hasCached?: boolean;
 }
+
+export interface WeeklyCoachOptions {
+  forceRefresh?: boolean;
+  cacheOnly?: boolean;
+  windowDays?: 14 | 28;
+}
+
+export type WeeklyCoachServiceResult =
+  | (WeeklyCoachAnalysisResponse & { cached: boolean; hasCached: true })
+  | { hasCached: false; cached: false };
 
 class PerUserHourlyRateLimiter {
   private readonly hitsByUid = new Map<string, number[]>();
@@ -435,17 +456,9 @@ export async function parseMealWithGemini(
   return { items, summary };
 }
 
-async function resolveAthleteTelemetry14d(
-  actor: AuthoritativeActor,
-  athleteService: AthleteDataService
-): Promise<Athlete14DayTelemetry> {
-  const pgTelemetry = await get14DayAthleteTelemetryFromPg(actor.catalystUserId);
-  if (pgTelemetry) {
-    return pgTelemetry;
-  }
-
-  // Fallback for non-PG unit test mode using authenticated partition snapshot
-  const snapshot = await athleteService.hydrateAthleteWorkspace(actor, { maxPages: 5 });
+function mapSnapshotToWeeklyTelemetryEntities(
+  snapshot: Awaited<ReturnType<AthleteDataService['hydrateAthleteWorkspace']>>
+): TelemetryRawEntity[] {
   const entities: TelemetryRawEntity[] = [];
 
   if (snapshot.biometrics) {
@@ -453,49 +466,99 @@ async function resolveAthleteTelemetry14d(
       entityType: 'BIOMETRICS',
       entityDate: '',
       createdAt: snapshot.profile.updatedAt,
+      updatedAt: snapshot.profile.updatedAt,
       payload: snapshot.biometrics,
     });
   }
-  const mapItems = (items: typeof snapshot.mealLogs) => {
+  const pushItems = (
+    items: ReadonlyArray<{
+      entityType: string;
+      entityDateKey?: string;
+      createdAt: string;
+      updatedAt?: string;
+      payload: Record<string, unknown>;
+    }>
+  ) => {
     for (const item of items) {
       entities.push({
         entityType: item.entityType,
         entityDate: item.entityDateKey || '',
         createdAt: item.createdAt,
+        updatedAt: item.updatedAt || item.createdAt,
         payload: item.payload,
       });
     }
   };
-  mapItems(snapshot.executedWorkouts);
-  mapItems(snapshot.workoutSets);
-  mapItems(snapshot.cardioSessions);
-  mapItems(snapshot.mealLogs);
-  mapItems(snapshot.dailyLogs);
-  mapItems(snapshot.biometricLogs);
 
-  return summarize14DayTelemetryFromEntities(entities);
+  pushItems(snapshot.workoutRoutines);
+  pushItems(snapshot.executedWorkouts);
+  pushItems(snapshot.workoutSets);
+  pushItems(snapshot.cardioSessions);
+  pushItems(snapshot.mealLogs);
+  pushItems(snapshot.dailyLogs);
+  pushItems(snapshot.biometricLogs);
+
+  return entities;
 }
 
 export async function generateWeeklyCoachWithGemini(
   actor: AuthoritativeActor,
-  athleteService: AthleteDataService
-): Promise<WeeklyCoachAnalysisResponse> {
+  athleteService: AthleteDataService,
+  options: WeeklyCoachOptions = {}
+): Promise<WeeklyCoachServiceResult> {
+  const windowDays: 14 | 28 = options.windowDays === 28 ? 28 : 14;
+  const cacheType: AiAnalysisCacheType = windowDays === 28 ? 'weekly_coach_28d' : 'weekly_coach_14d';
+  const forceRefresh = options.forceRefresh === true;
+  const cacheOnly = options.cacheOnly === true;
+
+  let fingerprint = await computeAthleteDataFingerprintFromPg(actor.catalystUserId, cacheType);
+  let fallbackEntities: TelemetryRawEntity[] | null = null;
+
+  if (!fingerprint) {
+    const snapshot = await athleteService.hydrateAthleteWorkspace(actor, { maxPages: 50 });
+    fallbackEntities = mapSnapshotToWeeklyTelemetryEntities(snapshot);
+    fingerprint = computeAthleteDataFingerprintFromEntities(cacheType, fallbackEntities);
+  }
+
+  if (!forceRefresh) {
+    const cached = await getCachedAiAnalysis<WeeklyCoachAnalysisResponse>(
+      actor.catalystUserId,
+      cacheType,
+      fingerprint
+    );
+    if (cached && cached.payload && cached.payload.headline) {
+      return {
+        ...cached.payload,
+        cached: true,
+        hasCached: true,
+      };
+    }
+  }
+
+  if (cacheOnly) {
+    return {
+      hasCached: false,
+      cached: false,
+    };
+  }
+
   const ai = getConfiguredGeminiClient();
   aiRateLimiter.consume(actor.catalystUserId);
 
-  const telemetry = await resolveAthleteTelemetry14d(actor, athleteService);
+  const telemetry = fallbackEntities
+    ? summarize14DayTelemetryFromEntities(fallbackEntities, Date.now(), windowDays)
+    : ((await get14DayAthleteTelemetryFromPg(actor.catalystUserId, Date.now(), windowDays)) ??
+      summarize14DayTelemetryFromEntities([], Date.now(), windowDays));
 
   const systemInstruction = [
-    'Eres el Head Coach de Fuerza, Running y Nutrición Deportiva de VigorCore.',
-    'Analiza exclusivamente las métricas reales de los últimos 14 días del atleta y entrega retroalimentación directa, accionable y honesta en español.',
-    'Reglas:',
-    '- Cita cifras reales del resumen (kg, series por subgrupo muscular específico, km, ritmo, kcal, proteína, litros de agua) sin inventar datos inexistentes.',
-    '- Evalúa el equilibrio entre subgrupos musculares en `effectiveSetsBySubgroup` (ej. cuádriceps vs isquiosurales vs glúteos, dorsal ancho vs espalda alta/trapecio, deltoide anterior vs lateral vs posterior) cuando existan series registradas.',
-    '- Si faltan datos en algún pilar (ej. 0 sesiones de running o pocos días con comida registrada), indícalo constructivamente en adjustments o nextWeekFocus.',
-    '- Mantén un tono profesional, claro y motivador sin tecnicismos innecesarios.',
+    `Head Coach de Fuerza, Running y Nutrición VigorCore (${windowDays}d).`,
+    'Analiza 100% del resumen compacto en español, directo y accionable:',
+    '- Cita cifras reales (kg, series/sem en los 15 subgrupos de SUBGRUPOS_15, ejercicios en sobrecarga vs estancados, km, ritmo, fondo máx, kcal/macros con tipos de día, agua y tendencia de peso) sin inventar datos.',
+    '- Evalúa desequilibrios entre subgrupos musculares (ej. cuádriceps vs isquios/glúteos, dorsal vs espalda alta, deltoides ant/lat/post).',
+    '- Señala pilares sin datos de forma constructiva.',
   ].join('\n');
 
-  const userPrompt = `Resumen real de los últimos 14 días (${telemetry.windowStartDate} a ${telemetry.windowEndDate}):\n${JSON.stringify(telemetry, null, 2)}`;
+  const userPrompt = formatWeeklyCoachCompactPrompt(telemetry);
 
   const { text: rawText } = await generateContentWithModelFallback(
     ai,
@@ -535,9 +598,9 @@ export async function generateWeeklyCoachWithGemini(
   const headline =
     typeof obj.headline === 'string' && obj.headline.trim()
       ? obj.headline.trim().slice(0, 220)
-      : 'Diagnóstico de tus últimos 14 días de entrenamiento y nutrición';
+      : `Diagnóstico de tus últimos ${windowDays} días de entrenamiento y nutrición`;
 
-  return {
+  const responsePayload: WeeklyCoachAnalysisResponse = {
     headline,
     strengths: sanitizeList(obj.strengths, [
       'Mantienes registro activo dentro de la plataforma para evaluar tu progreso real.',
@@ -552,6 +615,19 @@ export async function generateWeeklyCoachWithGemini(
     windowStartDate: telemetry.windowStartDate,
     windowEndDate: telemetry.windowEndDate,
     metricsSnapshot: telemetry,
+  };
+
+  await upsertCachedAiAnalysis(
+    actor.catalystUserId,
+    cacheType,
+    fingerprint,
+    responsePayload as unknown as Record<string, unknown>
+  );
+
+  return {
+    ...responsePayload,
+    cached: false,
+    hasCached: true,
   };
 }
 
@@ -606,7 +682,19 @@ export interface AiRoutineCoachResponse {
   windowStartDate: string;
   windowEndDate: string;
   metricsSnapshot: Athlete28DayRoutineCoachContext;
+  cached?: boolean;
+  hasCached?: boolean;
 }
+
+export interface RoutineCoachOptions {
+  forceRefresh?: boolean;
+  cacheOnly?: boolean;
+  windowDays?: 28 | 42;
+}
+
+export type RoutineCoachServiceResult =
+  | (AiRoutineCoachResponse & { cached: boolean; hasCached: true })
+  | { hasCached: false; cached: false };
 
 const GENERATE_ROUTINE_SCHEMA: Schema = {
   type: Type.OBJECT,
@@ -1012,55 +1100,63 @@ export async function generateRoutineWithGemini(
   };
 }
 
-async function resolveAthlete28DayRoutineCoachContext(
-  actor: AuthoritativeActor,
-  athleteService: AthleteDataService
-): Promise<Athlete28DayRoutineCoachContext> {
-  const pgContext = await get28DayRoutineCoachContextFromPg(actor.catalystUserId);
-  if (pgContext) {
-    return pgContext;
-  }
-
-  const snapshot = await athleteService.hydrateAthleteWorkspace(actor, { maxPages: 5 });
-  const entities: TelemetryRawEntity[] = [];
-  const pushItems = (items: typeof snapshot.workoutRoutines) => {
-    for (const item of items) {
-      entities.push({
-        entityType: item.entityType,
-        entityDate: item.entityDateKey || '',
-        createdAt: item.createdAt,
-        payload: item.payload,
-      });
-    }
-  };
-  pushItems(snapshot.workoutRoutines);
-  pushItems(snapshot.executedWorkouts);
-  pushItems(snapshot.workoutSets);
-  pushItems(snapshot.cardioSessions);
-
-  return summarize28DayRoutineCoachContextFromEntities(entities);
-}
-
 export async function generateRoutineCoachWithGemini(
   actor: AuthoritativeActor,
-  athleteService: AthleteDataService
-): Promise<AiRoutineCoachResponse> {
+  athleteService: AthleteDataService,
+  options: RoutineCoachOptions = {}
+): Promise<RoutineCoachServiceResult> {
+  const windowDays: 28 | 42 = options.windowDays === 42 ? 42 : 28;
+  const cacheType: AiAnalysisCacheType = 'routine_coach_28d';
+  const forceRefresh = options.forceRefresh === true;
+  const cacheOnly = options.cacheOnly === true;
+
+  let fingerprint = await computeAthleteDataFingerprintFromPg(actor.catalystUserId, cacheType);
+  let fallbackEntities: TelemetryRawEntity[] | null = null;
+
+  if (!fingerprint) {
+    const snapshot = await athleteService.hydrateAthleteWorkspace(actor, { maxPages: 50 });
+    fallbackEntities = mapSnapshotToWeeklyTelemetryEntities(snapshot);
+    fingerprint = computeAthleteDataFingerprintFromEntities(cacheType, fallbackEntities);
+  }
+
+  if (!forceRefresh && windowDays === 28) {
+    const cached = await getCachedAiAnalysis<AiRoutineCoachResponse>(
+      actor.catalystUserId,
+      cacheType,
+      fingerprint
+    );
+    if (cached && cached.payload && cached.payload.headline && cached.payload.deloadProtocol) {
+      return {
+        ...cached.payload,
+        cached: true,
+        hasCached: true,
+      };
+    }
+  }
+
+  if (cacheOnly) {
+    return {
+      hasCached: false,
+      cached: false,
+    };
+  }
+
   const ai = getConfiguredGeminiClient();
   aiRateLimiter.consume(actor.catalystUserId);
 
-  const context = await resolveAthlete28DayRoutineCoachContext(actor, athleteService);
+  const context = fallbackEntities
+    ? summarize28DayRoutineCoachContextFromEntities(fallbackEntities, Date.now(), windowDays)
+    : ((await get28DayRoutineCoachContextFromPg(actor.catalystUserId, Date.now(), windowDays)) ??
+      summarize28DayRoutineCoachContextFromEntities([], Date.now(), windowDays));
 
   const systemInstruction = [
-    'Eres el Head Coach de Programación, Sobrecarga Progresiva y Fatiga de VigorCore.',
-    'Analiza las últimas 4 semanas (28 días) de rutina activa, tonelaje semanal, RIR/RPE medio, progresión por ejercicio, volumen semanal por subgrupo muscular específico (`effectiveSetsBySubgroup28d` y `plannedWeeklySetsBySubgroup`) y volumen de running/cardio.',
-    'Criterios científicos para evaluar fatiga, desbalances por subgrupo y recomendar descarga (Deload):',
-    '- Recomienda deloadRecommended=true cuando: (a) el RIR efectivo cayó cerca de 0-0.5 o RPE > 8.8 de forma sostenida, (b) hay múltiples ejercicios estancados/regresando en 1RM estimado pese a volumen alto, (c) hay un pico abrupto de tonelaje + alto kilometraje de running concurrente, o (d) lleva 4 semanas completas de alta densidad.',
-    '- Si el atleta tiene pocas sesiones registradas en 28 días o muestra RIR saludable (1.5-3) con progresión positiva, recomienda deloadRecommended=false (fatigueLevel="bajo" o "moderado"), pero entrega igualmente un deloadProtocol coherente por si el atleta decide ejecutar una descarga preventiva.',
-    '- En progressionInsights evalúa explícitamente la distribución entre subgrupos musculares específicos (por ejemplo, cuádriceps vs isquiosurales vs glúteos, deltoide anterior vs lateral vs posterior, dorsal ancho vs espalda alta/trapecio) citando series/semana reales, kg, % de cambio o km sin inventar cifras.',
-    '- Responde exclusivamente en español siguiendo el esquema JSON solicitado.',
+    `Head Coach de Programación, Sobrecarga y Fatiga VigorCore (${windowDays}d).`,
+    'Analiza 100% del resumen compacto en español:',
+    '- Criterios de descarga (deloadRecommended=true): RIR<=0.5 o RPE>8.8 sostenido, estancamiento/regresión múltiple en EJERCICIOS_ALL, pico abrupto de tonelaje + alto running/fondo, o 4+ sem densas; si RIR 1.5-3 con sobrecarga positiva o pocas sesiones, deloadRecommended=false entregando protocolo preventivo.',
+    '- En progressionInsights evalúa equilibrio real de los 15 subgrupos (ejecutado vs plan) y sobrecarga por ejercicio citando kg, series/sem, % o km sin inventar cifras.',
   ].join('\n');
 
-  const userPrompt = `Contexto real de los últimos 28 días (${context.windowStartDate} a ${context.windowEndDate}):\n${JSON.stringify(context, null, 2)}`;
+  const userPrompt = formatRoutineCoachCompactPrompt(context);
 
   const { text: rawText } = await generateContentWithModelFallback(
     ai,
@@ -1136,19 +1232,34 @@ export async function generateRoutineCoachWithGemini(
     durationDays,
   };
 
-  return {
+  const responsePayload: AiRoutineCoachResponse = {
     deloadRecommended,
     fatigueLevel,
     headline:
       typeof obj.headline === 'string' && obj.headline.trim()
         ? obj.headline.trim().slice(0, 220)
-        : 'Diagnóstico de Progresión y Fatiga (Últimos 28 días)',
+        : `Diagnóstico de Progresión y Fatiga (Últimos ${windowDays} días)`,
     progressionInsights,
     deloadProtocol,
     generatedAt: new Date().toISOString(),
     windowStartDate: context.windowStartDate,
     windowEndDate: context.windowEndDate,
     metricsSnapshot: context,
+  };
+
+  if (windowDays === 28) {
+    await upsertCachedAiAnalysis(
+      actor.catalystUserId,
+      cacheType,
+      fingerprint,
+      responsePayload as unknown as Record<string, unknown>
+    );
+  }
+
+  return {
+    ...responsePayload,
+    cached: false,
+    hasCached: true,
   };
 }
 

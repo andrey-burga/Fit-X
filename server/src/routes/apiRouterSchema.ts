@@ -1756,7 +1756,25 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
     ...specById('ai.weeklyCoach'),
     handler: async ctx => {
       const actor = await authenticateForSpec(ctx);
-      const result = await generateWeeklyCoachWithGemini(actor, ctx.athleteService);
+      const body = asPlainObject(ctx.req.body);
+      const forceRefresh = body.forceRefresh === true;
+      const cacheOnly = body.cacheOnly === true;
+      let windowDays: 14 | 28 | undefined;
+      if (body.windowDays !== undefined && body.windowDays !== null && body.windowDays !== '') {
+        if (body.windowDays !== 14 && body.windowDays !== 28) {
+          throw new DomainValidationError(
+            'INVALID_WINDOW_DAYS',
+            'windowDays debe ser 14 o 28.',
+            400
+          );
+        }
+        windowDays = body.windowDays;
+      }
+      const result = await generateWeeklyCoachWithGemini(actor, ctx.athleteService, {
+        forceRefresh,
+        cacheOnly,
+        ...(windowDays ? { windowDays } : {}),
+      });
       return {
         status: 200,
         headers: ctx.corsHeaders,
@@ -1792,7 +1810,25 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
     ...specById('ai.routineCoach'),
     handler: async ctx => {
       const actor = await authenticateForSpec(ctx);
-      const result = await generateRoutineCoachWithGemini(actor, ctx.athleteService);
+      const body = asPlainObject(ctx.req.body);
+      const forceRefresh = body.forceRefresh === true;
+      const cacheOnly = body.cacheOnly === true;
+      let windowDays: 28 | 42 | undefined;
+      if (body.windowDays !== undefined && body.windowDays !== null && body.windowDays !== '') {
+        if (body.windowDays !== 28 && body.windowDays !== 42) {
+          throw new DomainValidationError(
+            'INVALID_WINDOW_DAYS',
+            'windowDays debe ser 28 o 42.',
+            400
+          );
+        }
+        windowDays = body.windowDays;
+      }
+      const result = await generateRoutineCoachWithGemini(actor, ctx.athleteService, {
+        forceRefresh,
+        cacheOnly,
+        ...(windowDays ? { windowDays } : {}),
+      });
       return {
         status: 200,
         headers: ctx.corsHeaders,

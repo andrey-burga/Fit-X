@@ -266,9 +266,17 @@ export interface IAthleteWorkspaceRepository {
   deleteNotification(actorUid: string, notificationId: string): Promise<void>;
 
   parseMealWithAi(description: string, mealMoment?: string): Promise<AiParseMealResult>;
-  generateWeeklyCoachWithAi(): Promise<AiWeeklyCoachResult>;
+  generateWeeklyCoachWithAi(options?: {
+    forceRefresh?: boolean;
+    windowDays?: 14 | 28;
+  }): Promise<AiWeeklyCoachResult>;
+  getCachedWeeklyCoachWithAi?(windowDays?: 14 | 28): Promise<AiWeeklyCoachResult | null>;
   generateRoutineWithAi(input: AiGenerateRoutineInput): Promise<AiGeneratedRoutineDraft>;
-  analyzeRoutineCoachWithAi(): Promise<AiRoutineCoachResult>;
+  analyzeRoutineCoachWithAi(options?: {
+    forceRefresh?: boolean;
+    windowDays?: 28 | 42;
+  }): Promise<AiRoutineCoachResult>;
+  getCachedRoutineCoachWithAi?(windowDays?: 28 | 42): Promise<AiRoutineCoachResult | null>;
 
   listHybridFoods(): Promise<{
     globalFoods: HybridFoodRecord[];
@@ -341,15 +349,21 @@ export interface AiWeeklyCoachResult {
   generatedAt: string;
   windowStartDate: string;
   windowEndDate: string;
+  cached?: boolean;
+  hasCached?: boolean;
   metricsSnapshot?: {
     strength?: {
       completedWorkouts: number;
+      scheduledWorkouts?: number | null;
       effectiveSets: number;
       totalTonnageKg: number;
+      avgEffectiveRir?: number | null;
     };
     runningAndCardio?: {
       runningSessions: number;
       totalRunningKm: number;
+      avgWeeklyRunningKm?: number;
+      maxLongRunKm?: number;
       avgRunningPaceFormatted: string;
     };
     nutritionAndHydration?: {
@@ -436,6 +450,8 @@ export interface AiRoutineCoachResult {
   generatedAt: string;
   windowStartDate: string;
   windowEndDate: string;
+  cached?: boolean;
+  hasCached?: boolean;
   metricsSnapshot?: {
     activeRoutine?: {
       id: string;
@@ -446,6 +462,7 @@ export interface AiRoutineCoachResult {
     } | null;
     strength28d?: {
       completedWorkouts: number;
+      scheduledWorkouts?: number | null;
       totalEffectiveSets: number;
       totalTonnageKg: number;
       avgEffectiveRir: number | null;
@@ -454,6 +471,8 @@ export interface AiRoutineCoachResult {
     runningAndCardio28d?: {
       runningSessions: number;
       totalRunningKm: number;
+      avgWeeklyRunningKm?: number;
+      maxLongRunKm?: number;
       avgRunningPaceFormatted: string;
       totalCardioMinutes: number;
     };

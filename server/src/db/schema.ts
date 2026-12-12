@@ -133,6 +133,18 @@ const SCHEMA_STATEMENTS: readonly string[] = [
 
   `CREATE INDEX IF NOT EXISTS idx_global_exercises_name_lower
     ON global_exercises (LOWER(name));`,
+
+  `CREATE TABLE IF NOT EXISTS ai_analysis_cache (
+    uid TEXT NOT NULL,
+    analysis_type TEXT NOT NULL,
+    data_fingerprint TEXT NOT NULL,
+    payload_json JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (uid, analysis_type)
+  );`,
+
+  `CREATE INDEX IF NOT EXISTS idx_ai_analysis_cache_created_at
+    ON ai_analysis_cache (created_at DESC);`,
 ];
 
 let pendingMigration: Promise<{ initialized: boolean; skipped: boolean }> | null = null;
@@ -170,6 +182,7 @@ export async function ensureDatabaseSchema(): Promise<{
             'system_control',
             'global_foods',
             'global_exercises',
+            'ai_analysis_cache',
           ],
         })
       );

@@ -18,12 +18,8 @@ import {
   resolvePlannedExerciseDisplay,
 } from '../utils/workoutHistoryHelpers';
 
-interface ScreenWakeLockSentinel {
-  released: boolean;
-  release: () => Promise<void>;
-  addEventListener: (type: 'release', listener: () => void) => void;
-  removeEventListener: (type: 'release', listener: () => void) => void;
-}
+import { useWakeLock } from '../hooks/useWakeLock';
+import { triggerHaptic } from '../utils/haptics';
 
 export const WorkoutLogView: React.FC = () => {
   const {
@@ -79,18 +75,11 @@ export const WorkoutLogView: React.FC = () => {
     computeSessionElapsedSeconds(activeLiveWorkout)
   );
 
-  // Optional Screen Wake Lock ("Pantalla activa") with silent fallback
-  const [keepScreenAwake, setKeepScreenAwake] = useState<boolean>(false);
-  const [isWakeLockActive, setIsWakeLockActive] = useState<boolean>(false);
-  const wakeLockSentinelRef = useRef<ScreenWakeLockSentinel | null>(null);
-  const isWakeLockSupported =
-    typeof navigator !== 'undefined' &&
-    'wakeLock' in navigator &&
-    typeof (
-      navigator as unknown as {
-        wakeLock?: { request?: (type: 'screen') => Promise<ScreenWakeLockSentinel> };
-      }
-    ).wakeLock?.request === 'function';
+  // Automatic Screen Wake Lock during active workout ("Pantalla activa") with silent fallback
+  const [keepScreenAwake, setKeepScreenAwake] = useState<boolean>(true);
+  const { isSupported: isWakeLockSupported, isActive: isWakeLockActive } = useWakeLock(
+    Boolean(activeLiveWorkout) && keepScreenAwake
+  );
 
   // Collapsible cards & Modals
   const [expandedExerciseIndex, setExpandedExerciseIndex] = useState<number | null>(null);
@@ -265,84 +254,7 @@ export const WorkoutLogView: React.FC = () => {
     };
   }, [activeLiveWorkout, isLiveSessionPaused, syncSessionSeconds]);
 
-  // Wake Lock API lifecycle ("Pantalla activa") with silent fallback & auto-reacquire on visibilitychange
-  useEffect(() => {
-    let isCancelled = false;
-
-    const releaseWakeLock = async () => {
-      const sentinel = wakeLockSentinelRef.current;
-      wakeLockSentinelRef.current = null;
-      if (sentinel && !sentinel.released) {
-        try {
-          await sentinel.release();
-        } catch {
-          // Silent fallback
-        }
-      }
-      if (!isCancelled) {
-        setIsWakeLockActive(false);
-      }
-    };
-
-    const requestWakeLock = async () => {
-      if (!activeLiveWorkout || !keepScreenAwake || !isWakeLockSupported) {
-        await releaseWakeLock();
-        return;
-      }
-      if (document.visibilityState !== 'visible') return;
-      if (wakeLockSentinelRef.current && !wakeLockSentinelRef.current.released) return;
-
-      try {
-        const wakeLockApi = (
-          navigator as unknown as {
-            wakeLock?: { request: (type: 'screen') => Promise<ScreenWakeLockSentinel> };
-          }
-        ).wakeLock;
-        if (!wakeLockApi) return;
-        const sentinel = await wakeLockApi.request('screen');
-        if (isCancelled) {
-          sentinel.release().catch(() => {});
-          return;
-        }
-        const handleSentinelRelease = () => {
-          if (wakeLockSentinelRef.current === sentinel) {
-            wakeLockSentinelRef.current = null;
-          }
-          setIsWakeLockActive(false);
-        };
-        sentinel.addEventListener('release', handleSentinelRelease);
-        wakeLockSentinelRef.current = sentinel;
-        setIsWakeLockActive(true);
-      } catch {
-        // Silent fallback when OS/battery mode rejects Wake Lock
-        setIsWakeLockActive(false);
-      }
-    };
-
-    if (activeLiveWorkout && keepScreenAwake && isWakeLockSupported) {
-      requestWakeLock();
-    } else {
-      releaseWakeLock();
-    }
-
-    const handleWakeVisibility = () => {
-      if (document.visibilityState === 'visible' && activeLiveWorkout && keepScreenAwake) {
-        requestWakeLock();
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleWakeVisibility);
-    return () => {
-      isCancelled = true;
-      document.removeEventListener('visibilitychange', handleWakeVisibility);
-      const sentinel = wakeLockSentinelRef.current;
-      wakeLockSentinelRef.current = null;
-      if (sentinel && !sentinel.released) {
-        sentinel.release().catch(() => {});
-      }
-      setIsWakeLockActive(false);
-    };
-  }, [activeLiveWorkout, keepScreenAwake, isWakeLockSupported]);
+  // Screen Wake Lock lifecycle is handled automatically by useWakeLock(Boolean(activeLiveWorkout) && keepScreenAwake)
 
   const formatTime = (secs: number) => {
     const safeSecs = Math.max(0, Math.floor(secs));
@@ -393,6 +305,7 @@ export const WorkoutLogView: React.FC = () => {
   const handleCopyPreviousSet = (prev: LastExerciseSetRecord, setId: string) => {
     updateWeightValue(prev.weightKg);
     updateRepsValue(prev.reps);
+    triggerHaptic('light');
     setCopiedSetId(setId);
     window.setTimeout(() => {
       setCopiedSetId(curr => (curr === setId ? null : curr));
@@ -418,6 +331,7 @@ export const WorkoutLogView: React.FC = () => {
         safeRir,
         selectedSetType
       );
+      triggerHaptic('medium');
     } finally {
       setIsSubmittingSet(false);
     }
@@ -439,7 +353,7 @@ export const WorkoutLogView: React.FC = () => {
       const result = await finishLiveWorkout(safeNotes, safeRpe, authoritativeElapsed);
       if (result.success) {
         setFinishError(null);
-        setKeepScreenAwake(false);
+        setKeepScreenAwake(true);
         setIsFinishModalOpen(false);
         navigate('progreso-del-entrenamiento');
       } else {
@@ -463,7 +377,7 @@ export const WorkoutLogView: React.FC = () => {
     const saved = saveCompletedWorkoutOffline(safeNotes, safeRpe, authoritativeElapsed);
     if (saved.success) {
       setFinishError(null);
-      setKeepScreenAwake(false);
+      setKeepScreenAwake(true);
       setIsFinishModalOpen(false);
     } else if (saved.error) {
       setFinishError(saved.error);
@@ -1186,7 +1100,7 @@ export const WorkoutLogView: React.FC = () => {
             <p className="hidden sm:block font-body-md text-body-md text-secondary max-w-2xl">
               Registro en tiempo real serie a serie, cálculo automático de volumen de tonelaje, RIR auditado y cronómetro de descanso integrado.
             </p>
-            <div className="flex items-center gap-3 sm:gap-space-md text-on-surface-variant font-label-md text-label-md pt-0.5 sm:pt-1 flex-wrap">
+            <div className="flex items-center gap-2.5 sm:gap-space-md text-on-surface-variant font-label-md text-label-md pt-0.5 sm:pt-1 flex-wrap">
               <span className="flex items-center gap-1 text-primary font-medium">
                 <span className="material-symbols-outlined text-base">play_circle</span>
                 Iniciado: {new Date(activeLiveWorkout.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -1199,6 +1113,38 @@ export const WorkoutLogView: React.FC = () => {
                   {formatTime(sessionSeconds)}
                 </span>
               </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={keepScreenAwake}
+                onClick={() => setKeepScreenAwake(prev => !prev)}
+                title={
+                  !isWakeLockSupported
+                    ? 'Tu navegador no soporta Wake Lock; el cronómetro se sincroniza automáticamente al desbloquear.'
+                    : keepScreenAwake
+                    ? 'Desactivar pantalla siempre encendida'
+                    : 'Mantener pantalla activa durante el entrenamiento'
+                }
+                className={`sm:hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ml-auto ${
+                  keepScreenAwake
+                    ? 'bg-primary/10 border-primary/35 text-primary'
+                    : 'bg-surface-container-low border-surface-container text-secondary'
+                }`}
+              >
+                <span className="material-symbols-outlined text-[15px]">
+                  {keepScreenAwake ? 'stay_primary_portrait' : 'mobile_friendly'}
+                </span>
+                <span>Pantalla activa</span>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    isWakeLockActive
+                      ? 'bg-emerald-500'
+                      : keepScreenAwake
+                      ? 'bg-amber-400'
+                      : 'bg-outline-variant'
+                  }`}
+                />
+              </button>
             </div>
           </div>
 

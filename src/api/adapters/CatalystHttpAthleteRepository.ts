@@ -1156,11 +1156,16 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
     };
   }
 
-  async generateWeeklyCoachWithAi(): Promise<AiWeeklyCoachResult> {
+  async generateWeeklyCoachWithAi(
+    options: { forceRefresh?: boolean; windowDays?: 14 | 28 } = {}
+  ): Promise<AiWeeklyCoachResult> {
     const res = await this.transport.request<Partial<AiWeeklyCoachResult>>({
       method: 'POST',
       path: '/api/v1/ai/weekly-coach',
-      body: {},
+      body: {
+        ...(options.forceRefresh ? { forceRefresh: true } : {}),
+        ...(options.windowDays ? { windowDays: options.windowDays } : {}),
+      },
       maxRetries: 0,
     });
 
@@ -1181,6 +1186,37 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
       generatedAt: res.data.generatedAt ?? new Date().toISOString(),
       windowStartDate: res.data.windowStartDate ?? '',
       windowEndDate: res.data.windowEndDate ?? '',
+      cached: Boolean(res.data.cached),
+      hasCached: true,
+      metricsSnapshot: res.data.metricsSnapshot,
+    };
+  }
+
+  async getCachedWeeklyCoachWithAi(windowDays?: 14 | 28): Promise<AiWeeklyCoachResult | null> {
+    const res = await this.transport.request<Partial<AiWeeklyCoachResult>>({
+      method: 'POST',
+      path: '/api/v1/ai/weekly-coach',
+      body: {
+        cacheOnly: true,
+        ...(windowDays ? { windowDays } : {}),
+      },
+      maxRetries: 0,
+    });
+
+    if (!res.data?.hasCached || !res.data?.headline || !Array.isArray(res.data?.strengths)) {
+      return null;
+    }
+
+    return {
+      headline: res.data.headline,
+      strengths: res.data.strengths,
+      adjustments: Array.isArray(res.data.adjustments) ? res.data.adjustments : [],
+      nextWeekFocus: Array.isArray(res.data.nextWeekFocus) ? res.data.nextWeekFocus : [],
+      generatedAt: res.data.generatedAt ?? new Date().toISOString(),
+      windowStartDate: res.data.windowStartDate ?? '',
+      windowEndDate: res.data.windowEndDate ?? '',
+      cached: true,
+      hasCached: true,
       metricsSnapshot: res.data.metricsSnapshot,
     };
   }
@@ -1226,11 +1262,16 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
     };
   }
 
-  async analyzeRoutineCoachWithAi(): Promise<AiRoutineCoachResult> {
+  async analyzeRoutineCoachWithAi(
+    options: { forceRefresh?: boolean; windowDays?: 28 | 42 } = {}
+  ): Promise<AiRoutineCoachResult> {
     const res = await this.transport.request<Partial<AiRoutineCoachResult>>({
       method: 'POST',
       path: '/api/v1/ai/routine-coach',
-      body: {},
+      body: {
+        ...(options.forceRefresh ? { forceRefresh: true } : {}),
+        ...(options.windowDays ? { windowDays: options.windowDays } : {}),
+      },
       maxRetries: 0,
     });
 
@@ -1252,6 +1293,43 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
       generatedAt: res.data.generatedAt ?? new Date().toISOString(),
       windowStartDate: res.data.windowStartDate ?? '',
       windowEndDate: res.data.windowEndDate ?? '',
+      cached: Boolean(res.data.cached),
+      hasCached: true,
+      metricsSnapshot: res.data.metricsSnapshot,
+    };
+  }
+
+  async getCachedRoutineCoachWithAi(windowDays?: 28 | 42): Promise<AiRoutineCoachResult | null> {
+    const res = await this.transport.request<Partial<AiRoutineCoachResult>>({
+      method: 'POST',
+      path: '/api/v1/ai/routine-coach',
+      body: {
+        cacheOnly: true,
+        ...(windowDays ? { windowDays } : {}),
+      },
+      maxRetries: 0,
+    });
+
+    if (
+      !res.data?.hasCached ||
+      !res.data?.headline ||
+      !res.data?.deloadProtocol ||
+      !Array.isArray(res.data?.progressionInsights)
+    ) {
+      return null;
+    }
+
+    return {
+      deloadRecommended: Boolean(res.data.deloadRecommended),
+      fatigueLevel: res.data.fatigueLevel ?? 'moderado',
+      headline: res.data.headline,
+      progressionInsights: res.data.progressionInsights,
+      deloadProtocol: res.data.deloadProtocol,
+      generatedAt: res.data.generatedAt ?? new Date().toISOString(),
+      windowStartDate: res.data.windowStartDate ?? '',
+      windowEndDate: res.data.windowEndDate ?? '',
+      cached: true,
+      hasCached: true,
       metricsSnapshot: res.data.metricsSnapshot,
     };
   }

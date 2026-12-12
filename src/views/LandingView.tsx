@@ -233,8 +233,8 @@ export const LandingView: React.FC = () => {
   return (
     <div className="min-h-screen bg-background text-on-background font-landing-body antialiased selection:bg-primary-fixed selection:text-on-primary-fixed">
       {/* Barra superior de 3 zonas */}
-      <header className="sticky top-0 z-40 pt-[env(safe-area-inset-top)] bg-background/95 backdrop-blur-sm border-b border-outline-variant/50">
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
+      <header className="sticky top-0 z-40 pt-[calc(var(--sat)+0.4rem)] pb-2.5 min-h-[calc(3.75rem+var(--sat))] bg-background/95 backdrop-blur-md border-b border-outline-variant/50">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 min-h-10 md:min-h-11 flex items-center justify-between gap-6">
           {/* Zona 1: Marca VigorCore */}
           <a
             href="#/"

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { MobileActionMenu } from '../components/common/MobileActionMenu';
 import { getAllExercises, getExerciseById } from '../data/exerciseCatalog';
@@ -204,7 +204,25 @@ export const WorkoutRoutineView: React.FC = () => {
     setActiveRoutineId(newId);
   };
 
-  const handleAnalyzeRoutineCoach = async () => {
+  useEffect(() => {
+    if (isDemoMode) return;
+    let active = true;
+    athleteRepo
+      .getCachedRoutineCoachWithAi()
+      .then(cached => {
+        if (active && cached) {
+          setAiRoutineCoachResult(cached);
+        }
+      })
+      .catch(() => {
+        // Silent cache check failure; user can still trigger generation manually
+      });
+    return () => {
+      active = false;
+    };
+  }, [isDemoMode]);
+
+  const handleAnalyzeRoutineCoach = async (forceRefresh = false) => {
     setAiRoutineCoachError(null);
     if (isDemoMode) {
       setAiRoutineCoachError(
@@ -214,7 +232,7 @@ export const WorkoutRoutineView: React.FC = () => {
     }
     setIsAnalyzingRoutineCoach(true);
     try {
-      const result = await athleteRepo.analyzeRoutineCoachWithAi();
+      const result = await athleteRepo.analyzeRoutineCoachWithAi({ forceRefresh });
       setAiRoutineCoachResult(result);
     } catch (err: unknown) {
       setAiRoutineCoachError(
@@ -1323,23 +1341,36 @@ export const WorkoutRoutineView: React.FC = () => {
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={handleAnalyzeRoutineCoach}
-              disabled={isAnalyzingRoutineCoach}
-              className="w-full min-h-[42px] py-2.5 px-4 rounded-xl bg-surface-container-low hover:bg-surface-container border border-primary/30 text-primary font-bold text-xs sm:text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              <span className={`material-symbols-outlined text-base ${isAnalyzingRoutineCoach ? 'animate-spin' : ''}`}>
-                {isAnalyzingRoutineCoach ? 'progress_activity' : 'psychology_alt'}
-              </span>
-              <span>
-                {isAnalyzingRoutineCoach
-                  ? 'Analizando 28 días en Neon DB...'
-                  : aiRoutineCoachResult
-                    ? 'Volver a analizar fatiga y progresión'
-                    : 'Analizar fatiga y progresión'}
-              </span>
-            </button>
+            <div className="flex flex-col gap-2">
+              {aiRoutineCoachResult && !isAnalyzingRoutineCoach && (
+                <div className="flex items-center justify-between text-[11px] text-emerald-700 dark:text-emerald-400 font-medium px-1">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="material-symbols-outlined text-[14px]">check_circle</span>
+                    <span>
+                      Al día con tus últimos registros
+                      {aiRoutineCoachResult.cached ? ' · Caché' : ''}
+                    </span>
+                  </span>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => handleAnalyzeRoutineCoach(Boolean(aiRoutineCoachResult))}
+                disabled={isAnalyzingRoutineCoach}
+                className="w-full min-h-[42px] py-2.5 px-4 rounded-xl bg-surface-container-low hover:bg-surface-container border border-primary/30 text-primary font-bold text-xs sm:text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <span className={`material-symbols-outlined text-base ${isAnalyzingRoutineCoach ? 'animate-spin' : ''}`}>
+                  {isAnalyzingRoutineCoach ? 'progress_activity' : aiRoutineCoachResult ? 'refresh' : 'psychology_alt'}
+                </span>
+                <span>
+                  {isAnalyzingRoutineCoach
+                    ? 'Analizando 28 días en Neon DB...'
+                    : aiRoutineCoachResult
+                      ? 'Actualizar análisis'
+                      : 'Analizar fatiga y progresión'}
+                </span>
+              </button>
+            </div>
 
             {aiRoutineCoachError && (
               <div className="p-3 rounded-xl bg-error-container text-on-error-container border border-error/30 text-xs flex items-start gap-2">

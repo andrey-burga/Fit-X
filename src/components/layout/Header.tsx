@@ -91,13 +91,13 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSearch }) => {
   };
 
   return (
-    <header className="fixed top-0 left-0 md:left-64 lg:left-72 right-0 pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] min-h-14 md:min-h-16 bg-surface-container-lowest/95 backdrop-blur-xl z-40 border-b border-surface-container/70">
-      <div className="h-14 md:h-16 flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-5">
+    <header className="fixed top-0 left-0 md:left-64 lg:left-72 right-0 pt-[calc(var(--sat)+0.4rem)] pb-2.5 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] min-h-[calc(3.75rem+var(--sat))] md:min-h-[calc(4rem+var(--sat))] bg-slate-950/95 backdrop-blur-md z-40 border-b border-slate-800/80 text-slate-100">
+      <div className="min-h-10 md:min-h-11 flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-5">
       {/* Left: Mobile Menu Button + Short View Title */}
       <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1">
         <button
           onClick={toggleMobileSidebar}
-          className="md:hidden min-w-[40px] min-h-[40px] -ml-1 flex items-center justify-center rounded-xl text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors cursor-pointer shrink-0"
+          className="md:hidden min-w-[40px] min-h-[40px] -ml-1 flex items-center justify-center rounded-xl text-slate-300 hover:bg-slate-800/80 hover:text-white transition-colors cursor-pointer shrink-0"
           aria-label="Abrir menú de navegación"
           title="Menú de navegación"
           type="button"
@@ -105,7 +105,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSearch }) => {
           <span className="material-symbols-outlined text-2xl">menu</span>
         </button>
 
-        <span className="text-sm sm:text-base font-semibold text-on-surface tracking-tight truncate min-w-0">
+        <span className="text-sm sm:text-base font-semibold text-white tracking-tight truncate min-w-0">
           {shortTitle}
         </span>
       </div>
@@ -116,13 +116,13 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSearch }) => {
         <button
           type="button"
           onClick={onOpenSearch}
-          className="h-9 md:h-10 min-w-[38px] px-2 md:px-3 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container/70 text-on-surface-variant hover:text-on-surface flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="h-9 md:h-10 min-w-[38px] px-2 md:px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           aria-label="Buscar en VigorCore"
           title="Buscar (⌘K / Ctrl+K)"
         >
-          <span className="material-symbols-outlined text-lg text-primary">search</span>
+          <span className="material-symbols-outlined text-lg text-emerald-400">search</span>
           <span className="hidden md:inline text-xs font-medium">Buscar</span>
-          <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded bg-surface-container text-[10px] font-mono font-medium text-on-surface-variant border border-surface-container-high">
+          <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-mono font-medium text-slate-300 border border-slate-700">
             ⌘K
           </kbd>
         </button>
@@ -151,7 +151,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSearch }) => {
             <div
               role="menu"
               aria-label="Acciones rápidas de registro"
-              className="absolute right-0 mt-2 w-60 bg-surface-container-lowest rounded-2xl shadow-xl border border-surface-container p-1.5 z-50 flex flex-col gap-0.5"
+              className="absolute right-0 mt-2 w-60 bg-surface-container-lowest rounded-2xl shadow-xl border border-surface-container p-1.5 z-50 flex flex-col gap-0.5 text-on-surface"
             >
               <button
                 type="button"
@@ -195,14 +195,14 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSearch }) => {
         {/* Notifications Icon with Counter */}
         <button
           onClick={openNotificationPanel}
-          className="relative min-w-[38px] min-h-[38px] md:w-10 md:h-10 rounded-xl text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          className="relative min-w-[38px] min-h-[38px] md:w-10 md:h-10 rounded-xl text-slate-300 hover:bg-slate-800/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
           aria-label={unreadNotificationCount > 0 ? `Notificaciones (${unreadNotificationCount} sin leer)` : 'Notificaciones'}
           title="Notificaciones"
           type="button"
         >
           <span className="material-symbols-outlined text-xl">notifications</span>
           {unreadNotificationCount > 0 && (
-            <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 bg-primary text-on-primary rounded-full text-[10px] font-bold flex items-center justify-center ring-2 ring-surface-container-lowest tabular-nums">
+            <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 bg-primary text-on-primary rounded-full text-[10px] font-bold flex items-center justify-center ring-2 ring-slate-950 tabular-nums">
               {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
             </span>
           )}
@@ -218,7 +218,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSearch }) => {
               openAuthModal();
             }
           }}
-          className="min-w-[38px] min-h-[38px] md:w-10 md:h-10 rounded-full flex items-center justify-center hover:bg-surface-container-low transition-colors cursor-pointer shrink-0"
+          className="min-w-[38px] min-h-[38px] md:w-10 md:h-10 rounded-full flex items-center justify-center hover:bg-slate-800/80 transition-colors cursor-pointer shrink-0"
           aria-label={isAuthenticated ? 'Ir a Perfil del Atleta' : 'Iniciar sesión'}
           title={isAuthenticated ? 'Perfil del Atleta' : 'Iniciar sesión'}
         >
@@ -227,10 +227,10 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSearch }) => {
               name={currentUser.name}
               avatarUrl={currentUser.avatarUrl}
               sizeClassName="w-8 h-8"
-              className="rounded-full ring-1 ring-primary/60"
+              className="rounded-full ring-1 ring-emerald-400/70"
             />
           ) : (
-            <span className="material-symbols-outlined text-2xl text-primary">account_circle</span>
+            <span className="material-symbols-outlined text-2xl text-emerald-400">account_circle</span>
           )}
         </button>
       </div>

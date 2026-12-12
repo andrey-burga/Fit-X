@@ -64,7 +64,7 @@ export const LoginView: React.FC = () => {
   const visibleError = errorMessage || authError;
 
   return (
-    <div className="min-h-screen bg-surface flex flex-col justify-center items-center p-4 sm:p-6 lg:p-8 antialiased">
+    <div className="min-h-screen bg-surface flex flex-col justify-center items-center px-4 sm:px-6 lg:px-8 pt-[calc(var(--sat)+1rem)] pb-[max(1rem,var(--sab))] sm:py-6 lg:py-8 antialiased">
       {/* Background radial accent */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden flex items-center justify-center opacity-30">
         <div className="w-[600px] h-[600px] rounded-full bg-primary/10 blur-[120px]" />

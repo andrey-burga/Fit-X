@@ -10,6 +10,7 @@ import {
 } from '../components/modals/FoodSubstitutionModal';
 import { getFoodById } from '../services/nutritionMath';
 import { getWeekStartEnd } from '../services/dateUtils';
+import { triggerHaptic } from '../utils/haptics';
 
 type SupermarketAisleId = 'proteinas' | 'verduras' | 'despensa' | 'lacteos';
 
@@ -269,6 +270,11 @@ export const ShoppingListView: React.FC = () => {
     } finally {
       setIsSyncing(false);
     }
+  };
+
+  const handleToggleGrocery = (item: GroceryItem) => {
+    triggerHaptic(item.status === 'pending' ? 'light' : 8);
+    toggleGroceryStatus(item.id);
   };
 
   const handleShare = () => {
@@ -654,7 +660,7 @@ export const ShoppingListView: React.FC = () => {
                             role="checkbox"
                             aria-checked={false}
                             aria-label={`Marcar ${item.name} como comprado`}
-                            onClick={() => toggleGroceryStatus(item.id)}
+                            onClick={() => handleToggleGrocery(item)}
                             className="min-w-[44px] min-h-[44px] -ml-1.5 flex items-center justify-center rounded-xl cursor-pointer shrink-0 active:scale-95 transition-transform"
                           >
                             <span className="w-6 h-6 rounded-lg border-2 border-outline/60 bg-surface-container-lowest group-hover:border-primary flex items-center justify-center transition-colors" />
@@ -662,7 +668,7 @@ export const ShoppingListView: React.FC = () => {
 
                           <button
                             type="button"
-                            onClick={() => toggleGroceryStatus(item.id)}
+                            onClick={() => handleToggleGrocery(item)}
                             className="flex flex-col items-start text-left min-w-0 flex-1 py-1 cursor-pointer"
                           >
                             <div className="flex items-center gap-2 flex-wrap w-full">
@@ -793,7 +799,7 @@ export const ShoppingListView: React.FC = () => {
                           role="checkbox"
                           aria-checked={true}
                           aria-label={`Desmarcar ${item.name}`}
-                          onClick={() => toggleGroceryStatus(item.id)}
+                          onClick={() => handleToggleGrocery(item)}
                           className="min-w-[44px] min-h-[44px] -ml-1.5 flex items-center justify-center rounded-xl cursor-pointer shrink-0 active:scale-95 transition-transform"
                         >
                           <span className="w-6 h-6 rounded-lg bg-primary text-on-primary flex items-center justify-center">
@@ -805,7 +811,7 @@ export const ShoppingListView: React.FC = () => {
 
                         <button
                           type="button"
-                          onClick={() => toggleGroceryStatus(item.id)}
+                          onClick={() => handleToggleGrocery(item)}
                           className="flex flex-col items-start text-left min-w-0 flex-1 py-1 cursor-pointer"
                         >
                           <span className="text-[15px] font-medium text-on-surface-variant line-through decoration-outline/60 leading-snug break-words">
