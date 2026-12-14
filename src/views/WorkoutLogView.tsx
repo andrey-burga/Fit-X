@@ -52,6 +52,7 @@ export const WorkoutLogView: React.FC = () => {
     activeLiveWorkout,
     isLiveSessionPaused,
     executedWorkoutsHistory,
+    deleteExecutedWorkout,
     workoutHistory,
     commitLiveSet,
     addExtraLiveSet,
@@ -687,16 +688,18 @@ export const WorkoutLogView: React.FC = () => {
                   });
 
                   return (
-                    <button
+                    <div
                       key={workout.id}
-                      type="button"
-                      onClick={() => setSelectedHistoricalWorkout(workout)}
-                      className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-surface-container-low/60 transition-colors cursor-pointer"
+                      className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-surface-container-low/60 transition-colors"
                     >
-                      <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedHistoricalWorkout(workout)}
+                        className="min-w-0 flex-1 text-left cursor-pointer"
+                      >
                         <div className="flex items-center gap-2 text-xs text-on-surface-variant tabular-nums">
                           <span className={isCompleted ? 'text-primary font-medium' : 'text-amber-600 dark:text-amber-400 font-medium'}>
-                            {isCompleted ? 'Completado' : 'Cancelado'}
+                            {isCompleted ? 'Completado' : 'Cancelada'}
                           </span>
                           <span>·</span>
                           <span>{dateLabel}</span>
@@ -704,17 +707,32 @@ export const WorkoutLogView: React.FC = () => {
                         <p className="text-sm font-semibold text-on-surface truncate mt-0.5">
                           {workout.routineDayName || workout.routineName}
                         </p>
+                      </button>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <div className="text-right tabular-nums">
+                          <p className="text-sm font-semibold text-on-surface">
+                            {workout.totalTonnageKg.toLocaleString('es-ES')} kg
+                          </p>
+                          <p className="text-xs text-on-surface-variant">
+                            {workout.totalCompletedSets} series ·{' '}
+                            {Math.round((workout.durationSeconds || 0) / 60)} min
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (window.confirm(`¿Deseas eliminar este entrenamiento "${workout.routineDayName || workout.routineName}" del historial?`)) {
+                              deleteExecutedWorkout(workout.id);
+                            }
+                          }}
+                          aria-label="Eliminar entrenamiento"
+                          className="p-2 rounded-lg text-on-surface-variant hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center"
+                        >
+                          <span className="material-symbols-outlined text-lg">delete</span>
+                        </button>
                       </div>
-                      <div className="text-right shrink-0 tabular-nums">
-                        <p className="text-sm font-semibold text-on-surface">
-                          {workout.totalTonnageKg.toLocaleString('es-ES')} kg
-                        </p>
-                        <p className="text-xs text-on-surface-variant">
-                          {workout.totalCompletedSets} series ·{' '}
-                          {Math.round((workout.durationSeconds || 0) / 60)} min
-                        </p>
-                      </div>
-                    </button>
+                    </div>
                   );
                 })}
             </div>

@@ -335,6 +335,7 @@ interface AppContextType {
   addCardioSession: (session: Omit<CardioSession, 'id'>) => Promise<void>;
   updateCardioSession: (id: string, updates: Omit<CardioSession, 'id'>) => Promise<void>;
   deleteCardioSession: (id: string) => Promise<void>;
+  deleteExecutedWorkout: (id: string) => Promise<void>;
 
   // Workout Routines (Increment 6B)
   workoutRoutines: WorkoutRoutine[];
@@ -4791,6 +4792,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast('Sesión eliminada', 'info');
   };
 
+  const deleteExecutedWorkout = async (id: string) => {
+    const previous = executedWorkoutsHistory;
+    setExecutedWorkoutsHistory(prev => prev.filter(w => w.id !== id));
+
+    if (sessionUid && !isDemoMode) {
+      try {
+        await athleteRepo.deleteExecutedWorkout(sessionUid, id);
+        showToast('Entrenamiento eliminado correctamente', 'info');
+      } catch (err: any) {
+        setExecutedWorkoutsHistory(previous);
+        showToast(err?.message || 'No se pudo eliminar el entrenamiento', 'warning');
+      }
+      return;
+    }
+
+    showToast('Entrenamiento eliminado', 'info');
+  };
+
   const adjustRestTimer = useCallback(
     (delta: number) => {
       const current = restTimerMetaRef.current;
@@ -6372,6 +6391,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         addCardioSession,
         updateCardioSession,
         deleteCardioSession,
+        deleteExecutedWorkout,
 
         workoutRoutines,
         activeRoutine,

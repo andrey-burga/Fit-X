@@ -700,9 +700,11 @@ export function summarize14DayTelemetryFromEntities(
   }
 
   // 2. Strength (100% of sessions, all 15 canonical subgroups, all exercises)
-  const completedWorkoutsList = executedWorkoutsInWindow.filter(
-    w => w.payload.status === 'completed' || w.payload.status === undefined
-  );
+  const completedWorkoutsList = executedWorkoutsInWindow.filter(w => {
+    const st = String(w.payload.status || 'completed');
+    const totalSets = toFiniteNumber(w.payload.totalCompletedSets) ?? 1;
+    return st === 'completed' && totalSets > 0 && !(['cancelled', 'abandoned', 'in_progress'] as string[]).includes(st);
+  });
   const rpeValues = completedWorkoutsList
     .map(w => toFiniteNumber(w.payload.sessionRpe))
     .filter((n): n is number => n !== null && n > 0);
@@ -1022,7 +1024,7 @@ export async function get14DayAthleteTelemetryFromPg(
     [cleanUid, TELEMETRY_ENTITY_TYPES]
   );
 
-  const entities: TelemetryRawEntity[] = res.rows.map(row => ({
+  const entities: TelemetryRawEntity[] = res.rows.map((row: Record<string, any>) => ({
     entityType: String(row.entity_type),
     entityDate: String(row.entity_date || ''),
     createdAt:
@@ -1326,11 +1328,12 @@ export function summarize28DayRoutineCoachContextFromEntities(
   let allRpeCount = 0;
 
   for (const w of workoutsInWindow) {
-    if (w.payload.status === 'abandoned') {
-      abandonedWorkouts++;
+    const st = String(w.payload.status || 'completed');
+    const totalSets = toFiniteNumber(w.payload.totalCompletedSets) ?? 1;
+    if (st === 'abandoned' || st === 'cancelled' || st === 'in_progress' || totalSets <= 0) {
+      if (st === 'abandoned' || st === 'cancelled') abandonedWorkouts++;
       continue;
     }
-    if (w.payload.status === 'in_progress') continue;
     completedWorkouts++;
     const bucket = computeWeekBucketIndex(w.date, windowStartMs, weekCount);
     weeklyWorkouts[bucket]++;
@@ -1579,7 +1582,7 @@ export async function get28DayRoutineCoachContextFromPg(
     [cleanUid, ROUTINE_COACH_ENTITY_TYPES]
   );
 
-  const entities: TelemetryRawEntity[] = res.rows.map(row => ({
+  const entities: TelemetryRawEntity[] = res.rows.map((row: Record<string, any>) => ({
     entityType: String(row.entity_type),
     entityDate: String(row.entity_date || ''),
     createdAt:

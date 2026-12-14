@@ -776,7 +776,7 @@ export class PostgresStoreAdapter implements ICleanSlateNoSQLAdapter {
            LIMIT $${params.length - 1} OFFSET $${params.length}`,
           params
         );
-        rows = res.rows.map(r => r.payload);
+        rows = res.rows.map((r: { payload: Record<string, any> }) => r.payload);
         break;
       }
 
@@ -788,7 +788,7 @@ export class PostgresStoreAdapter implements ICleanSlateNoSQLAdapter {
            LIMIT $3 OFFSET $4`,
           [inviteId, nowSec, fetchLimit, offset]
         );
-        rows = res.rows.map(r => r.payload).filter(item => !isExpiredTtlItem('AdminInvitations', item, nowSec));
+        rows = res.rows.map((r: { payload: Record<string, any> }) => r.payload).filter((item: Record<string, any>) => !isExpiredTtlItem('AdminInvitations', item, nowSec));
         break;
       }
 
@@ -803,7 +803,7 @@ export class PostgresStoreAdapter implements ICleanSlateNoSQLAdapter {
            LIMIT $${params.length - 1} OFFSET $${params.length}`,
           params
         );
-        rows = res.rows.map(r => r.payload);
+        rows = res.rows.map((r: { payload: Record<string, any> }) => r.payload);
         break;
       }
 
@@ -814,7 +814,7 @@ export class PostgresStoreAdapter implements ICleanSlateNoSQLAdapter {
            LIMIT $3 OFFSET $4`,
           [spec.partitionKeyValue, nowSec, fetchLimit, offset]
         );
-        rows = res.rows.map(r => r.payload).filter(item => !isExpiredTtlItem('SystemControl', item, nowSec));
+        rows = res.rows.map((r: { payload: Record<string, any> }) => r.payload).filter((item: Record<string, any>) => !isExpiredTtlItem('SystemControl', item, nowSec));
         break;
       }
     }
@@ -935,7 +935,7 @@ export class PostgresStoreAdapter implements ICleanSlateNoSQLAdapter {
          LIMIT $${params.length - 1} OFFSET $${params.length}`,
         params
       );
-      rows = res.rows.map(r => r.payload);
+       rows = res.rows.map((r: { payload: Record<string, any> }) => r.payload);
     } else if (table === 'AdminInvitations' && idx.indexName === 'GSI_InviteEmailStatus') {
       const params: unknown[] = [spec.partitionKeyValue.toLowerCase().trim(), nowSec];
       const { whereFragment, orderClause } = this.buildSortClause('status', spec, params);
@@ -946,7 +946,7 @@ export class PostgresStoreAdapter implements ICleanSlateNoSQLAdapter {
          LIMIT $${params.length - 1} OFFSET $${params.length}`,
         params
       );
-      rows = res.rows.map(r => r.payload).filter(item => !isExpiredTtlItem('AdminInvitations', item, nowSec));
+      rows = res.rows.map((r: { payload: Record<string, any> }) => r.payload).filter((item: Record<string, any>) => !isExpiredTtlItem('AdminInvitations', item, nowSec));
     } else if (table === 'AuditLogs') {
       if (idx.indexName === 'GSI_AuditActor') {
         const params: unknown[] = [spec.partitionKeyValue];
@@ -958,7 +958,7 @@ export class PostgresStoreAdapter implements ICleanSlateNoSQLAdapter {
            LIMIT $${params.length - 1} OFFSET $${params.length}`,
           params
         );
-        rows = res.rows.map(r => r.payload);
+        rows = res.rows.map((r: { payload: Record<string, any> }) => r.payload);
       } else if (idx.indexName === 'GSI_AuditTarget') {
         const params: unknown[] = [spec.partitionKeyValue];
         const { whereFragment, orderClause } = this.buildSortClause("(payload->>'timestamp')", spec, params);
@@ -969,7 +969,7 @@ export class PostgresStoreAdapter implements ICleanSlateNoSQLAdapter {
            LIMIT $${params.length - 1} OFFSET $${params.length}`,
           params
         );
-        rows = res.rows.map(r => r.payload);
+        rows = res.rows.map((r: { payload: Record<string, any> }) => r.payload);
       } else if (idx.indexName === 'GSI_GlobalChronology') {
         const params: unknown[] = [spec.partitionKeyValue];
         const { whereFragment, orderClause } = this.buildSortClause(
@@ -984,7 +984,7 @@ export class PostgresStoreAdapter implements ICleanSlateNoSQLAdapter {
            LIMIT $${params.length - 1} OFFSET $${params.length}`,
           params
         );
-        rows = res.rows.map(r => r.payload);
+        rows = res.rows.map((r: { payload: Record<string, any> }) => r.payload);
       }
     }
 
@@ -993,7 +993,7 @@ export class PostgresStoreAdapter implements ICleanSlateNoSQLAdapter {
 
     if (idx.projection === 'SPECIFIC_ATTRIBUTES' && idx.projectedAttributes) {
       const allowed = new Set(idx.projectedAttributes);
-      sliced = sliced.map(item => {
+      sliced = sliced.map((item: Record<string, any>) => {
         const projected: Record<string, any> = {};
         for (const k of Object.keys(item)) {
           if (allowed.has(k)) projected[k] = item[k];
@@ -1038,7 +1038,7 @@ export class PostgresStoreAdapter implements ICleanSlateNoSQLAdapter {
       );
 
       const targetSk = `ROUTINE#${cleanRoutineId}`;
-      if (!res.rows.some(row => row.sk === targetSk)) {
+      if (!res.rows.some((row: { sk: string }) => row.sk === targetSk)) {
         return { activeRoutine: null, routines: [] };
       }
 

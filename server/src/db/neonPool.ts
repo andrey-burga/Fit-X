@@ -87,7 +87,7 @@ export function getPool(): Pool {
   };
 
   const pool = new Pool(config);
-  pool.on('error', err => {
+  pool.on('error', (err: Error) => {
     console.error(
       JSON.stringify({
         event: 'VIGORCORE_PG_POOL_ERROR',

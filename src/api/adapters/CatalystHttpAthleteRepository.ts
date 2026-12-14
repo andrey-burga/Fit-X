@@ -1057,6 +1057,14 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
     });
   }
 
+  async deleteExecutedWorkout(_actorUid: string, workoutId: string): Promise<void> {
+    const safeId = assertSafeIdentifier(workoutId, 'workoutId');
+    await this.transport.request<{ deleted?: boolean }>({
+      method: 'DELETE',
+      path: `/api/v1/athlete/workouts/executed/${encodeURIComponent(safeId)}`,
+    });
+  }
+
   async listNotifications(
     _actorUid: string,
     options: { unreadOnly?: boolean; limit?: number; startKey?: string } = {}

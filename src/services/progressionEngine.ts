@@ -216,7 +216,8 @@ function extractRecentSessions(
 
   for (const session of executedWorkouts) {
     if (excludeWorkoutId && session.id === excludeWorkoutId) continue;
-    if (session.status !== 'completed') continue;
+    if (session.status && session.status !== 'completed') continue;
+    if ((session.totalCompletedSets || 0) <= 0) continue;
 
     const dateIso = session.completedAt || session.startedAt;
     const timestamp = Date.parse(dateIso) || 0;

@@ -1882,6 +1882,19 @@ export class AthleteDataService {
     return { deleted: res.deleted, cardioId: safeId };
   }
 
+  async deleteExecutedWorkout(actor: AuthoritativeActor, workoutId: string): Promise<{ deleted: boolean; workoutId: string }> {
+    const safeId = validateSafeIdentifier(workoutId, 'workoutId');
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const all = await this.queryAllBySortPrefix(pk, 'EXECUTED_WORKOUT#');
+    const found = all.find(item => item.entityId === safeId);
+
+    if (!found) {
+      return { deleted: false, workoutId: safeId };
+    }
+    const res = await this.db.deleteItem('UserData', { pk, sk: found.sk });
+    return { deleted: res.deleted, workoutId: safeId };
+  }
+
   async markNotificationRead(
     actor: AuthoritativeActor,
     notificationId: string,

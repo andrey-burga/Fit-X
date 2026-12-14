@@ -105,7 +105,7 @@ export async function computeAthleteDataFingerprintFromPg(
   const todayYmd = new Date(nowMs).toISOString().slice(0, 10);
   return computeFingerprintFromGroupedCounts(
     analysisType,
-    res.rows.map(row => ({
+    res.rows.map((row: Record<string, any>) => ({
       entityType: String(row.entity_type),
       count: Number(row.cnt ?? 0),
       maxUpdatedAt: String(row.max_updated || ''),

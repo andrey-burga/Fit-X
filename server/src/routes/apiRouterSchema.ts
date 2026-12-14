@@ -1229,6 +1229,14 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
     },
   },
   {
+    ...specById('athlete.workouts.executed.delete'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const res = await ctx.athleteService.deleteExecutedWorkout(actor, ctx.params.workoutId);
+      return { status: 200, headers: ctx.corsHeaders, body: { success: true, ...res } };
+    },
+  },
+  {
     ...specById('athlete.notifications.markRead'),
     handler: async ctx => {
       const actor = await authenticateForSpec(ctx);

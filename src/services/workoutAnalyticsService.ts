@@ -301,6 +301,10 @@ export function filterWorkoutsForAnalytics(
   }
 
   return workouts.filter(w => {
+    // Exclude cancelled, abandoned, or workouts with zero effective sets
+    if (w.status && w.status !== 'completed') return false;
+    if ((w.totalCompletedSets || 0) <= 0) return false;
+
     // 1. Date filter
     const wDate = new Date(w.startedAt);
     if (!isNaN(wDate.getTime())) {
