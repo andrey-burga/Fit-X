@@ -120,13 +120,34 @@ import {
   getOfflinePendingWorkouts,
   migrateLegacyPendingSets,
   removeOfflinePendingSet,
+  removeOfflinePendingWorkout,
   syncOfflineSetsForUser,
   syncOfflineWorkoutsForUser,
 } from '../services/workoutSyncQueue';
+import {
+  offlineSyncQueue,
+  clearUserQueue,
+  clearAllSyncQueues,
+  getUserQueueCount,
+  type OfflineSyncOperation,
+} from '../services/offlineSyncQueue';
+import {
+  offlineStorage,
+  type OfflineUserSnapshot,
+  getActiveOfflineUid,
+  clearAllOfflineSnapshots,
+} from '../services/offlineStorage';
+import {
+  updateNetworkSyncState,
+  resetNetworkSyncState,
+  markSyncCompleted,
+  registerManualSyncTrigger,
+} from '../hooks/useNetworkStatus';
 import { UserRole } from '../types/admin';
 import {
   authRepo,
   athleteRepo,
+  csrfProvider,
   extractSessionUid,
   parseAppRoute,
   CleanSlateRepositoryError,
@@ -164,7 +185,15 @@ import {
   toCleanRecipe,
   toCleanWorkoutRoutine,
 } from '../services/catalystMappers';
-import type { UserAccountModel } from '../api/contracts/cleanSlateModels';
+import type {
+  BiometricsPayload,
+  CardioSessionRecord,
+  DailyLogRecord,
+  GroceryItemRecord,
+  MealLogRecord,
+  PreferencesPayload,
+  UserAccountModel,
+} from '../api/contracts/cleanSlateModels';
 
 interface AppContextType {
   currentPath: NavigationPath;
@@ -176,6 +205,7 @@ interface AppContextType {
   refreshUserClaims: () => Promise<UserRole>;
   isAuthenticated: boolean;
   isDemoMode: boolean;
+  lastSyncedAt: string | null;
   authStatus: AuthStatus;
   authError: string | null;
   unverifiedEmail: string | null;
@@ -800,6 +830,46 @@ function isNetworkOrUnavailableError(err: unknown): boolean {
   return false;
 }
 
+function isServerAuthRejection(err: unknown): boolean {
+  return (
+    err instanceof CleanSlateRepositoryError &&
+    err.origin === 'http_server' &&
+    (err.httpStatusReceived === 401 || err.httpStatusReceived === 403)
+  );
+}
+
+function isIdempotentAlreadyGoneError(err: unknown, op: OfflineSyncOperation): boolean {
+  if (op.method !== 'DELETE') return false;
+  return (
+    err instanceof CleanSlateRepositoryError &&
+    (err.httpStatusReceived === 404 || err.statusCode === 404 || err.code === 'HTTP_NOT_FOUND')
+  );
+}
+
+function isOfflineOrNetworkFailure(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return true;
+  }
+  if (err instanceof TypeError) {
+    return true;
+  }
+  if (err instanceof CleanSlateRepositoryError) {
+    if (isServerAuthRejection(err)) {
+      return false;
+    }
+    if (
+      err.origin === 'client_synthetic' &&
+      (err.code === 'NETWORK_ERROR' || err.code === 'REQUEST_TIMEOUT' || err.code === 'CSRF_TOKEN_MISSING')
+    ) {
+      return true;
+    }
+    if (err.statusCode === 0 || err.statusCode === 502 || err.statusCode === 503 || err.statusCode === 504) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function resolveEffectiveAuthRoute(): ParsedAppRoute {
   if (typeof window === 'undefined') {
     return parseAppRoute({ pathname: '/', search: '', origin: 'http://localhost' });
@@ -913,8 +983,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [authError, setAuthError] = useState<string | null>(null);
   const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const isOfflineHydratedRef = useRef<boolean>(false);
   const [pendingOfflineSetsCount, setPendingOfflineSetsCount] = useState<number>(0);
   const [pendingOfflineWorkoutsCount, setPendingOfflineWorkoutsCount] = useState<number>(0);
+  const [pendingQueueOpsCount, setPendingQueueOpsCount] = useState<number>(0);
 
   useEffect(() => {
     migrateLegacyPendingSets();
@@ -1394,6 +1467,37 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }, 3000);
   }, []);
 
+  const refreshPendingQueueCount = useCallback(
+    async (uidOverride?: string | null): Promise<number> => {
+      const targetUid = uidOverride ?? sessionUid;
+      if (!targetUid || isDemoMode) {
+        setPendingQueueOpsCount(0);
+        return 0;
+      }
+      const count = await getUserQueueCount(targetUid);
+      setPendingQueueOpsCount(count);
+      return count;
+    },
+    [isDemoMode, sessionUid]
+  );
+
+  const enqueueMutationOffline = useCallback(
+    async <TPayload,>(
+      uid: string,
+      input: {
+        entityType: OfflineSyncOperation['entityType'];
+        entityId: string;
+        method: OfflineSyncOperation['method'];
+        payload: TPayload;
+        createdLocally?: boolean;
+      }
+    ): Promise<void> => {
+      const updated = await offlineSyncQueue.enqueue(uid, input);
+      setPendingQueueOpsCount(updated.length);
+    },
+    []
+  );
+
   const setPathIfChanged = useCallback((targetPath: NavigationPath) => {
     setCurrentPath(prev => (prev === targetPath ? prev : targetPath));
   }, []);
@@ -1603,8 +1707,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setCurrentUserRole(role);
     setUnverifiedEmail(null);
 
+    const mappedBiometrics = snap.biometrics ? fromCleanBiometrics(snap.biometrics) : defaultBiometrics;
+    const mappedHasBiometrics = Boolean(snap.biometrics);
     if (snap.biometrics) {
-      setBiometrics(fromCleanBiometrics(snap.biometrics));
+      setBiometrics(mappedBiometrics);
       setHasBiometricsConfigured(true);
     } else {
       setBiometrics(defaultBiometrics);
@@ -1637,6 +1743,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     );
 
+    let resolvedAthletePrefs = fallbackAthlete;
+    let resolvedNotifPrefs = fallbackNotif;
+    let resolvedMealPart = fallbackPart;
     if (snap.preferences) {
       const mappedPrefs = fromCleanPreferences(
         snap.preferences,
@@ -1644,6 +1753,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         fallbackNotif,
         fallbackPart
       );
+      resolvedAthletePrefs = mappedPrefs.athletePreferences;
+      resolvedNotifPrefs = mappedPrefs.notificationPreferences;
+      resolvedMealPart = mappedPrefs.mealPartition;
       setAthletePreferences(mappedPrefs.athletePreferences);
       setNotificationPreferences(mappedPrefs.notificationPreferences);
       setMealPartition(mappedPrefs.mealPartition);
@@ -1656,8 +1768,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setMealPartition(fallbackPart);
     }
 
-    setGroceries(snap.groceries.map(fromCleanGrocery));
-    setMealLogs(snap.mealLogs.map(fromCleanMealLog));
+    const mappedGroceries = snap.groceries.map(fromCleanGrocery);
+    setGroceries(mappedGroceries);
+    const mappedMealLogs = snap.mealLogs.map(fromCleanMealLog);
+    setMealLogs(mappedMealLogs);
 
     const mappedDailyLogs: Record<string, DailyLogEntry> = {};
     for (const dl of snap.dailyLogs || []) {
@@ -1687,10 +1801,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const mappedRoutines = snap.workoutRoutines.map(r => fromCleanWorkoutRoutine(r, uid));
     setWorkoutRoutines(mappedRoutines);
     const defRoutine = mappedRoutines.find(r => r.isActive || r.isDefault) || mappedRoutines[0] || null;
-    setActiveRoutineIdState(defRoutine?.id || null);
+    const resolvedActiveRoutineId = defRoutine?.id || null;
+    setActiveRoutineIdState(resolvedActiveRoutineId);
     setRoutineSyncStatus('synced');
 
-    setWorkoutHistory(snap.workoutSets.map(s => fromCleanWorkoutSet(s, uid)));
+    const mappedWorkoutSets = snap.workoutSets.map(s => fromCleanWorkoutSet(s, uid));
+    setWorkoutHistory(mappedWorkoutSets);
     const mappedExecuted = snap.executedWorkouts.map(w =>
       fromCleanExecutedWorkout(w, snap.workoutSets, uid)
     );
@@ -1712,44 +1828,166 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setHasRecoveredLiveSession(true);
     }
 
-    setCardioSessions(snap.cardioSessions.map(fromCleanCardioSession));
+    const mappedCardio = snap.cardioSessions.map(fromCleanCardioSession);
+    setCardioSessions(mappedCardio);
 
     setNotifications(snap.notifications.map(fromCleanNotification));
 
+    let nextGlobalFoods = buildStaticFallbackGlobalFoods();
+    let nextPersonalFoods: FoodItem[] = [];
     try {
       const catalogRes = await athleteRepo.listHybridFoods();
       const mappedGlobal = catalogRes.globalFoods.map(toFoodItemFromHybridRecord);
-      const mappedPersonal = catalogRes.personalFoods.map(toFoodItemFromHybridRecord);
-      const nextGlobal = mappedGlobal.length > 0 ? mappedGlobal : buildStaticFallbackGlobalFoods();
-      setGlobalFoods(nextGlobal);
-      setPersonalFoods(mappedPersonal);
-      setRuntimeFoodsCatalog([...mappedPersonal, ...nextGlobal]);
+      nextPersonalFoods = catalogRes.personalFoods.map(toFoodItemFromHybridRecord);
+      nextGlobalFoods = mappedGlobal.length > 0 ? mappedGlobal : nextGlobalFoods;
+      setGlobalFoods(nextGlobalFoods);
+      setPersonalFoods(nextPersonalFoods);
+      setRuntimeFoodsCatalog([...nextPersonalFoods, ...nextGlobalFoods]);
     } catch {
-      const fallbackGlobal = buildStaticFallbackGlobalFoods();
-      setGlobalFoods(fallbackGlobal);
+      setGlobalFoods(nextGlobalFoods);
       setPersonalFoods([]);
-      setRuntimeFoodsCatalog(fallbackGlobal);
+      setRuntimeFoodsCatalog(nextGlobalFoods);
     }
 
+    let nextGlobalExercises = buildStaticFallbackGlobalExercises();
+    let nextPersonalExercises: HybridExerciseRecord[] = [];
     try {
       const exCatalogRes = await athleteRepo.listHybridExercises();
-      const nextGlobalEx =
+      nextGlobalExercises =
         exCatalogRes.globalExercises.length > 0
           ? exCatalogRes.globalExercises
-          : buildStaticFallbackGlobalExercises();
-      setGlobalExercises(nextGlobalEx);
-      setPersonalExercises(exCatalogRes.personalExercises);
-      setRuntimeExercisesCatalog([...exCatalogRes.personalExercises, ...nextGlobalEx]);
+          : nextGlobalExercises;
+      nextPersonalExercises = exCatalogRes.personalExercises;
+      setGlobalExercises(nextGlobalExercises);
+      setPersonalExercises(nextPersonalExercises);
+      setRuntimeExercisesCatalog([...nextPersonalExercises, ...nextGlobalExercises]);
     } catch {
-      const fallbackEx = buildStaticFallbackGlobalExercises();
-      setGlobalExercises(fallbackEx);
+      setGlobalExercises(nextGlobalExercises);
       setPersonalExercises([]);
-      setRuntimeExercisesCatalog(fallbackEx);
+      setRuntimeExercisesCatalog(nextGlobalExercises);
     }
+
+    const syncedIso = new Date().toISOString();
+    isOfflineHydratedRef.current = false;
+    setLastSyncedAt(syncedIso);
+    updateNetworkSyncState({ lastSyncedAt: syncedIso, isSyncing: false });
+
+    void offlineStorage.saveSnapshot(uid, {
+      uid,
+      userRole: role,
+      userProfile: mappedProfile,
+      biometrics: mappedBiometrics,
+      hasBiometricsConfigured: mappedHasBiometrics,
+      biometricLogs: mappedBiometricLogs,
+      athletePreferences: resolvedAthletePrefs,
+      notificationPreferences: resolvedNotifPrefs,
+      mealPartition: resolvedMealPart,
+      customRoutines: mappedRoutines,
+      activeRoutineId: resolvedActiveRoutineId,
+      workoutLogs: mergedExecuted,
+      workoutHistory: mappedWorkoutSets,
+      cardioSessions: mappedCardio,
+      dailyLogs: mappedDailyLogs,
+      mealLogs: mappedMealLogs,
+      weeklyPlans: mappedPlans,
+      recipes: mappedRecipes,
+      shoppingList: mappedGroceries,
+      globalFoods: nextGlobalFoods,
+      personalFoods: nextPersonalFoods,
+      globalExercises: nextGlobalExercises,
+      personalExercises: nextPersonalExercises,
+      lastSyncedAt: syncedIso,
+    });
 
     setAuthStatus('authenticated');
     setAuthError(null);
     return mappedProfile;
+  }, []);
+
+  const applyOfflineSnapshot = useCallback((snapshot: OfflineUserSnapshot) => {
+    const uid = snapshot.uid;
+    isOfflineHydratedRef.current = true;
+
+    setSessionUid(uid);
+    setIsDemoMode(false);
+    localStorage.setItem('vigor_is_demo', 'false');
+    localStorage.removeItem('vigor_demo_user');
+
+    setCurrentUser(snapshot.userProfile);
+    setCurrentUserRole(snapshot.userRole || 'athlete');
+    setUnverifiedEmail(null);
+
+    setBiometrics(snapshot.biometrics || defaultBiometrics);
+    setHasBiometricsConfigured(Boolean(snapshot.hasBiometricsConfigured));
+    setBiometricLogs(snapshot.biometricLogs || []);
+    setAthletePreferences(snapshot.athletePreferences || DEFAULT_ATHLETE_PREFERENCES);
+    setNotificationPreferences(snapshot.notificationPreferences || initialNotificationPreferences);
+    setMealPartition(snapshot.mealPartition || defaultMealPartition);
+
+    setGroceries(snapshot.shoppingList || []);
+    setMealLogs(snapshot.mealLogs || []);
+    setDailyLogsByDate(snapshot.dailyLogs || {});
+    setSelectedDate(prev => (prev === '2024-10-24' ? getTodayLocalDateString() : prev));
+    const currentWeekStart = getWeekStartEnd(getTodayLocalDateString()).weekStart;
+    setActiveWeekStart(prev => (prev === '2024-10-21' ? currentWeekStart : prev));
+
+    setRecipes(snapshot.recipes || []);
+    setMealPlans(snapshot.weeklyPlans || {});
+
+    const routines = snapshot.customRoutines || [];
+    setWorkoutRoutines(routines);
+    const defRoutine =
+      routines.find(r => r.id === snapshot.activeRoutineId) ||
+      routines.find(r => r.isActive || r.isDefault) ||
+      routines[0] ||
+      null;
+    setActiveRoutineIdState(defRoutine?.id || snapshot.activeRoutineId || null);
+    setRoutineSyncStatus('synced');
+
+    setWorkoutHistory(snapshot.workoutHistory || []);
+
+    const offlinePendingWorkouts = getOfflinePendingWorkouts(uid, false);
+    const pendingWorkoutMap = new Map(offlinePendingWorkouts.map(p => [p.id, p.workout]));
+    const mergedExecuted = [
+      ...offlinePendingWorkouts.map(p => p.workout),
+      ...(snapshot.workoutLogs || []).filter(w => !pendingWorkoutMap.has(w.id)),
+    ];
+    setExecutedWorkoutsHistory(mergedExecuted);
+    setPendingOfflineWorkoutsCount(offlinePendingWorkouts.length);
+    setPendingOfflineSetsCount(getOfflinePendingSets(uid, false).length);
+
+    setCardioSessions(snapshot.cardioSessions || []);
+
+    const nextGlobalFoods =
+      snapshot.globalFoods && snapshot.globalFoods.length > 0
+        ? snapshot.globalFoods
+        : buildStaticFallbackGlobalFoods();
+    const nextPersonalFoods = snapshot.personalFoods || [];
+    setGlobalFoods(nextGlobalFoods);
+    setPersonalFoods(nextPersonalFoods);
+    setRuntimeFoodsCatalog([...nextPersonalFoods, ...nextGlobalFoods]);
+
+    const nextGlobalExercises =
+      snapshot.globalExercises && snapshot.globalExercises.length > 0
+        ? snapshot.globalExercises
+        : buildStaticFallbackGlobalExercises();
+    const nextPersonalExercises = snapshot.personalExercises || [];
+    setGlobalExercises(nextGlobalExercises);
+    setPersonalExercises(nextPersonalExercises);
+    setRuntimeExercisesCatalog([...nextPersonalExercises, ...nextGlobalExercises]);
+
+    setLastSyncedAt(snapshot.lastSyncedAt || null);
+    updateNetworkSyncState({
+      lastSyncedAt: snapshot.lastSyncedAt || null,
+      isSyncing: false,
+      pendingSyncCount: offlinePendingWorkouts.length + getOfflinePendingSets(uid, false).length,
+    });
+    void getUserQueueCount(uid).then(count => {
+      setPendingQueueOpsCount(count);
+    });
+
+    setAuthStatus('authenticated');
+    setAuthError(null);
   }, []);
 
   const refreshUserClaims = async (): Promise<UserRole> => {
@@ -1846,7 +2084,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         } catch {}
       }
 
-      // 3. Check existing HTTP HMAC session cookie (`GET /api/v1/auth/me`)
+      // 3. Offline fast-boot or existing HTTP HMAC session cookie (`GET /api/v1/auth/me`)
+      const tryOfflineFallbackBoot = async (): Promise<boolean> => {
+        const savedUid = getActiveOfflineUid();
+        if (!savedUid) return false;
+        const snapshot = await offlineStorage.loadSnapshot(savedUid);
+        if (!snapshot || !snapshot.userProfile) return false;
+        if (!isMounted) return true;
+        applyOfflineSnapshot(snapshot);
+        if (route?.routeId === 'accept-invitation') {
+          setPathIfChanged('aceptar-invitacion');
+        } else if (route?.routeId === 'auth-login') {
+          const targetPath: NavigationPath =
+            snapshot.userProfile.onboardingCompleted === false
+              ? 'onboarding'
+              : resolveTargetPathFromSafeNext(route.safeNextPath);
+          syncToRootWithHash(targetPath);
+          setPathIfChanged(targetPath);
+        }
+        return true;
+      };
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        const bootedOffline = await tryOfflineFallbackBoot();
+        if (bootedOffline) return;
+      }
+
       try {
         const me = await authRepo.getMe();
         if (!isMounted) return;
@@ -1874,6 +2137,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           setAuthStatus('email_verification_required');
           setAuthError(null);
           return;
+        }
+
+        // Resilient offline boot on genuine network/connectivity failures
+        if (isOfflineOrNetworkFailure(err)) {
+          const bootedOffline = await tryOfflineFallbackBoot();
+          if (bootedOffline) return;
+        } else {
+          // Real server 401/403 rejection — purge any stale offline snapshot and sync queue
+          void clearAllOfflineSnapshots();
+          void clearAllSyncQueues();
+          setPendingQueueOpsCount(0);
+          resetNetworkSyncState();
         }
 
         // Anonymous landing or unauthenticated session — never trap landing in error wall
@@ -1928,7 +2203,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       window.removeEventListener('popstate', handleRuntimeAuthNavigation);
       window.removeEventListener(ROUTE_CHANGE_EVENT, handleRuntimeAuthNavigation);
     };
-  }, [handleHostedCallbackRoute, hydrateRemoteWorkspace, setPathIfChanged, syncToRootWithHash]);
+  }, [applyOfflineSnapshot, handleHostedCallbackRoute, hydrateRemoteWorkspace, setPathIfChanged, syncToRootWithHash]);
 
   // Synchronize local state backup for offline demo resilience and user isolation
   useEffect(() => {
@@ -2496,6 +2771,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         await authRepo.logout().catch(() => {});
       }
 
+      await clearAllOfflineSnapshots();
+      await clearAllSyncQueues();
+      setPendingQueueOpsCount(0);
+      setPendingOfflineSetsCount(0);
+      setPendingOfflineWorkoutsCount(0);
+      resetNetworkSyncState();
+      isOfflineHydratedRef.current = false;
+      setLastSyncedAt(null);
+
       setSessionUid(null);
       setCurrentUser(null);
       setCurrentUserRole('athlete');
@@ -2610,17 +2894,69 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return created;
       }
 
-      const record = await athleteRepo.createPersonalFood(input);
-      const created = toFoodItemFromHybridRecord(record);
+      const clientFoodId =
+        input.id?.trim() || `food_pers_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`;
+      const cleanInput: HybridFoodInput = { ...input, id: clientFoodId };
+      const optimisticFood = toFoodItemFromHybridRecord({
+        id: clientFoodId,
+        name: input.name.trim(),
+        category: input.category,
+        caloriesPer100g: input.caloriesPer100g,
+        proteinPer100g: input.proteinPer100g,
+        carbsPer100g: input.carbsPer100g,
+        fatsPer100g: input.fatsPer100g,
+        sourceLabel: 'Personal',
+        origin: 'personal',
+        createdAt: new Date().toISOString(),
+      });
+
+      const previousFoods = personalFoods;
       setPersonalFoods(prev => {
-        const next = [created, ...prev.filter(f => f.id !== created.id)];
+        const next = [optimisticFood, ...prev.filter(f => f.id !== optimisticFood.id)];
         setRuntimeFoodsCatalog([...next, ...globalFoods]);
         return next;
       });
-      showToast('Ingrediente guardado en Mis Alimentos', 'success');
-      return created;
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'personalFoods',
+          entityId: clientFoodId,
+          method: 'UPSERT',
+          createdLocally: true,
+          payload: cleanInput,
+        });
+        showToast('Ingrediente guardado localmente · Se sincronizará al volver online', 'info');
+        return optimisticFood;
+      }
+
+      try {
+        const record = await athleteRepo.createPersonalFood(cleanInput);
+        const created = toFoodItemFromHybridRecord(record);
+        setPersonalFoods(prev => {
+          const next = [created, ...prev.filter(f => f.id !== clientFoodId && f.id !== created.id)];
+          setRuntimeFoodsCatalog([...next, ...globalFoods]);
+          return next;
+        });
+        showToast('Ingrediente guardado en Mis Alimentos', 'success');
+        return created;
+      } catch (err) {
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'personalFoods',
+            entityId: clientFoodId,
+            method: 'UPSERT',
+            createdLocally: true,
+            payload: cleanInput,
+          });
+          showToast('Ingrediente guardado localmente · Se sincronizará al volver online', 'info');
+          return optimisticFood;
+        }
+        setPersonalFoods(previousFoods);
+        setRuntimeFoodsCatalog([...previousFoods, ...globalFoods]);
+        throw err;
+      }
     },
-    [globalFoods, isDemoMode, sessionUid, showToast]
+    [enqueueMutationOffline, globalFoods, isDemoMode, personalFoods, sessionUid, showToast]
   );
 
   const deletePersonalFood = useCallback(
@@ -2638,15 +2974,44 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return;
       }
 
-      await athleteRepo.deletePersonalFood(foodId);
+      const previousFoods = personalFoods;
       setPersonalFoods(prev => {
         const next = prev.filter(f => f.id !== foodId);
         setRuntimeFoodsCatalog([...next, ...globalFoods]);
         return next;
       });
-      showToast('Ingrediente eliminado de Mis Alimentos', 'info');
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'personalFoods',
+          entityId: foodId,
+          method: 'DELETE',
+          payload: { id: foodId },
+        });
+        showToast('Eliminación guardada localmente · Se sincronizará al volver online', 'info');
+        return;
+      }
+
+      try {
+        await athleteRepo.deletePersonalFood(foodId);
+        showToast('Ingrediente eliminado de Mis Alimentos', 'info');
+      } catch (err) {
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'personalFoods',
+            entityId: foodId,
+            method: 'DELETE',
+            payload: { id: foodId },
+          });
+          showToast('Eliminación guardada localmente · Se sincronizará al volver online', 'info');
+          return;
+        }
+        setPersonalFoods(previousFoods);
+        setRuntimeFoodsCatalog([...previousFoods, ...globalFoods]);
+        throw err;
+      }
     },
-    [globalFoods, isDemoMode, sessionUid, showToast]
+    [enqueueMutationOffline, globalFoods, isDemoMode, personalFoods, sessionUid, showToast]
   );
 
   const estimateFoodWithAi = useCallback(
@@ -2723,16 +3088,67 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return created;
       }
 
-      const created = await athleteRepo.createPersonalExercise(input);
+      const clientExId =
+        input.id?.trim() || `ex_pers_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`;
+      const cleanInput: HybridExerciseInput = { ...input, id: clientExId };
+      const optimisticExercise: HybridExerciseRecord = {
+        id: clientExId,
+        name: input.name.trim(),
+        muscleSubgroup: input.muscleSubgroup,
+        equipment: toEquipmentLabel(input.equipment),
+        trackingMode: input.trackingMode || 'weight_reps',
+        defaultRestSeconds: input.defaultRestSeconds ?? 90,
+        technicalNotes: (input.technicalNotes || '').trim(),
+        scope: 'personal',
+        createdAt: new Date().toISOString(),
+      };
+
+      const previousExercises = personalExercises;
       setPersonalExercises(prev => {
-        const next = [created, ...prev.filter(ex => ex.id !== created.id)];
+        const next = [optimisticExercise, ...prev.filter(ex => ex.id !== optimisticExercise.id)];
         setRuntimeExercisesCatalog([...next, ...globalExercises]);
         return next;
       });
-      showToast('Ejercicio guardado en Mis Ejercicios', 'success');
-      return created;
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'personalExercises',
+          entityId: clientExId,
+          method: 'UPSERT',
+          createdLocally: true,
+          payload: cleanInput,
+        });
+        showToast('Ejercicio guardado localmente · Se sincronizará al volver online', 'info');
+        return optimisticExercise;
+      }
+
+      try {
+        const created = await athleteRepo.createPersonalExercise(cleanInput);
+        setPersonalExercises(prev => {
+          const next = [created, ...prev.filter(ex => ex.id !== clientExId && ex.id !== created.id)];
+          setRuntimeExercisesCatalog([...next, ...globalExercises]);
+          return next;
+        });
+        showToast('Ejercicio guardado en Mis Ejercicios', 'success');
+        return created;
+      } catch (err) {
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'personalExercises',
+            entityId: clientExId,
+            method: 'UPSERT',
+            createdLocally: true,
+            payload: cleanInput,
+          });
+          showToast('Ejercicio guardado localmente · Se sincronizará al volver online', 'info');
+          return optimisticExercise;
+        }
+        setPersonalExercises(previousExercises);
+        setRuntimeExercisesCatalog([...previousExercises, ...globalExercises]);
+        throw err;
+      }
     },
-    [globalExercises, isDemoMode, sessionUid, showToast]
+    [enqueueMutationOffline, globalExercises, isDemoMode, personalExercises, sessionUid, showToast]
   );
 
   const deletePersonalExercise = useCallback(
@@ -2750,15 +3166,44 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return;
       }
 
-      await athleteRepo.deletePersonalExercise(exerciseId);
+      const previousExercises = personalExercises;
       setPersonalExercises(prev => {
         const next = prev.filter(ex => ex.id !== exerciseId);
         setRuntimeExercisesCatalog([...next, ...globalExercises]);
         return next;
       });
-      showToast('Ejercicio eliminado de Mis Ejercicios', 'info');
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'personalExercises',
+          entityId: exerciseId,
+          method: 'DELETE',
+          payload: { id: exerciseId },
+        });
+        showToast('Eliminación guardada localmente · Se sincronizará al volver online', 'info');
+        return;
+      }
+
+      try {
+        await athleteRepo.deletePersonalExercise(exerciseId);
+        showToast('Ejercicio eliminado de Mis Ejercicios', 'info');
+      } catch (err) {
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'personalExercises',
+            entityId: exerciseId,
+            method: 'DELETE',
+            payload: { id: exerciseId },
+          });
+          showToast('Eliminación guardada localmente · Se sincronizará al volver online', 'info');
+          return;
+        }
+        setPersonalExercises(previousExercises);
+        setRuntimeExercisesCatalog([...previousExercises, ...globalExercises]);
+        throw err;
+      }
     },
-    [globalExercises, isDemoMode, sessionUid, showToast]
+    [enqueueMutationOffline, globalExercises, isDemoMode, personalExercises, sessionUid, showToast]
   );
 
   // Notifications Operations
@@ -2810,9 +3255,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       localStorage.setItem(scopeKey, JSON.stringify(next));
 
       if (sessionUid && !isDemoMode) {
-        athleteRepo
-          .savePreferences(sessionUid, toCleanPreferences(athletePreferences, next, mealPartition))
-          .catch(err => console.warn('Error guardando preferencias de notificación:', err));
+        const cleanPrefs = toCleanPreferences(athletePreferences, next, mealPartition);
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          void enqueueMutationOffline(sessionUid, {
+            entityType: 'preferences',
+            entityId: 'settings',
+            method: 'UPSERT',
+            payload: cleanPrefs,
+          });
+        } else {
+          athleteRepo.savePreferences(sessionUid, cleanPrefs).catch(err => {
+            if (isOfflineOrNetworkFailure(err)) {
+              void enqueueMutationOffline(sessionUid, {
+                entityType: 'preferences',
+                entityId: 'settings',
+                method: 'UPSERT',
+                payload: cleanPrefs,
+              });
+            } else {
+              console.warn('Error guardando preferencias de notificación:', err);
+            }
+          });
+        }
       }
       return next;
     });
@@ -2933,12 +3397,49 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     if (sessionUid && !isDemoMode) {
-      try {
-        await athleteRepo.saveBiometrics(sessionUid, toCleanBiometrics(calculated), {
-          recordHistory: options?.recordHistory,
-          logDate: options?.logDate,
-          logNotes: options?.logNotes,
+      const cleanBiometricsPayload = toCleanBiometrics(calculated);
+      const saveOptions = {
+        recordHistory: options?.recordHistory,
+        logDate: options?.logDate,
+        logNotes: options?.logNotes,
+      };
+      const appendLocalLogIfNeeded = () => {
+        if (!shouldRecordLog) return;
+        const nowIso = new Date().toISOString();
+        const logDate =
+          options?.logDate && /^\d{4}-\d{2}-\d{2}$/.test(options.logDate)
+            ? options.logDate
+            : getTodayLocalDateString();
+        const newEntry: BiometricLogEntry = {
+          id: `biolog_${Date.now()}`,
+          date: logDate,
+          recordedAt: nowIso,
+          weightKg: Math.round(calculated.weightKg * 10) / 10,
+          ...(typeof calculated.bodyFatPct === 'number'
+            ? { bodyFatPct: Math.round(calculated.bodyFatPct * 10) / 10 }
+            : {}),
+          heightCm: Math.round(calculated.heightCm),
+          ...(options?.logNotes?.trim() ? { notes: options.logNotes.trim() } : {}),
+        };
+        setBiometricLogs(prev => [newEntry, ...prev]);
+      };
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        appendLocalLogIfNeeded();
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'biometrics',
+          entityId: 'current',
+          method: 'UPSERT',
+          payload: { biometrics: cleanBiometricsPayload, options: saveOptions },
         });
+        if (!options?.silent) {
+          showToast('Biometría guardada localmente · Se sincronizará al volver online', 'info');
+        }
+        return { success: true };
+      }
+
+      try {
+        await athleteRepo.saveBiometrics(sessionUid, cleanBiometricsPayload, saveOptions);
         if (shouldRecordLog) {
           const logsRes = await athleteRepo.listBiometricLogs(sessionUid, { limit: 100 });
           const mappedLogs = logsRes.items
@@ -2947,6 +3448,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           setBiometricLogs(mappedLogs);
         }
       } catch (err: any) {
+        if (isOfflineOrNetworkFailure(err)) {
+          appendLocalLogIfNeeded();
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'biometrics',
+            entityId: 'current',
+            method: 'UPSERT',
+            payload: { biometrics: cleanBiometricsPayload, options: saveOptions },
+          });
+          if (!options?.silent) {
+            showToast('Biometría guardada localmente · Se sincronizará al volver online', 'info');
+          }
+          return { success: true };
+        }
         console.warn('Error guardando biometría:', err);
         return { success: false, error: err?.message || 'No se pudo guardar la configuración calórica.' };
       }
@@ -2993,30 +3507,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         ? Math.round(input.heightCm)
         : undefined;
     const cleanNotes = input.notes?.trim() ? input.notes.trim().slice(0, 500) : undefined;
-
-    if (sessionUid && !isDemoMode) {
-      try {
-        const created = await athleteRepo.addBiometricLog(sessionUid, {
-          date: safeDate,
-          weightKg: cleanWeight,
-          ...(cleanBodyFat !== undefined ? { bodyFatPct: cleanBodyFat } : {}),
-          ...(cleanHeight !== undefined ? { heightCm: cleanHeight } : {}),
-          ...(cleanNotes ? { notes: cleanNotes } : {}),
-        });
-        const mapped = fromCleanBiometricLog(created);
-        setBiometricLogs(prev =>
-          [mapped, ...prev.filter(entry => entry.id !== mapped.id)].sort((a, b) =>
-            b.date !== a.date ? b.date.localeCompare(a.date) : b.recordedAt.localeCompare(a.recordedAt)
-          )
-        );
-        return { success: true };
-      } catch (err: any) {
-        return { success: false, error: err?.message || 'No se pudo registrar el pesaje histórico.' };
-      }
-    }
-
-    const demoEntry: BiometricLogEntry = {
-      id: `biolog_${Date.now()}`,
+    const clientLogId = `biolog_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const localEntry: BiometricLogEntry = {
+      id: clientLogId,
       date: safeDate,
       recordedAt: new Date().toISOString(),
       weightKg: cleanWeight,
@@ -3024,8 +3517,63 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       ...(cleanHeight !== undefined ? { heightCm: cleanHeight } : {}),
       ...(cleanNotes ? { notes: cleanNotes } : {}),
     };
+
+    if (sessionUid && !isDemoMode) {
+      const apiInput = {
+        id: clientLogId,
+        date: safeDate,
+        weightKg: cleanWeight,
+        ...(cleanBodyFat !== undefined ? { bodyFatPct: cleanBodyFat } : {}),
+        ...(cleanHeight !== undefined ? { heightCm: cleanHeight } : {}),
+        ...(cleanNotes ? { notes: cleanNotes } : {}),
+      };
+      setBiometricLogs(prev =>
+        [localEntry, ...prev].sort((a, b) =>
+          b.date !== a.date ? b.date.localeCompare(a.date) : b.recordedAt.localeCompare(a.recordedAt)
+        )
+      );
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'biometricLogs',
+          entityId: clientLogId,
+          method: 'UPSERT',
+          createdLocally: true,
+          payload: apiInput,
+        });
+        showToast('Pesaje guardado localmente · Se sincronizará al volver online', 'info');
+        return { success: true };
+      }
+
+      try {
+        const created = await athleteRepo.addBiometricLog(sessionUid, apiInput);
+        const mapped = fromCleanBiometricLog(created);
+        setBiometricLogs(prev =>
+          [mapped, ...prev.filter(entry => entry.id !== clientLogId && entry.id !== mapped.id)].sort(
+            (a, b) =>
+              b.date !== a.date ? b.date.localeCompare(a.date) : b.recordedAt.localeCompare(a.recordedAt)
+          )
+        );
+        return { success: true };
+      } catch (err: any) {
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'biometricLogs',
+            entityId: clientLogId,
+            method: 'UPSERT',
+            createdLocally: true,
+            payload: apiInput,
+          });
+          showToast('Pesaje guardado localmente · Se sincronizará al volver online', 'info');
+          return { success: true };
+        }
+        setBiometricLogs(prev => prev.filter(entry => entry.id !== clientLogId));
+        return { success: false, error: err?.message || 'No se pudo registrar el pesaje histórico.' };
+      }
+    }
+
     setBiometricLogs(prev =>
-      [demoEntry, ...prev].sort((a, b) =>
+      [localEntry, ...prev].sort((a, b) =>
         b.date !== a.date ? b.date.localeCompare(a.date) : b.recordedAt.localeCompare(a.recordedAt)
       )
     );
@@ -3036,10 +3584,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setBiometrics(defaultBiometrics);
     showToast('Parámetros restablecidos al libro maestro');
     if (sessionUid && !isDemoMode) {
+      const cleanPayload = toCleanBiometrics(defaultBiometrics);
       try {
-        await athleteRepo.saveBiometrics(sessionUid, toCleanBiometrics(defaultBiometrics));
+        await athleteRepo.saveBiometrics(sessionUid, cleanPayload);
       } catch (err) {
-        console.warn('Error restableciendo biometría:', err);
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'biometrics',
+            entityId: 'current',
+            method: 'UPSERT',
+            payload: { biometrics: cleanPayload },
+          });
+        } else {
+          console.warn('Error restableciendo biometría:', err);
+        }
       }
     }
   };
@@ -3065,10 +3623,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast('¡Metas nutricionales revertidas a la configuración anterior con éxito!', 'success');
 
     if (sessionUid && !isDemoMode) {
+      const cleanPayload = toCleanBiometrics(reverted);
       try {
-        await athleteRepo.saveBiometrics(sessionUid, toCleanBiometrics(reverted));
+        await athleteRepo.saveBiometrics(sessionUid, cleanPayload);
       } catch (err) {
-        console.warn('Error revirtiendo biometría:', err);
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'biometrics',
+            entityId: 'current',
+            method: 'UPSERT',
+            payload: { biometrics: cleanPayload },
+          });
+        } else {
+          console.warn('Error revirtiendo biometría:', err);
+        }
       }
     }
     return true;
@@ -3085,9 +3653,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       localStorage.setItem(scopeKey, JSON.stringify(next));
 
       if (sessionUid && !isDemoMode) {
-        athleteRepo
-          .savePreferences(sessionUid, toCleanPreferences(athletePreferences, notificationPreferences, next))
-          .catch(err => console.warn('Error guardando distribución de momentos:', err));
+        const cleanPrefs = toCleanPreferences(athletePreferences, notificationPreferences, next);
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          void enqueueMutationOffline(sessionUid, {
+            entityType: 'preferences',
+            entityId: 'settings',
+            method: 'UPSERT',
+            payload: cleanPrefs,
+          });
+        } else {
+          athleteRepo.savePreferences(sessionUid, cleanPrefs).catch(err => {
+            if (isOfflineOrNetworkFailure(err)) {
+              void enqueueMutationOffline(sessionUid, {
+                entityType: 'preferences',
+                entityId: 'settings',
+                method: 'UPSERT',
+                payload: cleanPrefs,
+              });
+            } else {
+              console.warn('Error guardando distribución de momentos:', err);
+            }
+          });
+        }
       }
       return next;
     });
@@ -3106,19 +3693,43 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setCurrentUser(merged);
 
     if (sessionUid && !isDemoMode) {
-      try {
-        const patch = buildProfileSelfPatch(updates);
-        if (Object.keys(patch).length > 0) {
+      const patch = buildProfileSelfPatch(updates);
+      if (Object.keys(patch).length > 0) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'userProfile',
+            entityId: sessionUid,
+            method: 'UPSERT',
+            payload: patch,
+          });
+          if (!options?.silent) {
+            showToast('Perfil guardado localmente · Se sincronizará al volver online', 'info');
+          }
+          return { success: true };
+        }
+        try {
           const updatedModel = await athleteRepo.updateOwnProfile(uid, patch);
           setCurrentUser(fromCleanProfile(updatedModel));
+        } catch (err: any) {
+          if (isOfflineOrNetworkFailure(err)) {
+            await enqueueMutationOffline(sessionUid, {
+              entityType: 'userProfile',
+              entityId: sessionUid,
+              method: 'UPSERT',
+              payload: patch,
+            });
+            if (!options?.silent) {
+              showToast('Perfil guardado localmente · Se sincronizará al volver online', 'info');
+            }
+            return { success: true };
+          }
+          return { success: false, error: err?.message || 'Error al actualizar perfil.' };
         }
-        if (!options?.silent) {
-          showToast('Perfil actualizado correctamente', 'success');
-        }
-        return { success: true };
-      } catch (err: any) {
-        return { success: false, error: err?.message || 'Error al actualizar perfil.' };
       }
+      if (!options?.silent) {
+        showToast('Perfil actualizado correctamente', 'success');
+      }
+      return { success: true };
     } else {
       localStorage.setItem('vigor_demo_user', JSON.stringify(merged));
       if (!options?.silent) {
@@ -3146,16 +3757,39 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     localStorage.setItem(scopeKey, JSON.stringify(merged));
 
     if (sessionUid && !isDemoMode) {
+      const cleanPrefs = toCleanPreferences(merged, notificationPreferences, mealPartition);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'preferences',
+          entityId: 'settings',
+          method: 'UPSERT',
+          payload: cleanPrefs,
+        });
+        if (!options?.silent) {
+          showToast('Preferencias guardadas localmente · Se sincronizarán al volver online', 'info');
+        }
+        return { success: true };
+      }
+
       try {
-        await athleteRepo.savePreferences(
-          uid,
-          toCleanPreferences(merged, notificationPreferences, mealPartition)
-        );
+        await athleteRepo.savePreferences(uid, cleanPrefs);
         if (!options?.silent) {
           showToast('Preferencias guardadas correctamente', 'success');
         }
         return { success: true };
       } catch (err: any) {
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'preferences',
+            entityId: 'settings',
+            method: 'UPSERT',
+            payload: cleanPrefs,
+          });
+          if (!options?.silent) {
+            showToast('Preferencias guardadas localmente · Se sincronizarán al volver online', 'info');
+          }
+          return { success: true };
+        }
         return { success: false, error: err?.message || 'Error guardando preferencias.' };
       }
     } else {
@@ -3312,22 +3946,41 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const item = groceries.find(g => g.id === id);
     if (!item) return;
     const nextStatus = item.status === 'completed' ? 'pending' : 'completed';
+    const patchPayload = {
+      status: (nextStatus === 'completed' ? 'bought' : 'pending') as GroceryItemRecord['status'],
+    };
 
     setGroceries(prev => prev.map(g => (g.id === id ? { ...g, status: nextStatus } : g)));
 
     if (sessionUid && !isDemoMode) {
-      try {
-        await athleteRepo.toggleGroceryStatus(sessionUid, id, {
-          status: nextStatus === 'completed' ? 'bought' : 'pending',
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'shoppingList',
+          entityId: id,
+          method: 'UPSERT',
+          payload: { mode: 'patch', patch: patchPayload },
         });
+        return;
+      }
+      try {
+        await athleteRepo.toggleGroceryStatus(sessionUid, id, patchPayload);
       } catch (err) {
-        console.warn('Error actualizando estado de compra:', err);
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'shoppingList',
+            entityId: id,
+            method: 'UPSERT',
+            payload: { mode: 'patch', patch: patchPayload },
+          });
+        } else {
+          console.warn('Error actualizando estado de compra:', err);
+        }
       }
     }
   };
 
   const addGrocery = async (itemData: Omit<GroceryItem, 'id' | 'status'>) => {
-    const id = `item-${Date.now()}`;
+    const id = `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newItem: GroceryItem = {
       ...itemData,
       id,
@@ -3335,19 +3988,45 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       origin: itemData.origin ?? 'manual',
     };
     setGroceries(prev => [newItem, ...prev]);
-    showToast(`"${newItem.name}" añadido a la lista`);
 
     if (sessionUid && !isDemoMode) {
+      const cleanRecord = toCleanGrocery(newItem);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'shoppingList',
+          entityId: id,
+          method: 'UPSERT',
+          createdLocally: true,
+          payload: { mode: 'create', item: cleanRecord },
+        });
+        showToast(`"${newItem.name}" guardado localmente · Se sincronizará al volver online`, 'info');
+        return;
+      }
       try {
-        const saved = await athleteRepo.addManualGrocery(sessionUid, toCleanGrocery(newItem));
+        const saved = await athleteRepo.addManualGrocery(sessionUid, cleanRecord);
         if (saved.id && saved.id !== id) {
           const mapped = fromCleanGrocery(saved);
           setGroceries(prev => prev.map(g => (g.id === id ? mapped : g)));
         }
+        showToast(`"${newItem.name}" añadido a la lista`);
       } catch (err) {
-        console.warn('Error añadiendo insumo remoto:', err);
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'shoppingList',
+            entityId: id,
+            method: 'UPSERT',
+            createdLocally: true,
+            payload: { mode: 'create', item: cleanRecord },
+          });
+          showToast(`"${newItem.name}" guardado localmente · Se sincronizará al volver online`, 'info');
+        } else {
+          console.warn('Error añadiendo insumo remoto:', err);
+        }
       }
+      return;
     }
+
+    showToast(`"${newItem.name}" añadido a la lista`);
   };
 
   const editGrocery = async (
@@ -3372,22 +4051,46 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         };
       })
     );
-    showToast('Insumo personalizado y guardado');
 
     if (sessionUid && !isDemoMode) {
-      try {
-        await athleteRepo.toggleGroceryStatus(sessionUid, id, {
-          name,
-          quantity,
-          unit,
-          isCustomized: true,
-          ...(department ? { department } : {}),
-          ...(notes !== undefined ? { notes } : {}),
+      const patchPayload = {
+        name,
+        quantity,
+        unit,
+        isCustomized: true,
+        ...(department ? { department } : {}),
+        ...(notes !== undefined ? { notes } : {}),
+      };
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'shoppingList',
+          entityId: id,
+          method: 'UPSERT',
+          payload: { mode: 'patch', patch: patchPayload },
         });
-      } catch (err) {
-        console.warn('Error editando insumo remoto:', err);
+        showToast('Insumo guardado localmente · Se sincronizará al volver online', 'info');
+        return;
       }
+      try {
+        await athleteRepo.toggleGroceryStatus(sessionUid, id, patchPayload);
+        showToast('Insumo personalizado y guardado');
+      } catch (err) {
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'shoppingList',
+            entityId: id,
+            method: 'UPSERT',
+            payload: { mode: 'patch', patch: patchPayload },
+          });
+          showToast('Insumo guardado localmente · Se sincronizará al volver online', 'info');
+        } else {
+          console.warn('Error editando insumo remoto:', err);
+        }
+      }
+      return;
     }
+
+    showToast('Insumo personalizado y guardado');
   };
 
   const resetGroceryToPlan = async (id: string) => {
@@ -3401,41 +4104,106 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     showToast(`Cantidad de "${item.name}" restablecida al cálculo del menú (${revertedQuantity} ${item.unit})`);
 
     if (sessionUid && !isDemoMode) {
-      try {
-        await athleteRepo.toggleGroceryStatus(sessionUid, id, {
-          quantity: revertedQuantity,
-          isCustomized: false,
+      const patchPayload = {
+        quantity: revertedQuantity,
+        isCustomized: false,
+      };
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'shoppingList',
+          entityId: id,
+          method: 'UPSERT',
+          payload: { mode: 'patch', patch: patchPayload },
         });
+        return;
+      }
+      try {
+        await athleteRepo.toggleGroceryStatus(sessionUid, id, patchPayload);
       } catch (err) {
-        console.warn('Error restableciendo insumo remoto:', err);
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'shoppingList',
+            entityId: id,
+            method: 'UPSERT',
+            payload: { mode: 'patch', patch: patchPayload },
+          });
+        } else {
+          console.warn('Error restableciendo insumo remoto:', err);
+        }
       }
     }
   };
 
   const deleteGrocery = async (id: string) => {
     setGroceries(prev => prev.filter(item => item.id !== id));
-    showToast('Insumo eliminado de la lista');
 
     if (sessionUid && !isDemoMode) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'shoppingList',
+          entityId: id,
+          method: 'DELETE',
+          payload: { mode: 'delete_one' },
+        });
+        showToast('Eliminación guardada localmente · Se sincronizará al volver online', 'info');
+        return;
+      }
       try {
         await athleteRepo.deleteGrocery(sessionUid, id);
+        showToast('Insumo eliminado de la lista');
       } catch (err) {
-        console.warn('Error eliminando insumo remoto:', err);
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'shoppingList',
+            entityId: id,
+            method: 'DELETE',
+            payload: { mode: 'delete_one' },
+          });
+          showToast('Eliminación guardada localmente · Se sincronizará al volver online', 'info');
+        } else {
+          console.warn('Error eliminando insumo remoto:', err);
+        }
       }
+      return;
     }
+
+    showToast('Insumo eliminado de la lista');
   };
 
   const clearCompletedGroceries = async () => {
     setGroceries(prev => prev.filter(item => item.status !== 'completed'));
-    showToast('Insumos completados eliminados');
 
     if (sessionUid && !isDemoMode) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'shoppingList',
+          entityId: '__completed__',
+          method: 'DELETE',
+          payload: { mode: 'clear_completed' },
+        });
+        showToast('Limpieza guardada localmente · Se sincronizará al volver online', 'info');
+        return;
+      }
       try {
         await athleteRepo.clearCompletedGroceries(sessionUid);
+        showToast('Insumos completados eliminados');
       } catch (err) {
-        console.warn('Error limpiando compras completadas:', err);
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'shoppingList',
+            entityId: '__completed__',
+            method: 'DELETE',
+            payload: { mode: 'clear_completed' },
+          });
+          showToast('Limpieza guardada localmente · Se sincronizará al volver online', 'info');
+        } else {
+          console.warn('Error limpiando compras completadas:', err);
+        }
       }
+      return;
     }
+
+    showToast('Insumos completados eliminados');
   };
 
   const regenerateFromMenu = async () => {
@@ -3474,8 +4242,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setMealLogs(prev => [newLog, ...prev]);
 
     if (sessionUid && !isDemoMode) {
+      const cleanPayload = toCleanMealLog(newLog);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'mealLogs',
+          entityId: tempId,
+          method: 'UPSERT',
+          createdLocally: true,
+          payload: cleanPayload,
+        });
+        showToast('Comida guardada localmente · Se sincronizará al volver online', 'info');
+        return newLog;
+      }
+
       try {
-        const saved = await athleteRepo.logMeal(sessionUid, toCleanMealLog(newLog));
+        const saved = await athleteRepo.logMeal(sessionUid, cleanPayload);
         const mapped = fromCleanMealLog(saved);
         setMealLogs(prev => prev.map(m => (m.id === tempId ? mapped : m)));
         showToast('¡Comida registrada y guardada en tu historial!');
@@ -3486,6 +4267,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         );
         return mapped;
       } catch (err: any) {
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'mealLogs',
+            entityId: tempId,
+            method: 'UPSERT',
+            createdLocally: true,
+            payload: cleanPayload,
+          });
+          showToast('Comida guardada localmente · Se sincronizará al volver online', 'info');
+          return newLog;
+        }
         console.warn('Error guardando comida en Neon DB:', err);
         setMealLogs(prev => prev.filter(m => m.id !== tempId));
         showToast(err?.message || 'No se pudo guardar la comida en el servidor.', 'warning');
@@ -3517,13 +4309,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setMealLogs(prev => prev.map(m => (m.id === id ? updatedItem : m)));
 
     if (sessionUid && !isDemoMode) {
+      const cleanPayload = toCleanMealLog(updatedItem);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'mealLogs',
+          entityId: id,
+          method: 'UPSERT',
+          payload: cleanPayload,
+        });
+        showToast('Comida actualizada localmente · Se sincronizará al volver online', 'info');
+        return true;
+      }
+
       try {
-        const saved = await athleteRepo.updateMeal(sessionUid, id, toCleanMealLog(updatedItem));
+        const saved = await athleteRepo.updateMeal(sessionUid, id, cleanPayload);
         const mapped = fromCleanMealLog(saved);
         setMealLogs(prev => prev.map(m => (m.id === id ? mapped : m)));
         showToast('Registro actualizado en Neon DB');
         return true;
       } catch (err: any) {
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'mealLogs',
+            entityId: id,
+            method: 'UPSERT',
+            payload: cleanPayload,
+          });
+          showToast('Comida actualizada localmente · Se sincronizará al volver online', 'info');
+          return true;
+        }
         console.warn('Error actualizando comida en Neon DB:', err);
         setMealLogs(prev => prev.map(m => (m.id === id ? existing : m)));
         showToast(err?.message || 'No se pudo actualizar el registro en el servidor.', 'warning');
@@ -3540,11 +4354,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setMealLogs(prev => prev.filter(item => item.id !== id));
 
     if (sessionUid && !isDemoMode) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'mealLogs',
+          entityId: id,
+          method: 'DELETE',
+          payload: { id },
+        });
+        showToast('Eliminación guardada localmente · Se sincronizará al volver online', 'info');
+        return true;
+      }
+
       try {
         await athleteRepo.deleteMeal(sessionUid, id);
         showToast('Registro de comida eliminado');
         return true;
       } catch (err: any) {
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'mealLogs',
+            entityId: id,
+            method: 'DELETE',
+            payload: { id },
+          });
+          showToast('Eliminación guardada localmente · Se sincronizará al volver online', 'info');
+          return true;
+        }
         console.warn('Error eliminando comida en Neon DB:', err);
         if (existing) {
           setMealLogs(prev => [existing, ...prev]);
@@ -3606,6 +4441,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     const copiedItems: MealLogItem[] = [];
+    let queuedOfflineCount = 0;
+
     for (const src of sourceMeals) {
       const timePart = src.dateTime.includes('T') ? src.dateTime.split('T')[1].slice(0, 5) : '12:00';
       const payload: Omit<MealLogItem, 'id'> = {
@@ -3625,27 +4462,60 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         grams: src.grams,
         fiber: src.fiber,
       };
+      const tempId = `meal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
       if (sessionUid && !isDemoMode) {
+        const cleanPayload = toCleanMealLog({ ...payload, id: tempId });
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'mealLogs',
+            entityId: tempId,
+            method: 'UPSERT',
+            createdLocally: true,
+            payload: cleanPayload,
+          });
+          copiedItems.push({ ...payload, id: tempId });
+          queuedOfflineCount += 1;
+          continue;
+        }
         try {
-          const tempId = `meal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-          const saved = await athleteRepo.logMeal(sessionUid, toCleanMealLog({ ...payload, id: tempId }));
+          const saved = await athleteRepo.logMeal(sessionUid, cleanPayload);
           copiedItems.push(fromCleanMealLog(saved));
         } catch (err: any) {
-          console.warn('Error copiando comida del día anterior:', err);
-          showToast(err?.message || 'Ocurrió un error al copiar algunas comidas.', 'warning');
-          break;
+          if (isOfflineOrNetworkFailure(err)) {
+            await enqueueMutationOffline(sessionUid, {
+              entityType: 'mealLogs',
+              entityId: tempId,
+              method: 'UPSERT',
+              createdLocally: true,
+              payload: cleanPayload,
+            });
+            copiedItems.push({ ...payload, id: tempId });
+            queuedOfflineCount += 1;
+          } else {
+            console.warn('Error copiando comida del día anterior:', err);
+            showToast(err?.message || 'Ocurrió un error al copiar algunas comidas.', 'warning');
+            break;
+          }
         }
       } else {
         copiedItems.push({
           ...payload,
-          id: `meal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          id: tempId,
         });
       }
     }
 
     if (copiedItems.length > 0) {
       setMealLogs(prev => [...copiedItems, ...prev]);
-      showToast(`${copiedItems.length} comida(s) copiada(s) de ${prevDate}`, 'success');
+      if (queuedOfflineCount > 0) {
+        showToast(
+          `${copiedItems.length} comida(s) copiada(s) localmente · Se sincronizarán al volver online`,
+          'info'
+        );
+      } else {
+        showToast(`${copiedItems.length} comida(s) copiada(s) de ${prevDate}`, 'success');
+      }
     }
     return copiedItems.length;
   };
@@ -3676,12 +4546,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setDailyLogsByDate(prev => ({ ...prev, [safeDate]: nextEntry }));
 
     if (sessionUid && !isDemoMode) {
+      const cleanPayload = toCleanDailyLog(nextEntry);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'dailyLogs',
+          entityId: safeDate,
+          method: 'UPSERT',
+          payload: cleanPayload,
+        });
+        return true;
+      }
+
       try {
-        const saved = await athleteRepo.saveDailyLog(sessionUid, safeDate, toCleanDailyLog(nextEntry));
+        const saved = await athleteRepo.saveDailyLog(sessionUid, safeDate, cleanPayload);
         const mapped = fromCleanDailyLog(saved);
         setDailyLogsByDate(prev => ({ ...prev, [safeDate]: mapped }));
         return true;
       } catch (err: any) {
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'dailyLogs',
+            entityId: safeDate,
+            method: 'UPSERT',
+            payload: cleanPayload,
+          });
+          return true;
+        }
         console.warn('Error guardando registro diario en Neon DB:', err);
         setDailyLogsByDate(prev => {
           const restored = { ...prev };
@@ -4594,13 +5484,30 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setGroceries(updatedGroceries);
 
     if (sessionUid && !isDemoMode) {
+      const cleanItems = updatedGroceries.map(toCleanGrocery);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'shoppingList',
+          entityId: '__bulk_sync__',
+          method: 'UPSERT',
+          payload: { mode: 'bulk_sync', items: cleanItems },
+        });
+        showToast('Lista de compras actualizada localmente · Se sincronizará al volver online', 'info');
+        return syncSummary;
+      }
       try {
-        await athleteRepo.syncGroceries(
-          sessionUid,
-          updatedGroceries.map(toCleanGrocery),
-          { replaceExisting: true }
-        );
+        await athleteRepo.syncGroceries(sessionUid, cleanItems, { replaceExisting: true });
       } catch (err: any) {
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'shoppingList',
+            entityId: '__bulk_sync__',
+            method: 'UPSERT',
+            payload: { mode: 'bulk_sync', items: cleanItems },
+          });
+          showToast('Lista de compras actualizada localmente · Se sincronizará al volver online', 'info');
+          return syncSummary;
+        }
         setGroceries(previousGroceries);
         showToast(err?.message || 'Error al sincronizar la lista de compras en Neon DB.', 'warning');
         throw err;
@@ -4728,17 +5635,40 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const addCardioSession = async (session: Omit<CardioSession, 'id'>) => {
-    const tempId = `cardio-${Date.now()}`;
+    const tempId = `cardio_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const newSession: CardioSession = { ...session, id: tempId };
     setCardioSessions(prev => [newSession, ...prev]);
 
     if (sessionUid && !isDemoMode) {
+      const cleanPayload = { ...toCleanCardioSession(session), id: tempId };
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'cardioSessions',
+          entityId: tempId,
+          method: 'UPSERT',
+          createdLocally: true,
+          payload: cleanPayload,
+        });
+        showToast('Sesión guardada localmente · Se sincronizará al volver online', 'info');
+        return;
+      }
       try {
-        const saved = await athleteRepo.addCardioSession(sessionUid, toCleanCardioSession(session));
+        const saved = await athleteRepo.addCardioSession(sessionUid, cleanPayload);
         const mapped = fromCleanCardioSession(saved);
         setCardioSessions(prev => prev.map(c => (c.id === tempId ? mapped : c)));
         showToast(`Sesión "${session.title}" guardada`);
       } catch (err: any) {
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'cardioSessions',
+            entityId: tempId,
+            method: 'UPSERT',
+            createdLocally: true,
+            payload: cleanPayload,
+          });
+          showToast('Sesión guardada localmente · Se sincronizará al volver online', 'info');
+          return;
+        }
         setCardioSessions(prev => prev.filter(c => c.id !== tempId));
         showToast(err?.message || 'No se pudo guardar la sesión en el servidor', 'warning');
       }
@@ -4754,15 +5684,33 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setCardioSessions(prev => prev.map(c => (c.id === id ? updatedLocal : c)));
 
     if (sessionUid && !isDemoMode) {
-      try {
-        const saved = await athleteRepo.updateCardioSession(sessionUid, id, {
-          ...toCleanCardioSession(updates),
-          id,
+      const cleanPayload = { ...toCleanCardioSession(updates), id };
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'cardioSessions',
+          entityId: id,
+          method: 'UPSERT',
+          payload: cleanPayload,
         });
+        showToast('Sesión actualizada localmente · Se sincronizará al volver online', 'info');
+        return;
+      }
+      try {
+        const saved = await athleteRepo.updateCardioSession(sessionUid, id, cleanPayload);
         const mapped = fromCleanCardioSession(saved);
         setCardioSessions(prev => prev.map(c => (c.id === id ? mapped : c)));
         showToast(`Sesión "${updates.title}" actualizada`);
       } catch (err: any) {
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'cardioSessions',
+            entityId: id,
+            method: 'UPSERT',
+            payload: cleanPayload,
+          });
+          showToast('Sesión actualizada localmente · Se sincronizará al volver online', 'info');
+          return;
+        }
         if (previous) {
           setCardioSessions(prev => prev.map(c => (c.id === id ? previous : c)));
         }
@@ -4779,10 +5727,30 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setCardioSessions(prev => prev.filter(c => c.id !== id));
 
     if (sessionUid && !isDemoMode) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'cardioSessions',
+          entityId: id,
+          method: 'DELETE',
+          payload: { id },
+        });
+        showToast('Eliminación guardada localmente · Se sincronizará al volver online', 'info');
+        return;
+      }
       try {
         await athleteRepo.deleteCardioSession(sessionUid, id);
         showToast('Sesión eliminada', 'info');
       } catch (err: any) {
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'cardioSessions',
+            entityId: id,
+            method: 'DELETE',
+            payload: { id },
+          });
+          showToast('Eliminación guardada localmente · Se sincronizará al volver online', 'info');
+          return;
+        }
         setCardioSessions(previous);
         showToast(err?.message || 'No se pudo eliminar la sesión', 'warning');
       }
@@ -4797,10 +5765,33 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setExecutedWorkoutsHistory(prev => prev.filter(w => w.id !== id));
 
     if (sessionUid && !isDemoMode) {
+      removeOfflinePendingWorkout(sessionUid, id, false);
+      setPendingOfflineWorkoutsCount(getOfflinePendingWorkouts(sessionUid, false).length);
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'workoutLogs',
+          entityId: id,
+          method: 'DELETE',
+          payload: { id },
+        });
+        showToast('Entrenamiento eliminado localmente · Se sincronizará al volver online', 'info');
+        return;
+      }
       try {
         await athleteRepo.deleteExecutedWorkout(sessionUid, id);
         showToast('Entrenamiento eliminado correctamente', 'info');
       } catch (err: any) {
+        if (isOfflineOrNetworkFailure(err)) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'workoutLogs',
+            entityId: id,
+            method: 'DELETE',
+            payload: { id },
+          });
+          showToast('Entrenamiento eliminado localmente · Se sincronizará al volver online', 'info');
+          return;
+        }
         setExecutedWorkoutsHistory(previous);
         showToast(err?.message || 'No se pudo eliminar el entrenamiento', 'warning');
       }
@@ -5935,6 +6926,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         s => s.executedWorkoutId === completedWorkout.id
       );
 
+      const fallbackToOfflineQueue = async () => {
+        for (const pendingSet of pendingSetsForWorkout) {
+          removeOfflinePendingSet(sessionUid, pendingSet.id, false);
+        }
+        removeOfflinePendingWorkout(sessionUid, completedWorkout.id, false);
+        setPendingOfflineSetsCount(getOfflinePendingSets(sessionUid, false).length);
+        setPendingOfflineWorkoutsCount(getOfflinePendingWorkouts(sessionUid, false).length);
+
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'workoutLogs',
+          entityId: completedWorkout.id,
+          method: 'UPSERT',
+          payload: {
+            workout: completedWorkout,
+            finalStatus: 'completed' as const,
+            durationSeconds: duration,
+            sessionRpe: safeRpe,
+            notes: safeNotes,
+          },
+        });
+        await finalizeCompletedWorkoutLocally(completedWorkout, duration);
+        showToast('Entrenamiento guardado localmente · Se sincronizará al volver online', 'info');
+        return { success: true };
+      };
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return fallbackToOfflineQueue();
+      }
+
       const attemptComplete = async () => {
         for (const pendingSet of pendingSetsForWorkout) {
           const exItem = getExerciseById(pendingSet.exerciseId);
@@ -5965,6 +6985,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       try {
         await attemptComplete();
       } catch (err) {
+        if (isOfflineOrNetworkFailure(err)) {
+          return fallbackToOfflineQueue();
+        }
+
         const isNotFound =
           err instanceof CleanSlateRepositoryError &&
           (err.httpStatusReceived === 404 || err.code === 'WORKOUT_NOT_FOUND' || err.code === 'PARENT_WORKOUT_NOT_FOUND');
@@ -5983,6 +7007,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               startedAt: activeLiveWorkout.startedAt,
             });
           } catch (recoveryErr) {
+            if (isOfflineOrNetworkFailure(recoveryErr)) {
+              return fallbackToOfflineQueue();
+            }
             const diag = formatCloudWorkoutError(recoveryErr);
             showToast(`Error al finalizar en la nube (${diag.detail})`, 'warning');
             return { success: false, error: diag.detail, statusCode: diag.statusCode };
@@ -6086,13 +7113,39 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setExecutedWorkoutsHistory(prev => [abandonedWorkout, ...prev]);
 
     if (sessionUid && !isDemoMode) {
-      try {
-        await athleteRepo.completeExecutedWorkout(sessionUid, workoutId, 'abandoned', {
-          durationSeconds: duration,
-          startedAt: activeLiveWorkout.startedAt,
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'workoutLogs',
+          entityId: workoutId,
+          method: 'UPSERT',
+          payload: {
+            workout: abandonedWorkout,
+            finalStatus: 'abandoned' as const,
+            durationSeconds: duration,
+          },
         });
-      } catch (err) {
-        console.warn('Error registrando sesión abandonada en Catalyst:', err);
+      } else {
+        try {
+          await athleteRepo.completeExecutedWorkout(sessionUid, workoutId, 'abandoned', {
+            durationSeconds: duration,
+            startedAt: activeLiveWorkout.startedAt,
+          });
+        } catch (err) {
+          if (isOfflineOrNetworkFailure(err)) {
+            await enqueueMutationOffline(sessionUid, {
+              entityType: 'workoutLogs',
+              entityId: workoutId,
+              method: 'UPSERT',
+              payload: {
+                workout: abandonedWorkout,
+                finalStatus: 'abandoned' as const,
+                durationSeconds: duration,
+              },
+            });
+          } else {
+            console.warn('Error registrando sesión abandonada en Catalyst:', err);
+          }
+        }
       }
     } else {
       const demoUid = currentUser?.id || 'demo_camilo';
@@ -6168,77 +7221,399 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
   };
 
-  const syncPendingOfflineSets = useCallback(async (): Promise<void> => {
-    const activeUid = sessionUid;
-    if (!activeUid || isDemoMode) return;
-    try {
-      const workoutSummary = await syncOfflineWorkoutsForUser(activeUid, async pendingWorkout => {
-        await ensureExecutedWorkoutAndSetsPersisted(activeUid, pendingWorkout.workout);
-        try {
-          await athleteRepo.completeExecutedWorkout(
-            activeUid,
-            pendingWorkout.id,
-            pendingWorkout.finalStatus,
-            {
-              durationSeconds: sanitizeDurationSeconds(pendingWorkout.durationSeconds, 1, 86400),
-              sessionRpe: pendingWorkout.sessionRpe,
-              notes: pendingWorkout.notes,
-              startedAt: pendingWorkout.workout.startedAt,
+  const executeQueuedOperation = useCallback(
+    async (uid: string, op: OfflineSyncOperation): Promise<void> => {
+      switch (op.entityType) {
+        case 'userProfile': {
+          await athleteRepo.updateOwnProfile(uid, op.payload as Record<string, unknown>);
+          return;
+        }
+        case 'preferences': {
+          await athleteRepo.savePreferences(uid, op.payload as PreferencesPayload);
+          return;
+        }
+        case 'biometrics': {
+          const p = op.payload as {
+            biometrics: BiometricsPayload;
+            options?: { recordHistory?: boolean; logDate?: string; logNotes?: string };
+          };
+          await athleteRepo.saveBiometrics(uid, p.biometrics, p.options);
+          return;
+        }
+        case 'biometricLogs': {
+          await athleteRepo.addBiometricLog(
+            uid,
+            op.payload as {
+              id?: string;
+              date?: string;
+              weightKg: number;
+              bodyFatPct?: number;
+              heightCm?: number;
+              notes?: string;
             }
           );
-        } catch (err) {
-          if (err instanceof CleanSlateRepositoryError && err.code === 'WORKOUT_TERMINAL_IMMUTABLE') {
-            const detail = await athleteRepo.getExecutedWorkoutDetail(activeUid, pendingWorkout.id);
-            if (detail.workout.status === pendingWorkout.finalStatus) {
-              return;
-            }
+          return;
+        }
+        case 'dailyLogs': {
+          await athleteRepo.saveDailyLog(uid, op.entityId, op.payload as DailyLogRecord);
+          return;
+        }
+        case 'mealLogs': {
+          if (op.method === 'DELETE') {
+            await athleteRepo.deleteMeal(uid, op.entityId);
+            return;
           }
-          throw err;
+          const mealPayload = op.payload as Omit<MealLogRecord, 'id'> & { id?: string };
+          if (op.createdLocally) {
+            await athleteRepo.logMeal(uid, { ...mealPayload, id: op.entityId });
+          } else {
+            await athleteRepo.updateMeal(uid, op.entityId, mealPayload);
+          }
+          return;
         }
-      });
-
-      const summary = await syncOfflineSetsForUser(activeUid, async pendingSet => {
-        if (!pendingSet.executedWorkoutId) return;
-        const exItem = getExerciseById(pendingSet.exerciseId);
-        await athleteRepo.logWorkoutSet(activeUid, {
-          id: pendingSet.id,
-          executedWorkoutId: pendingSet.executedWorkoutId,
-          exerciseId: pendingSet.exerciseId,
-          exerciseName: pendingSet.exerciseName,
-          muscleGroup: toCleanMuscleGroup(exItem?.muscleGroup, pendingSet.exerciseName),
-          setNumber: sanitizeNumber(pendingSet.setNumber, 1, { min: 1, max: 200, integer: true }),
-          type: (pendingSet.setType as WorkoutSetType) || 'effective',
-          weightKg: sanitizeNumber(pendingSet.weightKg, 0, { min: 0, max: 1000, roundTo: 2 }),
-          reps: sanitizeNumber(pendingSet.reps, 0, { min: 0, max: 1000, integer: true }),
-          rir: sanitizeNumber(pendingSet.rir, 2, { min: 0, max: 10, roundTo: 1 }),
-          completed: true,
-        });
-      });
-
-      const remainingSets = getOfflinePendingSets(activeUid, false);
-      const remainingWorkouts = getOfflinePendingWorkouts(activeUid, false);
-      setPendingOfflineSetsCount(remainingSets.length);
-      setPendingOfflineWorkoutsCount(remainingWorkouts.length);
-
-      if (workoutSummary.syncedCount > 0 || summary.syncedCount > 0) {
-        const parts: string[] = [];
-        if (workoutSummary.syncedCount > 0) {
-          parts.push(`${workoutSummary.syncedCount} entrenamiento(s)`);
+        case 'cardioSessions': {
+          if (op.method === 'DELETE') {
+            await athleteRepo.deleteCardioSession(uid, op.entityId);
+            return;
+          }
+          const cardioPayload = op.payload as Omit<CardioSessionRecord, 'id'> & { id?: string };
+          if (op.createdLocally) {
+            await athleteRepo.addCardioSession(uid, { ...cardioPayload, id: op.entityId });
+          } else {
+            await athleteRepo.updateCardioSession(uid, op.entityId, {
+              ...cardioPayload,
+              id: op.entityId,
+            });
+          }
+          return;
         }
-        if (summary.syncedCount > 0) {
-          parts.push(`${summary.syncedCount} serie(s)`);
+        case 'shoppingList': {
+          if (op.method === 'DELETE') {
+            const p = op.payload as { mode?: string } | undefined;
+            if (op.entityId === '__completed__' || p?.mode === 'clear_completed') {
+              await athleteRepo.clearCompletedGroceries(uid);
+            } else {
+              await athleteRepo.deleteGrocery(uid, op.entityId);
+            }
+            return;
+          }
+          const p = op.payload as
+            | { mode: 'create'; item: GroceryItemRecord }
+            | { mode: 'patch'; patch: Partial<GroceryItemRecord> }
+            | { mode: 'bulk_sync'; items: GroceryItemRecord[] };
+          if (p.mode === 'create') {
+            await athleteRepo.addManualGrocery(uid, p.item);
+          } else if (p.mode === 'patch') {
+            await athleteRepo.toggleGroceryStatus(uid, op.entityId, p.patch);
+          } else if (p.mode === 'bulk_sync') {
+            await athleteRepo.syncGroceries(uid, p.items, { replaceExisting: true });
+          }
+          return;
         }
-        showToast(`Sincronización completada: ${parts.join(' y ')} subidos a la nube.`, 'success');
+        case 'personalFoods': {
+          if (op.method === 'DELETE') {
+            await athleteRepo.deletePersonalFood(op.entityId);
+            return;
+          }
+          await athleteRepo.createPersonalFood(op.payload as HybridFoodInput);
+          return;
+        }
+        case 'personalExercises': {
+          if (op.method === 'DELETE') {
+            await athleteRepo.deletePersonalExercise(op.entityId);
+            return;
+          }
+          await athleteRepo.createPersonalExercise(op.payload as HybridExerciseInput);
+          return;
+        }
+        case 'workoutLogs': {
+          if (op.method === 'DELETE') {
+            await athleteRepo.deleteExecutedWorkout(uid, op.entityId);
+            return;
+          }
+          const p = op.payload as {
+            workout: ExecutedWorkout;
+            finalStatus: 'completed' | 'abandoned';
+            durationSeconds: number;
+            sessionRpe?: number;
+            notes?: string;
+          };
+          await ensureExecutedWorkoutAndSetsPersisted(uid, p.workout);
+          try {
+            await athleteRepo.completeExecutedWorkout(uid, p.workout.id, p.finalStatus, {
+              durationSeconds: sanitizeDurationSeconds(p.durationSeconds, 1, 86400),
+              sessionRpe: p.sessionRpe,
+              notes: p.notes,
+              startedAt: p.workout.startedAt,
+            });
+          } catch (err) {
+            if (err instanceof CleanSlateRepositoryError && err.code === 'WORKOUT_TERMINAL_IMMUTABLE') {
+              const detail = await athleteRepo.getExecutedWorkoutDetail(uid, p.workout.id);
+              if (detail.workout.status === p.finalStatus) {
+                return;
+              }
+            }
+            throw err;
+          }
+          return;
+        }
+        default:
+          return;
       }
-    } catch (err: any) {
-      console.error('Error syncing offline workouts/sets:', err);
+    },
+    []
+  );
+
+  const flushSyncQueue = useCallback(
+    async (options?: {
+      hydrateAfter?: boolean;
+      source?: 'online' | 'visibility' | 'startup' | 'manual';
+    }): Promise<void> => {
+      const activeUid = sessionUid;
+      if (!activeUid || isDemoMode) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+      const legacySetsCount = getOfflinePendingSets(activeUid, false).length;
+      const legacyWorkoutsCount = getOfflinePendingWorkouts(activeUid, false).length;
+      const queuedOpsCount = await getUserQueueCount(activeUid);
+      const hasAnyPending = legacySetsCount > 0 || legacyWorkoutsCount > 0 || queuedOpsCount > 0;
+
+      if (!hasAnyPending && options?.source !== 'online') {
+        return;
+      }
+
+      updateNetworkSyncState({ isSyncing: true });
+
+      const handleAuthInvalidation = async () => {
+        await clearAllOfflineSnapshots();
+        await clearUserQueue(activeUid);
+        await clearAllSyncQueues();
+        setPendingQueueOpsCount(0);
+        setPendingOfflineSetsCount(0);
+        setPendingOfflineWorkoutsCount(0);
+        resetNetworkSyncState();
+        setSessionUid(null);
+        setCurrentUser(null);
+        setCurrentUserRole('athlete');
+        setAuthStatus('unauthenticated');
+        syncToRootWithHash('login');
+        setPathIfChanged('login');
+        showToast('Tu sesión expiró. Inicia sesión nuevamente.', 'warning');
+      };
+
+      try {
+        let verifiedActor: Record<string, unknown> | undefined;
+        let verifiedUid = activeUid;
+
+        const ensureCsrfReady = async () => {
+          if (!csrfProvider.hasToken()) {
+            const me = await authRepo.getMe();
+            const extracted = extractSessionUid(me);
+            if (!extracted || extracted !== activeUid) {
+              throw new CleanSlateRepositoryError('UNAUTHENTICATED', 'Sesión inválida o cambiada.', 401, {
+                origin: 'http_server',
+                httpStatusReceived: 401,
+              });
+            }
+            verifiedUid = extracted;
+            verifiedActor = me.user ?? me.actor;
+          }
+        };
+
+        let legacySyncedTotal = 0;
+
+        if (legacySetsCount > 0 || legacyWorkoutsCount > 0) {
+          await ensureCsrfReady();
+
+          const workoutSummary = await syncOfflineWorkoutsForUser(activeUid, async pendingWorkout => {
+            await ensureExecutedWorkoutAndSetsPersisted(activeUid, pendingWorkout.workout);
+            try {
+              await athleteRepo.completeExecutedWorkout(
+                activeUid,
+                pendingWorkout.id,
+                pendingWorkout.finalStatus,
+                {
+                  durationSeconds: sanitizeDurationSeconds(pendingWorkout.durationSeconds, 1, 86400),
+                  sessionRpe: pendingWorkout.sessionRpe,
+                  notes: pendingWorkout.notes,
+                  startedAt: pendingWorkout.workout.startedAt,
+                }
+              );
+            } catch (err) {
+              if (err instanceof CleanSlateRepositoryError && err.code === 'WORKOUT_TERMINAL_IMMUTABLE') {
+                const detail = await athleteRepo.getExecutedWorkoutDetail(activeUid, pendingWorkout.id);
+                if (detail.workout.status === pendingWorkout.finalStatus) {
+                  return;
+                }
+              }
+              throw err;
+            }
+          });
+
+          const summary = await syncOfflineSetsForUser(activeUid, async pendingSet => {
+            if (!pendingSet.executedWorkoutId) return;
+            const exItem = getExerciseById(pendingSet.exerciseId);
+            await athleteRepo.logWorkoutSet(activeUid, {
+              id: pendingSet.id,
+              executedWorkoutId: pendingSet.executedWorkoutId,
+              exerciseId: pendingSet.exerciseId,
+              exerciseName: pendingSet.exerciseName,
+              muscleGroup: toCleanMuscleGroup(exItem?.muscleGroup, pendingSet.exerciseName),
+              setNumber: sanitizeNumber(pendingSet.setNumber, 1, { min: 1, max: 200, integer: true }),
+              type: (pendingSet.setType as WorkoutSetType) || 'effective',
+              weightKg: sanitizeNumber(pendingSet.weightKg, 0, { min: 0, max: 1000, roundTo: 2 }),
+              reps: sanitizeNumber(pendingSet.reps, 0, { min: 0, max: 1000, integer: true }),
+              rir: sanitizeNumber(pendingSet.rir, 2, { min: 0, max: 10, roundTo: 1 }),
+              completed: true,
+            });
+          });
+
+          legacySyncedTotal = workoutSummary.syncedCount + summary.syncedCount;
+        }
+
+        const queueRes = await offlineSyncQueue.flushUserQueue(activeUid, {
+          ensureCsrfReady,
+          executeOperation: op => executeQueuedOperation(activeUid, op),
+          isNetworkError: isOfflineOrNetworkFailure,
+          isAuthError: isServerAuthRejection,
+          isIdempotentAlreadyGoneError,
+          onOperationConfirmed: remainingCount => {
+            setPendingQueueOpsCount(remainingCount);
+          },
+        });
+
+        const remainingSets = getOfflinePendingSets(activeUid, false);
+        const remainingWorkouts = getOfflinePendingWorkouts(activeUid, false);
+        setPendingOfflineSetsCount(remainingSets.length);
+        setPendingOfflineWorkoutsCount(remainingWorkouts.length);
+        setPendingQueueOpsCount(queueRes.remainingCount);
+
+        if (queueRes.authRejected) {
+          await handleAuthInvalidation();
+          return;
+        }
+
+        const totalFlushed = legacySyncedTotal + queueRes.flushedCount;
+        if (totalFlushed > 0) {
+          markSyncCompleted(3000);
+          if (options?.hydrateAfter !== false) {
+            await hydrateRemoteWorkspace(verifiedUid, verifiedActor);
+          }
+        } else if (options?.source === 'online' && options?.hydrateAfter !== false) {
+          const me = await authRepo.getMe();
+          const meUid = extractSessionUid(me);
+          if (meUid) {
+            await hydrateRemoteWorkspace(meUid, me.user ?? me.actor);
+          }
+        }
+      } catch (err) {
+        if (isServerAuthRejection(err)) {
+          await handleAuthInvalidation();
+        } else {
+          await refreshPendingQueueCount(activeUid);
+          if (!isOfflineOrNetworkFailure(err)) {
+            console.warn('Error en sincronización de cola offline:', err);
+          }
+        }
+      } finally {
+        updateNetworkSyncState({ isSyncing: false });
+      }
+    },
+    [
+      executeQueuedOperation,
+      hydrateRemoteWorkspace,
+      isDemoMode,
+      refreshPendingQueueCount,
+      sessionUid,
+      setPathIfChanged,
+      showToast,
+      syncToRootWithHash,
+    ]
+  );
+
+  const syncPendingOfflineSets = useCallback(async (): Promise<void> => {
+    await flushSyncQueue({ hydrateAfter: true, source: 'manual' });
+  }, [flushSyncQueue]);
+
+  // Keep isolated per-user offline snapshot up-to-date when authenticated state changes
+  useEffect(() => {
+    if (!sessionUid || isDemoMode || authStatus !== 'authenticated' || !currentUser || isLoggingOut) {
+      return;
     }
-  }, [sessionUid, isDemoMode, showToast]);
+
+    const timer = setTimeout(() => {
+      void offlineStorage.saveSnapshot(sessionUid, {
+        uid: sessionUid,
+        userRole: currentUserRole,
+        userProfile: currentUser,
+        biometrics,
+        hasBiometricsConfigured,
+        biometricLogs,
+        athletePreferences,
+        notificationPreferences,
+        mealPartition,
+        customRoutines: workoutRoutines,
+        activeRoutineId: activeRoutineIdState,
+        workoutLogs: executedWorkoutsHistory,
+        workoutHistory,
+        cardioSessions,
+        dailyLogs: dailyLogsByDate,
+        mealLogs,
+        weeklyPlans: mealPlans,
+        recipes,
+        shoppingList: groceries,
+        globalFoods,
+        personalFoods,
+        globalExercises,
+        personalExercises,
+        lastSyncedAt: lastSyncedAt || new Date().toISOString(),
+      });
+    }, 600);
+
+    return () => clearTimeout(timer);
+  }, [
+    sessionUid,
+    isDemoMode,
+    authStatus,
+    isLoggingOut,
+    currentUser,
+    currentUserRole,
+    biometrics,
+    hasBiometricsConfigured,
+    biometricLogs,
+    athletePreferences,
+    notificationPreferences,
+    mealPartition,
+    workoutRoutines,
+    activeRoutineIdState,
+    executedWorkoutsHistory,
+    workoutHistory,
+    cardioSessions,
+    dailyLogsByDate,
+    mealLogs,
+    mealPlans,
+    recipes,
+    groceries,
+    globalFoods,
+    personalFoods,
+    globalExercises,
+    personalExercises,
+    lastSyncedAt,
+  ]);
+
+  useEffect(() => {
+    updateNetworkSyncState({
+      pendingSyncCount:
+        pendingOfflineSetsCount + pendingOfflineWorkoutsCount + pendingQueueOpsCount,
+    });
+  }, [pendingOfflineSetsCount, pendingOfflineWorkoutsCount, pendingQueueOpsCount]);
 
   useEffect(() => {
     if (!sessionUid || isDemoMode) {
       setPendingOfflineSetsCount(0);
       setPendingOfflineWorkoutsCount(0);
+      setPendingQueueOpsCount(0);
+      registerManualSyncTrigger(null);
       return;
     }
 
@@ -6247,18 +7622,41 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setPendingOfflineSetsCount(pendingSets.length);
     setPendingOfflineWorkoutsCount(pendingWorkouts.length);
 
-    if ((pendingSets.length > 0 || pendingWorkouts.length > 0) && typeof navigator !== 'undefined' && navigator.onLine !== false) {
-      void syncPendingOfflineSets();
-    }
+    registerManualSyncTrigger(() =>
+      flushSyncQueue({ hydrateAfter: true, source: 'manual' })
+    );
+
+    void getUserQueueCount(sessionUid).then(queueCount => {
+      setPendingQueueOpsCount(queueCount);
+      const totalPending = pendingSets.length + pendingWorkouts.length + queueCount;
+      if (totalPending > 0 && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+        void flushSyncQueue({ hydrateAfter: true, source: 'startup' });
+      }
+    });
 
     const handleOnline = () => {
-      void syncPendingOfflineSets();
+      void flushSyncQueue({ hydrateAfter: true, source: 'online' });
     };
+
+    const handleVisibilityChange = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible' &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine !== false
+      ) {
+        void flushSyncQueue({ hydrateAfter: true, source: 'visibility' });
+      }
+    };
+
     window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      registerManualSyncTrigger(null);
     };
-  }, [sessionUid, isDemoMode, syncPendingOfflineSets]);
+  }, [sessionUid, isDemoMode, flushSyncQueue]);
 
   return (
     <AppContext.Provider
@@ -6271,6 +7669,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         refreshUserClaims,
         isAuthenticated: authStatus === 'authenticated' && !!currentUser,
         isDemoMode,
+        lastSyncedAt,
         authStatus,
         authError,
         unverifiedEmail,

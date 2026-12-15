@@ -12,6 +12,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { ExportWorkoutModal } from '../components/modals/ExportWorkoutModal';
 import {
   AnalyticsFilterOptions,
@@ -69,6 +70,7 @@ export const TrainingProgressView: React.FC = () => {
     mealLogs,
     dailyLogsByDate,
   } = useApp();
+  const { isOffline } = useNetworkStatus();
 
   const todayAnchor = useMemo(
     () => (isDemoMode ? selectedDate : getTodayLocalDateString()),
@@ -126,6 +128,10 @@ export const TrainingProgressView: React.FC = () => {
 
   const handleAnalyze14Days = async (forceRefresh = false) => {
     setAiCoachError(null);
+    if (isOffline) {
+      setAiCoachError('Requiere conexión a internet para ejecutar o actualizar el diagnóstico IA.');
+      return;
+    }
     if (isDemoMode) {
       setAiCoachError('Inicia sesión con tu cuenta para ejecutar el análisis IA sobre tus últimos 14 días.');
       return;
@@ -442,20 +448,28 @@ export const TrainingProgressView: React.FC = () => {
             )}
             <button
               type="button"
-              disabled={isAnalyzingAiCoach}
+              disabled={isOffline || isAnalyzingAiCoach}
+              title={isOffline ? 'Requiere conexión a internet' : undefined}
               onClick={() => handleAnalyze14Days(Boolean(aiCoachResult))}
-              className="min-h-11 sm:min-h-[40px] w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0 self-start sm:self-auto"
+              className="min-h-11 sm:min-h-[40px] w-full sm:w-auto justify-center px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold inline-flex flex-col items-center leading-tight transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 self-start sm:self-auto"
             >
-              <span className="material-symbols-outlined text-[16px]">
-                {isAnalyzingAiCoach ? 'hourglass_top' : aiCoachResult ? 'refresh' : 'auto_awesome'}
+              <span className="inline-flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[16px]">
+                  {isAnalyzingAiCoach ? 'hourglass_top' : aiCoachResult ? 'refresh' : 'auto_awesome'}
+                </span>
+                <span>
+                  {isAnalyzingAiCoach
+                    ? 'Analizando últimos 14 días...'
+                    : aiCoachResult
+                      ? 'Actualizar análisis'
+                      : 'Analizar mis últimos 14 días'}
+                </span>
               </span>
-              <span>
-                {isAnalyzingAiCoach
-                  ? 'Analizando últimos 14 días...'
-                  : aiCoachResult
-                    ? 'Actualizar análisis'
-                    : 'Analizar mis últimos 14 días'}
-              </span>
+              {isOffline && (
+                <span className="text-[10px] font-medium opacity-90">
+                  Requiere conexión
+                </span>
+              )}
             </button>
           </div>
         </div>

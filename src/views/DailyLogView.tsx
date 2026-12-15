@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { MobileActionMenu } from '../components/common/MobileActionMenu';
 import { MealLogItem, MealMoment } from '../types';
 import {
@@ -75,6 +76,7 @@ function getCurrentTimeHHmm(): string {
 }
 
 export const DailyLogView: React.FC = () => {
+  const { isOffline } = useNetworkStatus();
   const {
     navigate,
     isDemoMode,
@@ -949,11 +951,22 @@ export const DailyLogView: React.FC = () => {
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              onClick={() => setIsAiMealModalOpen(true)}
-              className="min-h-11 px-4 py-2 rounded-xl border border-primary/40 bg-primary/10 hover:bg-primary/15 text-primary text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              disabled={isOffline}
+              onClick={() => {
+                if (!isOffline) setIsAiMealModalOpen(true);
+              }}
+              title={isOffline ? 'Requiere conexión a internet' : 'Registrar comida con IA'}
+              className="min-h-11 px-4 py-2 rounded-xl border border-primary/40 bg-primary/10 hover:bg-primary/15 text-primary text-sm font-semibold flex flex-col items-center justify-center leading-tight transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <span className="material-symbols-outlined text-lg">auto_awesome</span>
-              <span>Registrar con IA</span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-lg">auto_awesome</span>
+                <span>Registrar con IA</span>
+              </span>
+              {isOffline && (
+                <span className="text-[10px] font-medium text-on-surface-variant">
+                  Requiere conexión
+                </span>
+              )}
             </button>
 
             <button

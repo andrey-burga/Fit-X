@@ -4,6 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { NavigationPath } from '../../types';
 import { UserAvatar } from './UserAvatar';
 import { PRIVATE_ROUTE_META } from '../../utils/roleDisplay';
+import { useNetworkStatus } from '../../hooks/useNetworkStatus';
 
 interface HeaderProps {
   onOpenSearch: () => void;
@@ -37,6 +38,15 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSearch }) => {
   } = useApp();
 
   const { isDark, toggleTheme } = useTheme();
+  const {
+    isOffline,
+    isSyncing,
+    justSynced,
+    pendingSyncCount,
+    lastSyncedTime,
+    hasBannerVisible,
+    triggerManualSync,
+  } = useNetworkStatus();
 
   const shortTitle =
     SHORT_VIEW_TITLES[currentPath] ||
@@ -141,6 +151,66 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSearch }) => {
           </button>
         </div>
       </div>
+
+      {hasBannerVisible && (
+        <div role="status" aria-live="polite" className="px-4 sm:px-6 pt-1.5">
+          {isOffline ? (
+            <div className="w-full min-h-8 px-3 py-1 rounded-xl bg-amber-500/10 dark:bg-amber-500/12 border border-amber-500/25 dark:border-amber-500/30 text-amber-800 dark:text-amber-200 text-[11px] sm:text-xs font-medium flex items-center justify-center gap-1.5 text-center">
+              <span className="material-symbols-outlined text-[15px] shrink-0">cloud_off</span>
+              <span className="truncate">
+                {pendingSyncCount > 0
+                  ? `Modo sin conexión · ${pendingSyncCount} ${
+                      pendingSyncCount === 1 ? 'cambio guardado' : 'cambios guardados'
+                    } localmente`
+                  : `Modo sin conexión · Mostrando tus datos guardados (última sync: ${
+                      lastSyncedTime || '--:--'
+                    })`}
+              </span>
+            </div>
+          ) : isSyncing ? (
+            <div className="w-full min-h-8 px-3 py-1 rounded-xl bg-primary/10 border border-primary/25 text-primary text-[11px] sm:text-xs font-medium flex items-center justify-center gap-1.5 text-center">
+              <span className="material-symbols-outlined text-[15px] shrink-0 animate-spin">sync</span>
+              <span className="truncate">
+                Sincronizando {Math.max(1, pendingSyncCount)}{' '}
+                {Math.max(1, pendingSyncCount) === 1 ? 'cambio' : 'cambios'} con la nube...
+              </span>
+            </div>
+          ) : justSynced ? (
+            <div className="w-full min-h-8 px-3 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 text-[11px] sm:text-xs font-medium flex items-center justify-center gap-2 text-center">
+              <span className="inline-flex items-center gap-1.5 truncate">
+                <span className="material-symbols-outlined text-[15px] shrink-0">cloud_done</span>
+                <span className="truncate">Cambios sincronizados</span>
+              </span>
+              {pendingSyncCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void triggerManualSync()}
+                  className="shrink-0 underline underline-offset-2 font-semibold hover:opacity-80 cursor-pointer"
+                >
+                  Sincronizar ahora
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="w-full min-h-8 px-3 py-1 rounded-xl bg-amber-500/10 dark:bg-amber-500/12 border border-amber-500/25 dark:border-amber-500/30 text-amber-800 dark:text-amber-200 text-[11px] sm:text-xs font-medium flex items-center justify-center gap-2 text-center">
+              <span className="inline-flex items-center gap-1.5 truncate">
+                <span className="material-symbols-outlined text-[15px] shrink-0">cloud_upload</span>
+                <span className="truncate">
+                  {pendingSyncCount}{' '}
+                  {pendingSyncCount === 1 ? 'cambio pendiente' : 'cambios pendientes'} de subir
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void triggerManualSync()}
+                className="shrink-0 px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 font-semibold transition-colors cursor-pointer"
+              >
+                Sincronizar ahora
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </header>
   );
 };

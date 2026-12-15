@@ -26,6 +26,7 @@ import {
 } from '../../types/workout';
 import { resolvePlannedExerciseDisplay } from '../../utils/workoutHistoryHelpers';
 import { useApp } from '../../context/AppContext';
+import { useNetworkStatus } from '../../hooks/useNetworkStatus';
 import { athleteRepo, type AiGenerateRoutineInput } from '../../services/catalystClient';
 
 interface RoutineBuilderModalProps {
@@ -244,6 +245,7 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
   const [isCreatingCustom, setIsCreatingCustom] = useState<boolean>(false);
 
   const { isDemoMode, hybridExercises, createPersonalExercise } = useApp();
+  const { isOffline } = useNetworkStatus();
 
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -305,6 +307,10 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
   const handleGenerateAiRoutineDraft = async () => {
     setAiErrorMessage(null);
     setAiStatusNotice(null);
+    if (isOffline) {
+      setAiErrorMessage('Requiere conexión a internet para generar rutinas con IA.');
+      return;
+    }
     if (isDemoMode) {
       setAiErrorMessage('Inicia sesión con tu cuenta para generar borradores de rutina con IA.');
       return;
@@ -845,13 +851,21 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                   <button
                     type="button"
                     onClick={handleGenerateAiRoutineDraft}
-                    disabled={isGeneratingAi}
-                    className="min-h-[42px] px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer disabled:opacity-50 transition-colors"
+                    disabled={isOffline || isGeneratingAi}
+                    title={isOffline ? 'Requiere conexión a internet' : undefined}
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs sm:text-sm font-bold inline-flex flex-col items-center justify-center leading-tight shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
-                    <span className={`material-symbols-outlined text-base ${isGeneratingAi ? 'animate-spin' : ''}`}>
-                      {isGeneratingAi ? 'progress_activity' : 'auto_awesome'}
+                    <span className="inline-flex items-center gap-2">
+                      <span className={`material-symbols-outlined text-base ${isGeneratingAi ? 'animate-spin' : ''}`}>
+                        {isGeneratingAi ? 'progress_activity' : 'auto_awesome'}
+                      </span>
+                      <span>{isGeneratingAi ? 'Generando...' : 'Generar borrador'}</span>
                     </span>
-                    <span>{isGeneratingAi ? 'Generando...' : 'Generar borrador'}</span>
+                    {isOffline && (
+                      <span className="text-[10px] font-medium opacity-90">
+                        Requiere conexión
+                      </span>
+                    )}
                   </button>
                 </div>
 

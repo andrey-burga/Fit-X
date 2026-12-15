@@ -6,6 +6,7 @@
 import React, { useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { useNetworkStatus } from './hooks/useNetworkStatus';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
@@ -46,6 +47,7 @@ import { InstallPwaBanner } from './components/modals/InstallPwaBanner';
 
 const AppContent: React.FC = () => {
   const { currentPath, authStatus, isAuthenticated, currentUser, currentUserRole } = useApp();
+  const { hasBannerVisible } = useNetworkStatus();
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
   if (currentPath === 'aceptar-invitacion') {
@@ -183,7 +185,13 @@ const AppContent: React.FC = () => {
         <div className="flex-1 flex flex-col min-w-0 md:pl-64 lg:pl-72 overflow-x-hidden">
           <Header onOpenSearch={() => setIsSearchOpen(true)} />
 
-          <main className="flex-1 pt-[calc(4.15rem+var(--sat))] md:pt-[calc(4.25rem+var(--sat))] pb-[calc(5.5rem+var(--sab))] md:pb-8">
+          <main
+            className={`flex-1 pb-[calc(5.5rem+var(--sab))] md:pb-8 transition-[padding] duration-200 ${
+              hasBannerVisible
+                ? 'pt-[calc(6.75rem+var(--sat))] md:pt-[calc(6.85rem+var(--sat))]'
+                : 'pt-[calc(4.15rem+var(--sat))] md:pt-[calc(4.25rem+var(--sat))]'
+            }`}
+          >
             <MobileSectionSwitcher />
             {renderActiveView()}
           </main>

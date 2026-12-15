@@ -12,6 +12,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useNetworkStatus } from '../../hooks/useNetworkStatus';
 import { athleteRepo, type AiParsedMealItem } from '../../services/catalystClient';
 import { MealMoment } from '../../types';
 
@@ -73,6 +74,7 @@ export const AiMealParserModal: React.FC<AiMealParserModalProps> = ({
   defaultMoment,
 }) => {
   const { addMealLog, isDemoMode, showToast } = useApp();
+  const { isOffline } = useNetworkStatus();
 
   const [moment, setMoment] = useState<MealMoment>(defaultMoment);
   const [description, setDescription] = useState('');
@@ -153,6 +155,11 @@ export const AiMealParserModal: React.FC<AiMealParserModalProps> = ({
   const handleAnalyze = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+
+    if (isOffline) {
+      setErrorMessage('Requiere conexión a internet para analizar comidas con IA.');
+      return;
+    }
 
     if (isDemoMode) {
       setErrorMessage('Inicia sesión con tu cuenta para utilizar el asistente nutricional IA del servidor.');
@@ -365,13 +372,21 @@ export const AiMealParserModal: React.FC<AiMealParserModalProps> = ({
 
               <button
                 type="submit"
-                disabled={isAnalyzing || description.trim().length < 3}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                disabled={isOffline || isAnalyzing || description.trim().length < 3}
+                title={isOffline ? 'Requiere conexión a internet' : undefined}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold inline-flex flex-col items-center justify-center leading-tight transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
               >
-                <span className="material-symbols-outlined text-base">
-                  {isAnalyzing ? 'hourglass_top' : 'auto_awesome'}
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-base">
+                    {isAnalyzing ? 'hourglass_top' : 'auto_awesome'}
+                  </span>
+                  <span>{isAnalyzing ? 'Analizando porciones...' : 'Analizar con IA'}</span>
                 </span>
-                <span>{isAnalyzing ? 'Analizando porciones...' : 'Analizar con IA'}</span>
+                {isOffline && (
+                  <span className="text-[10px] font-medium opacity-90">
+                    Requiere conexión
+                  </span>
+                )}
               </button>
             </div>
           </form>

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { getAllExercises, getExerciseById } from '../data/exerciseCatalog';
 import {
   MACRO_FILTER_META,
@@ -59,6 +60,7 @@ export const WorkoutRoutineView: React.FC = () => {
     workoutHistory,
   } = useApp();
 
+  const { isOffline } = useNetworkStatus();
   const [selectedDayId, setSelectedDayId] = useState<string>('d1');
   const [isStartingWorkout, setIsStartingWorkout] = useState(false);
 
@@ -239,6 +241,10 @@ export const WorkoutRoutineView: React.FC = () => {
 
   const handleAnalyzeRoutineCoach = async (forceRefresh = false) => {
     setAiRoutineCoachError(null);
+    if (isOffline) {
+      setAiRoutineCoachError('Requiere conexión a internet para actualizar el análisis IA.');
+      return;
+    }
     if (isDemoMode) {
       setAiRoutineCoachError(
         'Inicia sesión con tu cuenta para analizar tus últimas 4 semanas de entrenamiento y fatiga.'
@@ -1136,27 +1142,35 @@ export const WorkoutRoutineView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => handleAnalyzeRoutineCoach(Boolean(aiRoutineCoachResult))}
-                    disabled={isAnalyzingRoutineCoach}
-                    className="w-full min-h-[40px] px-4 rounded-xl border border-primary/40 bg-primary/8 hover:bg-primary/14 text-primary text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                    disabled={isOffline || isAnalyzingRoutineCoach}
+                    title={isOffline ? 'Requiere conexión a internet' : undefined}
+                    className="w-full min-h-[40px] px-4 py-1.5 rounded-xl border border-primary/40 bg-primary/8 hover:bg-primary/14 text-primary text-xs font-semibold inline-flex flex-col items-center justify-center leading-tight transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    <span
-                      className={`material-symbols-outlined text-base ${
-                        isAnalyzingRoutineCoach ? 'animate-spin' : ''
-                      }`}
-                    >
-                      {isAnalyzingRoutineCoach
-                        ? 'progress_activity'
-                        : aiRoutineCoachResult
-                          ? 'refresh'
-                          : 'auto_awesome'}
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className={`material-symbols-outlined text-base ${
+                          isAnalyzingRoutineCoach ? 'animate-spin' : ''
+                        }`}
+                      >
+                        {isAnalyzingRoutineCoach
+                          ? 'progress_activity'
+                          : aiRoutineCoachResult
+                            ? 'refresh'
+                            : 'auto_awesome'}
+                      </span>
+                      <span>
+                        {isAnalyzingRoutineCoach
+                          ? 'Analizando 28 días...'
+                          : aiRoutineCoachResult
+                            ? 'Actualizar análisis'
+                            : 'Analizar fatiga y progresión'}
+                      </span>
                     </span>
-                    <span>
-                      {isAnalyzingRoutineCoach
-                        ? 'Analizando 28 días...'
-                        : aiRoutineCoachResult
-                          ? 'Actualizar análisis'
-                          : 'Analizar fatiga y progresión'}
-                    </span>
+                    {isOffline && (
+                      <span className="text-[10px] font-medium text-on-surface-variant">
+                        Requiere conexión
+                      </span>
+                    )}
                   </button>
 
                   {aiRoutineCoachError && (

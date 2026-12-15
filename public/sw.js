@@ -1,8 +1,8 @@
 const CACHE_PREFIX = 'vigorcore-';
-const STATIC_CACHE = 'vigorcore-static-v1';
-const SHELL_CACHE = 'vigorcore-shell-v1';
+const STATIC_CACHE = 'vigorcore-static-v2';
+const SHELL_CACHE = 'vigorcore-shell-v2';
 
-const PRECACHE_URLS = [
+const PRECACHE_STATIC_URLS = [
   '/manifest.webmanifest',
   '/icons/icon.svg',
   '/icons/icon-192.png',
@@ -10,23 +10,64 @@ const PRECACHE_URLS = [
   '/icons/apple-touch-icon.png',
 ];
 
+const SHELL_URLS = ['/', '/index.html'];
+
+function extractBuiltAssetUrls(htmlText) {
+  const urls = new Set();
+  const attrRegex = /(?:src|href)=["'](\/assets\/[^"']+\.(?:js|css|woff2?|svg|png|jpg|jpeg|webp))["']/gi;
+  let match = attrRegex.exec(htmlText);
+  while (match) {
+    if (match[1]) {
+      urls.add(match[1]);
+    }
+    match = attrRegex.exec(htmlText);
+  }
+  return Array.from(urls);
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(STATIC_CACHE)
-      .then((cache) =>
-        Promise.allSettled(
-          PRECACHE_URLS.map((assetUrl) =>
-            fetch(assetUrl, { cache: 'reload' }).then((response) => {
-              if (response.ok) {
-                return cache.put(assetUrl, response);
-              }
-              return undefined;
-            })
-          )
+    (async () => {
+      const staticCache = await caches.open(STATIC_CACHE);
+      const shellCache = await caches.open(SHELL_CACHE);
+
+      await Promise.allSettled(
+        PRECACHE_STATIC_URLS.map((assetUrl) =>
+          fetch(assetUrl, { cache: 'reload' }).then((response) => {
+            if (response.ok) {
+              return staticCache.put(assetUrl, response);
+            }
+            return undefined;
+          })
         )
-      )
-      .finally(() => self.skipWaiting())
+      );
+
+      try {
+        const rootResp = await fetch('/', { cache: 'reload' });
+        if (rootResp.ok && rootResp.type === 'basic') {
+          const htmlClone = rootResp.clone();
+          const htmlText = await htmlClone.text();
+
+          await Promise.allSettled(
+            SHELL_URLS.map((shellUrl) => shellCache.put(shellUrl, rootResp.clone()))
+          );
+
+          const assetUrls = extractBuiltAssetUrls(htmlText);
+          await Promise.allSettled(
+            assetUrls.map((assetUrl) =>
+              fetch(assetUrl).then((assetResp) => {
+                if (assetResp.ok) {
+                  return staticCache.put(assetUrl, assetResp);
+                }
+                return undefined;
+              })
+            )
+          );
+        }
+      } catch {
+        // Ignore precache network failure on restricted/offline install
+      }
+    })().finally(() => self.skipWaiting())
   );
 });
 
@@ -47,8 +88,12 @@ self.addEventListener('activate', (event) => {
 });
 
 function isExcludedPath(url) {
-  if (url.origin !== self.location.origin) return false;
   const { pathname } = url;
+  // Strictly exclude all API routes (including cross-origin API calls) from SW HTTP cache
+  if (pathname.startsWith('/api/v1/') || pathname === '/api/v1') {
+    return true;
+  }
+  if (url.origin !== self.location.origin) return false;
   return (
     pathname.startsWith('/api/') ||
     pathname.startsWith('/auth/') ||
@@ -91,15 +136,16 @@ async function networkFirstNavigation(request, url) {
     ) {
       const shellCache = await caches.open(SHELL_CACHE);
       await shellCache.put('/', networkResponse.clone());
+      await shellCache.put('/index.html', networkResponse.clone());
     }
     return networkResponse;
   } catch {
-    const cachedShell = await caches.match('/');
+    const cachedShell = (await caches.match('/')) || (await caches.match('/index.html'));
     if (cachedShell) {
       return cachedShell;
     }
     return new Response(
-      '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VigorCore — Sin conexión</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1c30;color:#f8f9ff;font-family:system-ui,sans-serif;padding:24px;text-align:center}main{max-width:360px}h1{font-size:1.25rem;margin:0 0 8px}p{font-size:.9rem;color:#c2d4e8;line-height:1.5;margin:0}</style></head><body><main><h1>Sin conexión a internet</h1><p>VigorCore necesita conexión para sincronizar tu sesión y tus datos de entrenamiento de forma segura.</p></main></body></html>',
+      '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VigorCore — Sin conexión</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#09090b;color:#f8fafc;font-family:system-ui,sans-serif;padding:24px;text-align:center}main{max-width:360px}h1{font-size:1.25rem;margin:0 0 8px}p{font-size:.9rem;color:#94a3b8;line-height:1.5;margin:0}</style></head><body><main><h1>Sin conexión a internet</h1><p>Abre VigorCore al menos una vez con conexión para guardar la shell local y tus datos offline.</p></main></body></html>',
       {
         status: 503,
         headers: { 'Content-Type': 'text/html; charset=utf-8' },
