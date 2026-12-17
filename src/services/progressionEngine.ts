@@ -536,13 +536,20 @@ function buildPerSetTargets(
   return targets;
 }
 
+export { evaluateDeloadNeed, type DeloadEvaluationResult } from './mesocycleService';
+
+export interface ProgressionOptions {
+  isDeloadWeek?: boolean;
+}
+
 /**
  * Pure deterministic progression and autoregulation engine.
  */
 export function computeExerciseNextTarget(
   exercise: PlannedExerciseConfig | LiveExerciseSession | ProgressionExerciseInput,
   recentLogs: ExecutedWorkout[] | ProgressionRecentLogsInput,
-  subGroupWeeklySets: number = 0
+  subGroupWeeklySets: number = 0,
+  options?: ProgressionOptions
 ): ProgressionRecommendation {
   const info = resolveExerciseInput(exercise);
   const sessions = extractRecentSessions(info.exerciseId, info.exerciseName, recentLogs);
@@ -552,6 +559,54 @@ export function computeExerciseNextTarget(
   const isDistanceTime = info.trackingMode === 'distance_time';
   const unitLabel = info.unitLabel;
   const step = getStepForRange(info.trackingMode, info.repsMin, info.repsMax);
+
+  // 0. Modo Descarga Temporal Activo: mantener carga y técnica con ~35% menos series a RIR 2-3
+  if (options?.isDeloadWeek) {
+    const latestSession = sessions[0];
+    const refWeight =
+      latestSession && latestSession.workingWeightKg > 0
+        ? latestSession.workingWeightKg
+        : info.targetWeightKg > 0
+          ? info.targetWeightKg
+          : null;
+    const deloadSets =
+      info.plannedSets >= 2
+        ? Math.max(1, Math.min(info.plannedSets - 1, Math.round(info.plannedSets * 0.65)))
+        : 1;
+    const deloadRir = 3;
+    const perSetReps: number[] = [];
+    for (let i = 0; i < deloadSets; i++) {
+      const refSet = latestSession?.sets[i] ?? latestSession?.sets[latestSession.sets.length - 1];
+      const baseReps = refSet ? refSet.reps : info.repsMin;
+      perSetReps.push(Math.min(info.repsMax, Math.max(info.repsMin, baseReps)));
+    }
+    const perSetTargets = buildPerSetTargets(deloadSets, perSetReps, refWeight, deloadRir);
+    const targetTotalReps = perSetTargets.reduce((sum, s) => sum + s.suggestedReps, 0);
+    const topTargetReps = perSetTargets[0]?.suggestedReps ?? info.repsMin;
+
+    return {
+      actionType: 'reduce_fatigue',
+      badgeLabel: `Descarga · ${deloadSets} series · RIR 2-3`,
+      suggestedWeightKg: refWeight,
+      suggestedReps: topTargetReps,
+      suggestedSets: deloadSets,
+      rationale: `Semana de descarga activa (-35% volumen): mantén ${
+        refWeight ? `${refWeight} kg` : 'la carga técnica'
+      } en ${deloadSets} de ${info.plannedSets} series dejando 2–3 repeticiones en recámara (RIR 2–3) sin alterar tu rutina base.`,
+      lastWeightKg: latestSession?.workingWeightKg ?? null,
+      lastReps: latestSession?.topSet.reps ?? null,
+      lastAvgRir: latestSession?.avgRir ?? null,
+      repMin: info.repsMin,
+      repMax: info.repsMax,
+      topSetWeightKg: latestSession?.topSet.weightKg ?? null,
+      topSetReps: latestSession?.topSet.reps ?? null,
+      lastTotalReps: latestSession?.totalReps ?? null,
+      targetTotalReps,
+      isDistanceTime,
+      unitLabel,
+      perSetTargets,
+    };
+  }
 
   // 1. Baseline: no prior completed sessions
   if (sessions.length === 0) {

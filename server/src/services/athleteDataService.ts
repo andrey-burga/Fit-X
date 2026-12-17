@@ -36,6 +36,7 @@ import {
   validateGroceryStatusPatch,
   validateMealLogPayload,
   validateMealPlanPayload,
+  validateMesocyclePayload,
   validateNotificationPayload,
   validateNotificationReadPatch,
   validateOnboardingPayload,
@@ -59,6 +60,7 @@ export interface HydratedDashboardSnapshot {
   recipes: UserDataItem[];
   mealPlans: UserDataItem[];
   workoutRoutines: UserDataItem[];
+  mesocycles: UserDataItem[];
   executedWorkouts: UserDataItem[];
   workoutSets: UserDataItem[];
   cardioSessions: UserDataItem[];
@@ -261,6 +263,14 @@ export class AthleteDataService {
       String(b.payload?.date || b.createdAt).localeCompare(String(a.payload?.date || a.createdAt))
     );
 
+    const mesocycles = byType('mesocycle')
+      .map(item => this.normalizeMesocycleItem(item))
+      .sort((a, b) =>
+        String(b.payload?.startDate || b.createdAt).localeCompare(
+          String(a.payload?.startDate || a.createdAt)
+        )
+      );
+
     return {
       profile,
       biometrics: byType('BIOMETRICS')[0]?.payload ?? null,
@@ -272,12 +282,27 @@ export class AthleteDataService {
       recipes: byType('RECIPE'),
       mealPlans: byType('MEAL_PLAN'),
       workoutRoutines: routineItems,
+      mesocycles,
       executedWorkouts: byType('EXECUTED_WORKOUT'),
       workoutSets: byType('WORKOUT_SET'),
       cardioSessions: byType('CARDIO_SESSION'),
       notifications: byType('NOTIFICATION'),
       hasMorePages: Boolean(cursor),
       nextCursor: cursor,
+    };
+  }
+
+  private normalizeMesocycleItem(item: UserDataItem): UserDataItem {
+    const rawPayload = item.payload && typeof item.payload === 'object' ? item.payload : {};
+    const id = typeof rawPayload.id === 'string' && rawPayload.id ? rawPayload.id : item.entityId;
+    return {
+      ...item,
+      entityType: 'mesocycle',
+      payload: {
+        ...rawPayload,
+        id,
+        isDeloadWeek: Boolean(rawPayload.isDeloadWeek),
+      },
     };
   }
 
@@ -1529,6 +1554,179 @@ export class AthleteDataService {
     const pk = KeyBuilders.userPk(actor.catalystUserId);
     const res = await this.db.deleteItem('UserData', { pk, sk: KeyBuilders.routineSk(safeId) });
     return { deleted: res.deleted, routineId: safeId };
+  }
+
+  async listMesocycles(
+    actor: AuthoritativeActor,
+    options: { limit?: number; startKey?: string } = {}
+  ): Promise<QueryPageResult<UserDataItem>> {
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const page = await this.db.queryTable<UserDataItem>('UserData', {
+      partitionKeyValue: pk,
+      sortKeyPrefix: 'MESOCYCLE#',
+      limit: clampQueryLimit(options.limit),
+      startKey: options.startKey,
+      consistent_read: true,
+    });
+    return {
+      items: page.items.map(item => this.normalizeMesocycleItem(item)),
+      nextStartKey: page.nextStartKey,
+    };
+  }
+
+  async createMesocycle(
+    actor: AuthoritativeActor,
+    payload: Record<string, unknown>
+  ): Promise<UserDataItem> {
+    validateMesocyclePayload(payload);
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const safeId =
+      payload.id !== undefined
+        ? validateSafeIdentifier(payload.id, 'id')
+        : `meso_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const sk = KeyBuilders.mesocycleSk(safeId);
+
+    const existing = await this.db.fetchItem<UserDataItem>('UserData', { pk, sk }, { consistent_read: true });
+    if (existing) {
+      throw new DomainValidationError(
+        'MESOCYCLE_ALREADY_EXISTS',
+        `Mesocycle '${safeId}' already exists.`,
+        409
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const status = String(payload.status) as 'active' | 'completed' | 'paused';
+    if (status === 'active') {
+      const otherActive = (await this.queryAllBySortPrefix(pk, 'MESOCYCLE#')).filter(
+        m => m.entityId !== safeId && m.payload?.status === 'active'
+      );
+      if (otherActive.length > 0) {
+        const paused = otherActive.map(m => ({
+          ...m,
+          entityType: 'mesocycle' as UserDataEntityType,
+          entityDateKey: `mesocycle#${nowIso}#${m.entityId}`,
+          payload: {
+            ...m.payload,
+            id: m.entityId,
+            status: 'paused',
+            updatedAt: nowIso,
+          },
+          updatedAt: nowIso,
+          version: m.version + 1,
+        }));
+        await this.db.insertBatch('UserData', paused);
+      }
+    }
+
+    const item: UserDataItem = {
+      pk,
+      sk,
+      uid: actor.catalystUserId,
+      entityType: 'mesocycle',
+      entityId: safeId,
+      entityDateKey: `mesocycle#${nowIso}#${safeId}`,
+      payload: {
+        id: safeId,
+        name: String(payload.name).trim(),
+        routineId: typeof payload.routineId === 'string' && payload.routineId.trim() ? payload.routineId.trim() : undefined,
+        goal: String(payload.goal),
+        startDate: String(payload.startDate).trim(),
+        durationWeeks: Number(payload.durationWeeks),
+        status,
+        isDeloadWeek: Boolean(payload.isDeloadWeek),
+        notes: typeof payload.notes === 'string' ? payload.notes.trim() : undefined,
+        createdAt: typeof payload.createdAt === 'string' && payload.createdAt ? payload.createdAt : nowIso,
+        updatedAt: nowIso,
+      },
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      version: 1,
+    };
+
+    await this.db.insertItem('UserData', item);
+    return item;
+  }
+
+  async saveMesocycle(
+    actor: AuthoritativeActor,
+    mesocycleId: string,
+    payload: Record<string, unknown>
+  ): Promise<UserDataItem> {
+    const safeId = validateSafeIdentifier(mesocycleId, 'mesocycleId');
+    validateMesocyclePayload(payload);
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const sk = KeyBuilders.mesocycleSk(safeId);
+    const existing = await this.db.fetchItem<UserDataItem>('UserData', { pk, sk }, { consistent_read: true });
+    const nowIso = new Date().toISOString();
+    const status = String(payload.status) as 'active' | 'completed' | 'paused';
+
+    if (status === 'active') {
+      const otherActive = (await this.queryAllBySortPrefix(pk, 'MESOCYCLE#')).filter(
+        m => m.entityId !== safeId && m.payload?.status === 'active'
+      );
+      if (otherActive.length > 0) {
+        const paused = otherActive.map(m => ({
+          ...m,
+          entityType: 'mesocycle' as UserDataEntityType,
+          entityDateKey: `mesocycle#${nowIso}#${m.entityId}`,
+          payload: {
+            ...m.payload,
+            id: m.entityId,
+            status: 'paused',
+            updatedAt: nowIso,
+          },
+          updatedAt: nowIso,
+          version: m.version + 1,
+        }));
+        await this.db.insertBatch('UserData', paused);
+      }
+    }
+
+    const createdAt =
+      existing?.createdAt ??
+      (typeof payload.createdAt === 'string' && payload.createdAt ? payload.createdAt : nowIso);
+
+    const item: UserDataItem = {
+      pk,
+      sk,
+      uid: actor.catalystUserId,
+      entityType: 'mesocycle',
+      entityId: safeId,
+      entityDateKey: `mesocycle#${nowIso}#${safeId}`,
+      payload: {
+        id: safeId,
+        name: String(payload.name).trim(),
+        routineId: typeof payload.routineId === 'string' && payload.routineId.trim() ? payload.routineId.trim() : undefined,
+        goal: String(payload.goal),
+        startDate: String(payload.startDate).trim(),
+        durationWeeks: Number(payload.durationWeeks),
+        status,
+        isDeloadWeek:
+          payload.isDeloadWeek !== undefined
+            ? Boolean(payload.isDeloadWeek)
+            : Boolean(existing?.payload?.isDeloadWeek),
+        notes: typeof payload.notes === 'string' ? payload.notes.trim() : undefined,
+        createdAt,
+        updatedAt: nowIso,
+      },
+      createdAt,
+      updatedAt: nowIso,
+      version: (existing?.version ?? 0) + 1,
+    };
+
+    await this.db.insertItem('UserData', item);
+    return item;
+  }
+
+  async deleteMesocycle(
+    actor: AuthoritativeActor,
+    mesocycleId: string
+  ): Promise<{ deleted: boolean; mesocycleId: string }> {
+    const safeId = validateSafeIdentifier(mesocycleId, 'mesocycleId');
+    const pk = KeyBuilders.userPk(actor.catalystUserId);
+    const res = await this.db.deleteItem('UserData', { pk, sk: KeyBuilders.mesocycleSk(safeId) });
+    return { deleted: res.deleted, mesocycleId: safeId };
   }
 
   async listBiometricLogs(

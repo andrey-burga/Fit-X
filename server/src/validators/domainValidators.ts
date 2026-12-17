@@ -626,6 +626,42 @@ export function validateMealPlanPayload(payload: Record<string, unknown>): void 
   assertPayloadSizeBudget(payload);
 }
 
+const VALID_MESOCYCLE_GOALS = new Set(['hypertrophy', 'strength', 'cut_maintenance', 'recomp']);
+const VALID_MESOCYCLE_STATUSES = new Set(['active', 'completed', 'paused']);
+const VALID_MESOCYCLE_DURATIONS = new Set([4, 5, 6, 8]);
+
+export function validateMesocyclePayload(payload: Record<string, unknown>): void {
+  if (!isNonEmptyString(payload.name, 120)) {
+    throw new DomainValidationError('INVALID_MESOCYCLE', 'Mesocycle name is required (<= 120 chars).');
+  }
+  if (!VALID_MESOCYCLE_GOALS.has(String(payload.goal))) {
+    throw new DomainValidationError(
+      'INVALID_MESOCYCLE',
+      "Mesocycle goal must be 'hypertrophy', 'strength', 'cut_maintenance', or 'recomp'."
+    );
+  }
+  if (!isNonEmptyString(payload.startDate, 20) || !/^\d{4}-\d{2}-\d{2}$/.test(String(payload.startDate))) {
+    throw new DomainValidationError('INVALID_MESOCYCLE', 'startDate must match YYYY-MM-DD.');
+  }
+  const duration = Number(payload.durationWeeks);
+  if (!Number.isInteger(duration) || !VALID_MESOCYCLE_DURATIONS.has(duration)) {
+    throw new DomainValidationError('INVALID_MESOCYCLE', 'durationWeeks must be 4, 5, 6, or 8.');
+  }
+  if (!VALID_MESOCYCLE_STATUSES.has(String(payload.status))) {
+    throw new DomainValidationError('INVALID_MESOCYCLE', "status must be 'active', 'completed', or 'paused'.");
+  }
+  if (payload.routineId !== undefined && payload.routineId !== null && payload.routineId !== '') {
+    validateSafeIdentifier(payload.routineId, 'routineId');
+  }
+  if (payload.isDeloadWeek !== undefined && typeof payload.isDeloadWeek !== 'boolean') {
+    throw new DomainValidationError('INVALID_MESOCYCLE', 'isDeloadWeek must be a boolean.');
+  }
+  if (payload.notes !== undefined && (typeof payload.notes !== 'string' || payload.notes.length > 1000)) {
+    throw new DomainValidationError('INVALID_MESOCYCLE', 'notes must be <= 1000 characters.');
+  }
+  assertPayloadSizeBudget(payload);
+}
+
 const VALID_ROUTINE_GOALS = new Set(['hipertrofia', 'fuerza', 'recomposicion', 'resistencia']);
 
 export function validateWorkoutRoutinePayload(payload: Record<string, unknown>): void {

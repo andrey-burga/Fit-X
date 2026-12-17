@@ -72,6 +72,8 @@ import {
   WorkoutSetType,
   RoutineDay,
   HybridExerciseRecord,
+  Mesocycle,
+  MesocycleStatus,
 } from '../types/workout';
 import type { PerSetProgressionTarget } from '../services/progressionEngine';
 import {
@@ -166,6 +168,7 @@ import {
   fromCleanGrocery,
   fromCleanMealLog,
   fromCleanMealPlan,
+  fromCleanMesocycle,
   fromCleanNotification,
   fromCleanPreferences,
   fromCleanProfile,
@@ -181,6 +184,7 @@ import {
   toCleanGrocery,
   toCleanMealLog,
   toCleanMealPlan,
+  toCleanMesocycle,
   toCleanMuscleGroup,
   toCleanPreferences,
   toCleanRecipe,
@@ -192,6 +196,7 @@ import type {
   DailyLogRecord,
   GroceryItemRecord,
   MealLogRecord,
+  MesocycleRecord,
   PreferencesPayload,
   UserAccountModel,
 } from '../api/contracts/cleanSlateModels';
@@ -383,6 +388,21 @@ interface AppContextType {
   removeExerciseFromRoutineDay: (routineId: string, dayId: string, configId: string) => Promise<void>;
   reorderExercisesInRoutineDay: (routineId: string, dayId: string, startIndex: number, endIndex: number) => Promise<void>;
   updateRoutineExerciseConfig: (routineId: string, dayId: string, configId: string, updates: Partial<PlannedExerciseConfig>) => Promise<void>;
+
+  // Mesocycles / Training Blocks (v1.5)
+  mesocycles: Mesocycle[];
+  activeMesocycle: Mesocycle | null;
+  isDeloadWeekActive: boolean;
+  toggleDeloadWeek: (enabled?: boolean) => Promise<void>;
+  createMesocycle: (
+    mesocycle: Omit<Mesocycle, 'id' | 'userId' | 'createdAt' | 'updatedAt'>
+  ) => Promise<Mesocycle>;
+  updateMesocycle: (
+    id: string,
+    updates: Partial<Omit<Mesocycle, 'id' | 'userId' | 'createdAt'>>
+  ) => Promise<void>;
+  setMesocycleStatus: (id: string, status: MesocycleStatus) => Promise<void>;
+  deleteMesocycle: (id: string) => Promise<void>;
 
   // Live Workout Execution Engine (Increment 6C)
   activeLiveWorkout: ExecutedWorkout | null;
@@ -1307,6 +1327,54 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return def || workoutRoutines[0];
   }, [workoutRoutines, activeRoutineIdState]);
 
+  const [mesocycles, setMesocycles] = useState<Mesocycle[]>(() => {
+    const isDemo = localStorage.getItem('vigor_is_demo') === 'true';
+    if (isDemo) {
+      const savedUser = localStorage.getItem('vigor_auth_user') || localStorage.getItem('vigor_demo_user');
+      let uid = 'demo_camilo';
+      if (savedUser) {
+        try {
+          const parsed = JSON.parse(savedUser);
+          if (parsed?.id) uid = parsed.id;
+        } catch {}
+      }
+      const saved = localStorage.getItem(`vigor_mesocycles_${uid}`);
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved) as Mesocycle[];
+          if (Array.isArray(parsed)) return parsed;
+        } catch {}
+      }
+    }
+    return [];
+  });
+
+  const activeMesocycle = useMemo<Mesocycle | null>(() => {
+    return mesocycles.find(m => m.status === 'active') || null;
+  }, [mesocycles]);
+
+  const [sessionDeloadFlag, setSessionDeloadFlag] = useState<boolean>(false);
+
+  useEffect(() => {
+    const scopeUid = sessionUid || currentUser?.id || (isDemoMode ? 'demo_camilo' : '');
+    if (!scopeUid) {
+      setSessionDeloadFlag(false);
+      return;
+    }
+    try {
+      setSessionDeloadFlag(localStorage.getItem(`vigor_deload_flag_${scopeUid}`) === 'true');
+    } catch {
+      setSessionDeloadFlag(false);
+    }
+  }, [sessionUid, currentUser?.id, isDemoMode]);
+
+  const isDeloadWeekActive = useMemo<boolean>(() => {
+    if (activeMesocycle) {
+      return Boolean(activeMesocycle.isDeloadWeek);
+    }
+    return sessionDeloadFlag;
+  }, [activeMesocycle, sessionDeloadFlag]);
+
   const activateWorkoutRoutine = async (id: string): Promise<void> => {
     if (!id) return;
     setActiveRoutineIdState(id);
@@ -1812,6 +1880,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setActiveRoutineIdState(resolvedActiveRoutineId);
     setRoutineSyncStatus('synced');
 
+    const mappedMesocycles = (snap.mesocycles || []).map(m => fromCleanMesocycle(m, uid));
+    setMesocycles(mappedMesocycles);
+
     const mappedWorkoutSets = snap.workoutSets.map(s => fromCleanWorkoutSet(s, uid));
     setWorkoutHistory(mappedWorkoutSets);
     const mappedExecuted = snap.executedWorkouts.map(w =>
@@ -1891,6 +1962,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       mealPartition: resolvedMealPart,
       customRoutines: mappedRoutines,
       activeRoutineId: resolvedActiveRoutineId,
+      mesocycles: mappedMesocycles,
       workoutLogs: mergedExecuted,
       workoutHistory: mappedWorkoutSets,
       cardioSessions: mappedCardio,
@@ -1950,6 +2022,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       null;
     setActiveRoutineIdState(defRoutine?.id || snapshot.activeRoutineId || null);
     setRoutineSyncStatus('synced');
+
+    setMesocycles(snapshot.mesocycles || []);
 
     setWorkoutHistory(snapshot.workoutHistory || []);
 
@@ -2682,6 +2756,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setActiveRoutineIdState(savedActive || null);
     setRoutineSyncStatus('synced');
 
+    const savedMesocycles = localStorage.getItem(`vigor_mesocycles_${demoId}`);
+    if (savedMesocycles) {
+      try {
+        const parsed = JSON.parse(savedMesocycles);
+        setMesocycles(Array.isArray(parsed) ? parsed : []);
+      } catch {
+        setMesocycles([]);
+      }
+    } else {
+      setMesocycles([]);
+    }
+
     const savedExecuted = localStorage.getItem(`vigor_executed_workouts_${demoId}`);
     if (savedExecuted) {
       try {
@@ -2799,6 +2885,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       localStorage.removeItem('vigor_auth_user');
       localStorage.removeItem('vigor_demo_user');
       localStorage.removeItem(LIVE_SESSION_STORAGE_KEY);
+      if (sessionUid) {
+        localStorage.removeItem(`vigor_deload_flag_${sessionUid}`);
+      }
+      if (currentUser?.id) {
+        localStorage.removeItem(`vigor_deload_flag_${currentUser.id}`);
+      }
+      setSessionDeloadFlag(false);
       clearPersistedRestTimerState();
       setIsRestCompletedAlert(false);
       persistAndApplyRestState({ ...DEFAULT_REST_TIMER_STATE });
@@ -2810,6 +2903,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setCardioSessions([]);
       setWorkoutHistory([]);
       setWorkoutRoutines([]);
+      setMesocycles([]);
       setExecutedWorkoutsHistory([]);
       setActiveLiveWorkout(null);
       setActiveRoutineIdState(null);
@@ -6102,6 +6196,227 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
+  const createMesocycle = async (
+    mesoInput: Omit<Mesocycle, 'id' | 'userId' | 'createdAt' | 'updatedAt'>
+  ): Promise<Mesocycle> => {
+    const uid = sessionUid || currentUser?.id || 'demo_camilo';
+    const now = new Date().toISOString();
+    const newId = `meso_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const newMeso: Mesocycle = {
+      id: newId,
+      userId: uid,
+      name: mesoInput.name.trim(),
+      routineId: mesoInput.routineId || undefined,
+      goal: mesoInput.goal,
+      startDate: mesoInput.startDate,
+      durationWeeks: mesoInput.durationWeeks,
+      status: mesoInput.status || 'active',
+      notes: mesoInput.notes?.trim() || undefined,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const previousMesocycles = mesocycles;
+    const nextList: Mesocycle[] = [
+      newMeso,
+      ...(newMeso.status === 'active'
+        ? mesocycles.map(m => (m.status === 'active' ? { ...m, status: 'paused' as const, updatedAt: now } : m))
+        : mesocycles),
+    ];
+    setMesocycles(nextList);
+
+    if (isDemoMode || !sessionUid) {
+      localStorage.setItem(`vigor_mesocycles_${uid}`, JSON.stringify(nextList));
+      showToast(`Bloque "${newMeso.name}" creado`, 'success');
+      return newMeso;
+    }
+
+    const cleanRecord = toCleanMesocycle(newMeso);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      await enqueueMutationOffline(sessionUid, {
+        entityType: 'mesocycles',
+        entityId: newMeso.id,
+        method: 'UPSERT',
+        payload: cleanRecord,
+        createdLocally: true,
+      });
+      showToast(`Bloque "${newMeso.name}" guardado sin conexión · Se sincronizará al reconectar`, 'info');
+      return newMeso;
+    }
+
+    try {
+      const saved = await athleteRepo.createMesocycle(sessionUid, cleanRecord);
+      const mapped = fromCleanMesocycle(saved, sessionUid);
+      setMesocycles(prev => prev.map(m => (m.id === newMeso.id ? mapped : m)));
+      showToast(`Bloque "${mapped.name}" guardado en Neon DB`, 'success');
+      return mapped;
+    } catch (err: any) {
+      if (isOfflineOrNetworkFailure(err)) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'mesocycles',
+          entityId: newMeso.id,
+          method: 'UPSERT',
+          payload: cleanRecord,
+          createdLocally: true,
+        });
+        showToast(`Bloque "${newMeso.name}" guardado localmente · Se sincronizará al volver online`, 'info');
+        return newMeso;
+      }
+      setMesocycles(previousMesocycles);
+      showToast(err?.message || 'Error al guardar el mesociclo en Neon DB.', 'warning');
+      throw err;
+    }
+  };
+
+  const updateMesocycle = async (
+    id: string,
+    updates: Partial<Omit<Mesocycle, 'id' | 'userId' | 'createdAt'>>
+  ): Promise<void> => {
+    const uid = sessionUid || currentUser?.id || 'demo_camilo';
+    const existing = mesocycles.find(m => m.id === id);
+    if (!existing) return;
+
+    const now = new Date().toISOString();
+    const updatedTarget: Mesocycle = {
+      ...existing,
+      ...updates,
+      name: (updates.name !== undefined ? updates.name : existing.name).trim(),
+      routineId:
+        updates.routineId !== undefined ? updates.routineId || undefined : existing.routineId,
+      isDeloadWeek:
+        updates.isDeloadWeek !== undefined
+          ? Boolean(updates.isDeloadWeek)
+          : Boolean(existing.isDeloadWeek),
+      notes:
+        updates.notes !== undefined ? updates.notes?.trim() || undefined : existing.notes,
+      updatedAt: now,
+    };
+
+    const previousMesocycles = mesocycles;
+    const nextList: Mesocycle[] = mesocycles.map(m => {
+      if (m.id === id) return updatedTarget;
+      if (updatedTarget.status === 'active' && m.status === 'active') {
+        return { ...m, status: 'paused' as const, updatedAt: now };
+      }
+      return m;
+    });
+    setMesocycles(nextList);
+
+    if (isDemoMode || !sessionUid) {
+      localStorage.setItem(`vigor_mesocycles_${uid}`, JSON.stringify(nextList));
+      showToast(`Bloque "${updatedTarget.name}" actualizado`, 'success');
+      return;
+    }
+
+    const cleanRecord = toCleanMesocycle(updatedTarget);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      await enqueueMutationOffline(sessionUid, {
+        entityType: 'mesocycles',
+        entityId: updatedTarget.id,
+        method: 'UPSERT',
+        payload: cleanRecord,
+      });
+      showToast(`Bloque "${updatedTarget.name}" actualizado localmente · Se sincronizará al volver online`, 'info');
+      return;
+    }
+
+    try {
+      const saved = await athleteRepo.saveMesocycle(sessionUid, cleanRecord);
+      const mapped = fromCleanMesocycle(saved, sessionUid);
+      setMesocycles(prev => prev.map(m => (m.id === id ? mapped : m)));
+      showToast(`Bloque "${mapped.name}" actualizado`, 'success');
+    } catch (err: any) {
+      if (isOfflineOrNetworkFailure(err)) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'mesocycles',
+          entityId: updatedTarget.id,
+          method: 'UPSERT',
+          payload: cleanRecord,
+        });
+        showToast(`Bloque "${updatedTarget.name}" actualizado localmente · Se sincronizará al volver online`, 'info');
+        return;
+      }
+      setMesocycles(previousMesocycles);
+      showToast(err?.message || 'Error al actualizar el mesociclo.', 'warning');
+      throw err;
+    }
+  };
+
+  const setMesocycleStatus = async (id: string, status: MesocycleStatus): Promise<void> => {
+    await updateMesocycle(id, { status });
+  };
+
+  const toggleDeloadWeek = async (enabled?: boolean): Promise<void> => {
+    const next = enabled !== undefined ? Boolean(enabled) : !isDeloadWeekActive;
+    const scopeUid = sessionUid || currentUser?.id || 'demo_camilo';
+
+    if (activeMesocycle) {
+      await updateMesocycle(activeMesocycle.id, { isDeloadWeek: next });
+      showToast(
+        next
+          ? 'Semana de descarga activada (-35% series · RIR 2-3)'
+          : 'Semana de descarga finalizada · Progresión normal reactivada',
+        'info'
+      );
+      return;
+    }
+
+    setSessionDeloadFlag(next);
+    try {
+      localStorage.setItem(`vigor_deload_flag_${scopeUid}`, next ? 'true' : 'false');
+    } catch {}
+    showToast(
+      next
+        ? 'Modo descarga temporal activado (-35% series · RIR 2-3)'
+        : 'Modo descarga finalizado · Progresión normal reactivada',
+      'info'
+    );
+  };
+
+  const deleteMesocycle = async (id: string): Promise<void> => {
+    const uid = sessionUid || currentUser?.id || 'demo_camilo';
+    const target = mesocycles.find(m => m.id === id);
+    const previousMesocycles = mesocycles;
+    const nextList = mesocycles.filter(m => m.id !== id);
+    setMesocycles(nextList);
+
+    if (isDemoMode || !sessionUid) {
+      localStorage.setItem(`vigor_mesocycles_${uid}`, JSON.stringify(nextList));
+      showToast(`Bloque "${target?.name || ''}" eliminado`, 'info');
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      await enqueueMutationOffline(sessionUid, {
+        entityType: 'mesocycles',
+        entityId: id,
+        method: 'DELETE',
+        payload: { id },
+      });
+      showToast(`Bloque eliminado localmente · Se sincronizará al reconectar`, 'info');
+      return;
+    }
+
+    try {
+      await athleteRepo.deleteMesocycle(sessionUid, id);
+      showToast(`Bloque "${target?.name || ''}" eliminado de Neon DB`, 'info');
+    } catch (err: any) {
+      if (isOfflineOrNetworkFailure(err)) {
+        await enqueueMutationOffline(sessionUid, {
+          entityType: 'mesocycles',
+          entityId: id,
+          method: 'DELETE',
+          payload: { id },
+        });
+        showToast(`Bloque eliminado localmente · Se sincronizará al reconectar`, 'info');
+        return;
+      }
+      setMesocycles(previousMesocycles);
+      showToast(err?.message || 'Error al eliminar el mesociclo.', 'warning');
+      throw err;
+    }
+  };
+
   const addExerciseToRoutineDay = async (
     routineId: string,
     dayId: string,
@@ -7390,6 +7705,27 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
           return;
         }
+        case 'mesocycles': {
+          if (op.method === 'DELETE') {
+            await athleteRepo.deleteMesocycle(uid, op.entityId);
+            return;
+          }
+          const mesoPayload = op.payload as MesocycleRecord;
+          if (op.createdLocally) {
+            try {
+              await athleteRepo.createMesocycle(uid, { ...mesoPayload, id: op.entityId });
+            } catch (err) {
+              if (err instanceof CleanSlateRepositoryError && err.statusCode === 409) {
+                await athleteRepo.saveMesocycle(uid, { ...mesoPayload, id: op.entityId });
+                return;
+              }
+              throw err;
+            }
+          } else {
+            await athleteRepo.saveMesocycle(uid, { ...mesoPayload, id: op.entityId });
+          }
+          return;
+        }
         default:
           return;
       }
@@ -7587,6 +7923,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         mealPartition,
         customRoutines: workoutRoutines,
         activeRoutineId: activeRoutineIdState,
+        mesocycles,
         workoutLogs: executedWorkoutsHistory,
         workoutHistory,
         cardioSessions,
@@ -7619,6 +7956,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     mealPartition,
     workoutRoutines,
     activeRoutineIdState,
+    mesocycles,
     executedWorkoutsHistory,
     workoutHistory,
     cardioSessions,
@@ -7839,6 +8177,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         removeExerciseFromRoutineDay,
         reorderExercisesInRoutineDay,
         updateRoutineExerciseConfig,
+
+        mesocycles,
+        activeMesocycle,
+        isDeloadWeekActive,
+        toggleDeloadWeek,
+        createMesocycle,
+        updateMesocycle,
+        setMesocycleStatus,
+        deleteMesocycle,
 
         activeLiveWorkout,
         isLiveSessionPaused,

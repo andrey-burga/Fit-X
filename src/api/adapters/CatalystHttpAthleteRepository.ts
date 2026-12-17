@@ -24,6 +24,7 @@ import {
   type HybridFoodRecord,
   type MealLogRecord,
   type MealPlanRecord,
+  type MesocycleRecord,
   type NotificationRecord,
   type PreferencesPayload,
   type RecipeRecord,
@@ -56,6 +57,7 @@ import {
   validateHybridFoodInput,
   validateMealLogInput,
   validateMealPlanInput,
+  validateMesocycleInput,
   validateNotificationInput,
   validateProfileSelfUpdateInput,
   validateRecipeInput,
@@ -148,6 +150,7 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
       mealPlans: unwrapItemList<MealPlanRecord>(raw.mealPlans),
       groceries: unwrapItemList<GroceryItemRecord>(raw.groceries),
       workoutRoutines: unwrapItemList<WorkoutRoutineRecord>(raw.workoutRoutines),
+      mesocycles: unwrapItemList<MesocycleRecord>(raw.mesocycles),
       executedWorkouts: unwrapItemList<ExecutedWorkoutRecord>(raw.executedWorkouts),
       workoutSets: unwrapItemList<WorkoutSetRecord>(raw.workoutSets),
       cardioSessions: unwrapItemList<CardioSessionRecord>(raw.cardioSessions),
@@ -552,6 +555,78 @@ export class CatalystHttpAthleteRepository implements IAthleteWorkspaceRepositor
     await this.transport.request<{ deleted?: boolean }>({
       method: 'DELETE',
       path: `/api/v1/athlete/routines/${encodeURIComponent(safeId)}`,
+    });
+  }
+
+  async listMesocycles(
+    _actorUid: string,
+    options: { limit?: number; startKey?: string } = {}
+  ): Promise<{ items: MesocycleRecord[]; nextStartKey?: string }> {
+    const res = await this.transport.request<{ items?: unknown[]; mesocycles?: unknown[]; nextStartKey?: string }>({
+      method: 'GET',
+      path: '/api/v1/athlete/mesocycles',
+      query: {
+        limit: Math.min(CATALYST_BUDGET_LIMITS.MAX_QUERY_READ_ITEMS, options.limit ?? 50),
+        startKey: options.startKey,
+      },
+    });
+    const sourceList = Array.isArray(res.data?.items) ? res.data.items : res.data?.mesocycles;
+    return {
+      items: unwrapItemList<MesocycleRecord>(sourceList),
+      nextStartKey: res.data?.nextStartKey,
+    };
+  }
+
+  async createMesocycle(
+    _actorUid: string,
+    mesocycle: Omit<MesocycleRecord, 'id' | 'createdAt' | 'updatedAt'> & {
+      id?: string;
+      createdAt?: string;
+      updatedAt?: string;
+    }
+  ): Promise<MesocycleRecord> {
+    validateMesocycleInput(mesocycle as unknown as Record<string, unknown>);
+    if (mesocycle.id !== undefined) {
+      assertSafeIdentifier(mesocycle.id, 'mesocycle.id');
+    }
+    const res = await this.transport.request<{ item?: unknown; mesocycle?: MesocycleRecord }>({
+      method: 'POST',
+      path: '/api/v1/athlete/mesocycles',
+      body: mesocycle,
+    });
+    const unwrapped = res.data?.mesocycle ?? unwrapSinglePayload<MesocycleRecord>(res.data?.item);
+    if (!unwrapped) {
+      throw new CleanSlateRepositoryError(
+        'INVALID_MESOCYCLE_RESPONSE',
+        'POST /api/v1/athlete/mesocycles no devolvió el mesociclo creado.',
+        502,
+        { origin: 'client_synthetic' }
+      );
+    }
+    return unwrapped;
+  }
+
+  async saveMesocycle(
+    _actorUid: string,
+    mesocycle: MesocycleRecord
+  ): Promise<MesocycleRecord> {
+    validateMesocycleInput(mesocycle as unknown as Record<string, unknown>);
+    const mesocycleId = assertSafeIdentifier(mesocycle.id, 'mesocycleId');
+    const res = await this.transport.request<{ item?: unknown; mesocycle?: MesocycleRecord }>({
+      method: 'PUT',
+      path: `/api/v1/athlete/mesocycles/${encodeURIComponent(mesocycleId)}`,
+      body: mesocycle,
+    });
+    const unwrapped =
+      res.data?.mesocycle ?? unwrapSinglePayload<MesocycleRecord>(res.data?.item) ?? mesocycle;
+    return unwrapped;
+  }
+
+  async deleteMesocycle(_actorUid: string, mesocycleId: string): Promise<void> {
+    const safeId = assertSafeIdentifier(mesocycleId, 'mesocycleId');
+    await this.transport.request<{ deleted?: boolean }>({
+      method: 'DELETE',
+      path: `/api/v1/athlete/mesocycles/${encodeURIComponent(safeId)}`,
     });
   }
 

@@ -1362,6 +1362,67 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
     },
   },
   {
+    ...specById('athlete.mesocycles.list'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const limit = queryIntParam(ctx.req.query, 'limit', 1, 100);
+      const startKey = queryStringParam(ctx.req.query, 'startKey');
+      const page = await ctx.athleteService.listMesocycles(actor, { limit, startKey });
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: {
+          success: true,
+          items: page.items,
+          mesocycles: page.items.map(i => i.payload),
+          nextStartKey: page.nextStartKey,
+        },
+      };
+    },
+  },
+  {
+    ...specById('athlete.mesocycles.create'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const item = await ctx.athleteService.createMesocycle(actor, body);
+      return {
+        status: 201,
+        headers: ctx.corsHeaders,
+        body: { success: true, mesocycle: item.payload, item },
+      };
+    },
+  },
+  {
+    ...specById('athlete.mesocycles.put'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const mesocycleId = ctx.params.mesocycleId;
+      if (body.id !== undefined && String(body.id).trim() !== mesocycleId) {
+        throw new DomainValidationError(
+          'RESOURCE_ID_MISMATCH',
+          'body.id does not match :mesocycleId path parameter.',
+          400
+        );
+      }
+      const item = await ctx.athleteService.saveMesocycle(actor, mesocycleId, body);
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: { success: true, mesocycle: item.payload, item },
+      };
+    },
+  },
+  {
+    ...specById('athlete.mesocycles.delete'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const res = await ctx.athleteService.deleteMesocycle(actor, ctx.params.mesocycleId);
+      return { status: 200, headers: ctx.corsHeaders, body: { success: true, ...res } };
+    },
+  },
+  {
     ...specById('athlete.recipes.list'),
     handler: async ctx => {
       const actor = await authenticateForSpec(ctx);

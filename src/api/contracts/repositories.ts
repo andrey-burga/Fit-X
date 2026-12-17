@@ -26,6 +26,7 @@ import type {
   HybridFoodRecord,
   MealLogRecord,
   MealPlanRecord,
+  MesocycleRecord,
   MuscleGroup,
   NotificationRecord,
   PreferencesPayload,
@@ -115,6 +116,7 @@ export interface CleanSlateWorkspaceSnapshot {
   mealPlans: MealPlanRecord[];
   groceries: GroceryItemRecord[];
   workoutRoutines: WorkoutRoutineRecord[];
+  mesocycles?: MesocycleRecord[];
   executedWorkouts: ExecutedWorkoutRecord[];
   workoutSets: WorkoutSetRecord[];
   cardioSessions: CardioSessionRecord[];
@@ -205,6 +207,14 @@ export interface IAthleteWorkspaceRepository {
     routineId: string
   ): Promise<{ routine: WorkoutRoutineRecord; routines: WorkoutRoutineRecord[] }>;
   setDefaultRoutine(actorUid: string, routineId: string): Promise<WorkoutRoutineRecord[]>;
+
+  listMesocycles(actorUid: string, options?: { limit?: number; startKey?: string }): Promise<{ items: MesocycleRecord[]; nextStartKey?: string }>;
+  createMesocycle(
+    actorUid: string,
+    mesocycle: Omit<MesocycleRecord, 'id' | 'createdAt' | 'updatedAt'> & { id?: string; createdAt?: string; updatedAt?: string }
+  ): Promise<MesocycleRecord>;
+  saveMesocycle(actorUid: string, mesocycle: MesocycleRecord): Promise<MesocycleRecord>;
+  deleteMesocycle(actorUid: string, mesocycleId: string): Promise<void>;
 
   listExecutedWorkouts(
     actorUid: string,

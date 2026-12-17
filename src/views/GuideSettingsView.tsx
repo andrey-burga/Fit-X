@@ -7,6 +7,11 @@ import {
   computeAdjustedMacroTargets,
   normalizeDayTypeMacroAdjustments,
 } from '../types/nutrition';
+import {
+  exportFullBackupJson,
+  exportNutritionAndBiometricsCsv,
+  exportWorkoutsCsv,
+} from '../services/dataExportService';
 
 type ProtocolGoal = 'definicion' | 'mantenimiento' | 'volumen';
 type BiologicalSex = 'male' | 'female';
@@ -150,6 +155,17 @@ export const GuideSettingsView: React.FC = () => {
     updateAthleteProfile,
     navigate,
     isDemoMode,
+    biometricLogs,
+    workoutRoutines,
+    mesocycles,
+    executedWorkoutsHistory,
+    workoutHistory,
+    cardioSessions,
+    mealLogs,
+    dailyLogsByDate,
+    recipes,
+    mealPlans,
+    groceries,
   } = useApp();
 
   // Authoritative biometrics & PAL read directly from Perfil del Atleta
@@ -1170,6 +1186,137 @@ export const GuideSettingsView: React.FC = () => {
           })}
         </div>
       </section>
+
+      {/* BLOQUE 4 — RESPALDO Y EXPORTACIÓN OFFLINE (SOLO ESCRITORIO >= md) */}
+      <section className="hidden md:flex bg-surface-container-lowest rounded-2xl border border-surface-container p-5 sm:p-space-lg flex-col gap-4">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <h2 className="font-headline-sm text-lg font-bold text-on-surface">
+              Respaldo y Exportación
+            </h2>
+            <p className="text-xs text-on-surface-variant">
+              Genera archivos locales sin conexión en formato CSV (compatible con Excel) o una copia completa de tu cuenta en JSON.
+            </p>
+          </div>
+          <span className="text-xs font-medium text-on-surface-variant tabular-nums shrink-0">
+            100% local · Sin consumo de IA
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              const res = exportWorkoutsCsv(executedWorkoutsHistory);
+              showToast(
+                res.rowCount > 0
+                  ? `Exportado ${res.filename} (${res.rowCount} series efectivas).`
+                  : `Descargado ${res.filename} (sin series completadas aún).`,
+                res.rowCount > 0 ? 'success' : 'info'
+              );
+            }}
+            className="min-h-[56px] px-4 py-3 rounded-xl border border-outline-variant bg-surface-container-low/40 hover:bg-surface-container-low text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="material-symbols-outlined text-xl text-primary shrink-0">
+                fitness_center
+              </span>
+              <div className="min-w-0">
+                <span className="text-sm font-semibold text-on-surface block truncate">
+                  Exportar Entrenamientos (CSV)
+                </span>
+                <span className="text-xs text-on-surface-variant tabular-nums block truncate">
+                  {executedWorkoutsHistory.filter(w => w.status === 'completed').length} sesiones · por serie efectiva
+                </span>
+              </div>
+            </div>
+            <span className="material-symbols-outlined text-lg text-on-surface-variant shrink-0">
+              download
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const res = exportNutritionAndBiometricsCsv({
+                mealLogs,
+                dailyLogsByDate,
+                biometricLogs,
+                cardioSessions,
+              });
+              showToast(
+                res.rowCount > 0
+                  ? `Exportado ${res.filename} (${res.rowCount} días registrados).`
+                  : `Descargado ${res.filename} (sin registros diarios aún).`,
+                res.rowCount > 0 ? 'success' : 'info'
+              );
+            }}
+            className="min-h-[56px] px-4 py-3 rounded-xl border border-outline-variant bg-surface-container-low/40 hover:bg-surface-container-low text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="material-symbols-outlined text-xl text-primary shrink-0">
+                monitoring
+              </span>
+              <div className="min-w-0">
+                <span className="text-sm font-semibold text-on-surface block truncate">
+                  Exportar Nutrición y Biometría (CSV)
+                </span>
+                <span className="text-xs text-on-surface-variant tabular-nums block truncate">
+                  {mealLogs.length} comidas · {biometricLogs.length} pesajes · {cardioSessions.length} cardio
+                </span>
+              </div>
+            </div>
+            <span className="material-symbols-outlined text-lg text-on-surface-variant shrink-0">
+              download
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const res = exportFullBackupJson({
+                currentUser,
+                biometrics,
+                athletePreferences,
+                biometricLogs,
+                workoutRoutines,
+                mesocycles,
+                executedWorkoutsHistory,
+                workoutHistory,
+                cardioSessions,
+                mealLogs,
+                dailyLogsByDate,
+                recipes,
+                mealPlans,
+                groceries,
+              });
+              showToast(`Respaldo completo descargado: ${res.filename}`, 'success');
+            }}
+            className="min-h-[56px] px-4 py-3 rounded-xl border border-primary/40 bg-primary/5 hover:bg-primary/10 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="material-symbols-outlined text-xl text-primary shrink-0">
+                inventory_2
+              </span>
+              <div className="min-w-0">
+                <span className="text-sm font-semibold text-on-surface block truncate">
+                  Respaldo Completo (JSON)
+                </span>
+                <span className="text-xs text-on-surface-variant tabular-nums block truncate">
+                  Rutinas, bloques, historial y nutrición
+                </span>
+              </div>
+            </div>
+            <span className="material-symbols-outlined text-lg text-primary shrink-0">
+              download
+            </span>
+          </button>
+        </div>
+      </section>
+
+      <p className="md:hidden text-center text-xs text-on-surface-variant py-1">
+        La exportación CSV y el respaldo completo JSON están disponibles desde la versión Web.
+      </p>
     </div>
   );
 };

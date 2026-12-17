@@ -34,6 +34,7 @@ import {
   MACRO_REGION_ORDER,
   MUSCLE_SUBGROUP_LABELS,
   MUSCLE_SUBGROUP_ORDER,
+  Mesocycle,
   MuscleFilterCategory,
   MuscleGroup,
   MuscleMacroRegion,
@@ -42,6 +43,14 @@ import {
   matchesMuscleFilter,
   normalizeMuscleSubgroup,
 } from '../types/workout';
+import { MesocycleModal } from '../components/modals/MesocycleModal';
+import {
+  MESOCYCLE_GOAL_LABELS,
+  MESOCYCLE_STATUS_LABELS,
+  computeMesocycleProgress,
+  evaluateDeloadNeed,
+  type SubgroupVolumeStatus,
+} from '../services/mesocycleService';
 import { getTodayLocalDateString } from '../services/dateUtils';
 import { athleteRepo, type AiWeeklyCoachResult } from '../services/catalystClient';
 
@@ -69,6 +78,16 @@ export const TrainingProgressView: React.FC = () => {
     cardioSessions,
     mealLogs,
     dailyLogsByDate,
+    workoutRoutines,
+    activeRoutineId,
+    athletePreferences,
+    mesocycles,
+    activeMesocycle,
+    isDeloadWeekActive,
+    toggleDeloadWeek,
+    createMesocycle,
+    updateMesocycle,
+    deleteMesocycle,
   } = useApp();
   const { isOffline } = useNetworkStatus();
 
@@ -107,6 +126,70 @@ export const TrainingProgressView: React.FC = () => {
   const [aiCoachResult, setAiCoachResult] = useState<AiWeeklyCoachResult | null>(null);
   const [isAnalyzingAiCoach, setIsAnalyzingAiCoach] = useState(false);
   const [aiCoachError, setAiCoachError] = useState<string | null>(null);
+
+  // Mesocycle / Block volume analytics state (v1.5)
+  const [selectedMesocycleId, setSelectedMesocycleId] = useState<string>('auto');
+  const [mesocycleMacroFilter, setMesocycleMacroFilter] = useState<MuscleMacroRegion | 'all'>('all');
+  const [selectedMesoWeekIdx, setSelectedMesoWeekIdx] = useState<number | null>(null);
+  const [mesocycleModalState, setMesocycleModalState] = useState<{
+    isOpen: boolean;
+    mode: 'create' | 'edit';
+    mesocycle: Mesocycle | null;
+  }>({ isOpen: false, mode: 'create', mesocycle: null });
+
+  const inspectedMesocycle = useMemo<Mesocycle | null>(() => {
+    if (mesocycles.length === 0) return null;
+    if (selectedMesocycleId !== 'auto') {
+      const found = mesocycles.find(m => m.id === selectedMesocycleId);
+      if (found) return found;
+    }
+    return activeMesocycle || mesocycles[0] || null;
+  }, [mesocycles, activeMesocycle, selectedMesocycleId]);
+
+  const mesocycleProgress = useMemo(() => {
+    if (!inspectedMesocycle) return null;
+    const linkedRoutine = inspectedMesocycle.routineId
+      ? workoutRoutines.find(r => r.id === inspectedMesocycle.routineId) || null
+      : null;
+    return computeMesocycleProgress(inspectedMesocycle, executedWorkoutsHistory, {
+      linkedRoutine,
+      preferences: athletePreferences,
+      referenceDate: todayAnchor,
+    });
+  }, [inspectedMesocycle, workoutRoutines, executedWorkoutsHistory, athletePreferences, todayAnchor]);
+
+  const filteredMesocycleSubgroups = useMemo(() => {
+    if (!mesocycleProgress) return [];
+    if (mesocycleMacroFilter === 'all') return mesocycleProgress.subgroupRows;
+    return mesocycleProgress.subgroupRows.filter(row => row.macroRegion === mesocycleMacroFilter);
+  }, [mesocycleProgress, mesocycleMacroFilter]);
+
+  const maxMesoWeekTonnage = useMemo(() => {
+    if (!mesocycleProgress) return 1;
+    return Math.max(1, ...mesocycleProgress.weeklyBuckets.map(b => b.effectiveTonnageKg));
+  }, [mesocycleProgress]);
+
+  const activeMesoWeekBucket = useMemo(() => {
+    if (!mesocycleProgress || selectedMesoWeekIdx === null) return null;
+    return mesocycleProgress.weeklyBuckets[selectedMesoWeekIdx] || null;
+  }, [mesocycleProgress, selectedMesoWeekIdx]);
+
+  const [isTogglingDeload, setIsTogglingDeload] = useState(false);
+
+  const blockDeloadEvaluation = useMemo(
+    () => evaluateDeloadNeed(executedWorkoutsHistory, inspectedMesocycle, todayAnchor),
+    [executedWorkoutsHistory, inspectedMesocycle, todayAnchor]
+  );
+
+  const handleToggleBlockDeload = async () => {
+    if (isTogglingDeload) return;
+    setIsTogglingDeload(true);
+    try {
+      await toggleDeloadWeek(!isDeloadWeekActive);
+    } finally {
+      setIsTogglingDeload(false);
+    }
+  };
 
   useEffect(() => {
     if (isDemoMode || !currentUser?.id) return;
@@ -604,6 +687,422 @@ export const TrainingProgressView: React.FC = () => {
               </div>
             </div>
           </div>
+        )}
+      </section>
+
+      {/* ============================================================ */}
+      {/* BLOQUE / MESOCICLO ACTIVO (Volumen Semanal por Bloques v1.5) */}
+      {/* ============================================================ */}
+      <section className="p-3.5 sm:p-5 rounded-xl bg-surface-container-low border border-surface-container flex flex-col gap-3.5 sm:gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-surface-container pb-3">
+          <div className="min-w-0">
+            <h2 className="font-headline-sm text-base font-bold text-on-surface">
+              Bloque / Mesociclo Activo
+            </h2>
+            {inspectedMesocycle && mesocycleProgress ? (
+              <p className="text-xs text-on-surface-variant mt-0.5 tabular-nums truncate">
+                {inspectedMesocycle.name} · {MESOCYCLE_STATUS_LABELS[inspectedMesocycle.status]} ·{' '}
+                {MESOCYCLE_GOAL_LABELS[inspectedMesocycle.goal]} · {mesocycleProgress.startDate} → {mesocycleProgress.endDate}
+              </p>
+            ) : (
+              <p className="hidden sm:block text-xs text-on-surface-variant mt-0.5">
+                Evolución semanal de series efectivas por bloque (S1–Sn) sobre los 15 subgrupos musculares
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {mesocycles.length > 1 && (
+              <select
+                value={inspectedMesocycle?.id || 'auto'}
+                onChange={e => {
+                  setSelectedMesocycleId(e.target.value);
+                  setSelectedMesoWeekIdx(null);
+                }}
+                aria-label="Seleccionar mesociclo"
+                className="h-11 sm:h-9 px-2.5 rounded-lg bg-surface-container-lowest border border-surface-container text-xs font-medium text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer"
+              >
+                {mesocycles.map(m => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({MESOCYCLE_STATUS_LABELS[m.status]})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {inspectedMesocycle && (
+              <button
+                type="button"
+                onClick={() =>
+                  setMesocycleModalState({
+                    isOpen: true,
+                    mode: 'edit',
+                    mesocycle: inspectedMesocycle,
+                  })
+                }
+                className="min-h-11 sm:min-h-[36px] px-3 py-1.5 rounded-lg bg-surface-container-lowest border border-surface-container hover:bg-surface-container text-on-surface text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[16px]">tune</span>
+                <span>Editar bloque</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() =>
+                setMesocycleModalState({ isOpen: true, mode: 'create', mesocycle: null })
+              }
+              className="min-h-11 sm:min-h-[36px] px-3.5 py-1.5 rounded-lg bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px]">add</span>
+              <span>Nuevo bloque</span>
+            </button>
+          </div>
+        </div>
+
+        {!inspectedMesocycle || !mesocycleProgress ? (
+          <div className="py-8 px-4 rounded-xl border border-dashed border-outline-variant/50 bg-surface-container-lowest flex flex-col items-center justify-center text-center gap-2.5">
+            <span className="material-symbols-outlined text-3xl text-on-surface-variant/60">
+              event_repeat
+            </span>
+            <p className="text-sm font-semibold text-on-surface">
+              Sin mesociclo configurado todavía
+            </p>
+            <p className="text-xs text-on-surface-variant max-w-md">
+              Crea un bloque de 4, 5, 6 u 8 semanas para seguir tu adherencia y detectar subgrupos en rezago o exceso semana a semana.
+            </p>
+            <button
+              type="button"
+              onClick={() =>
+                setMesocycleModalState({ isOpen: true, mode: 'create', mesocycle: null })
+              }
+              className="min-h-[40px] mt-1 px-4 py-2 rounded-lg bg-primary text-on-primary text-xs font-semibold cursor-pointer"
+            >
+              Iniciar primer mesociclo
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* Block KPIs */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 text-xs">
+              <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
+                <span className="text-on-surface-variant block">Progreso del bloque</span>
+                <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
+                  Semana {mesocycleProgress.currentWeek} de {inspectedMesocycle.durationWeeks}
+                </span>
+                <span className="text-[11px] text-on-surface-variant tabular-nums">
+                  {mesocycleProgress.isBeforeStart
+                    ? 'Aún no inicia'
+                    : `${mesocycleProgress.daysRemaining}d restantes · ${mesocycleProgress.timeProgressPct}%`}
+                </span>
+              </div>
+
+              <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
+                <span className="text-on-surface-variant block">Sesiones completadas</span>
+                <span className="text-lg font-bold text-primary tabular-nums mt-0.5 block">
+                  {mesocycleProgress.totalCompletedSessions} / {mesocycleProgress.totalExpectedSessions}
+                </span>
+                <span className="text-[11px] text-on-surface-variant tabular-nums">
+                  {mesocycleProgress.adherencePct}% adherencia acumulada
+                </span>
+              </div>
+
+              <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
+                <span className="text-on-surface-variant block">Series efectivas</span>
+                <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
+                  {mesocycleProgress.totalEffectiveSets}
+                </span>
+                <span className="text-[11px] text-on-surface-variant tabular-nums">
+                  {mesocycleProgress.optimalCount} subgrupos en rango
+                </span>
+              </div>
+
+              <div className="p-3 rounded-lg bg-surface-container-lowest border-0 sm:border sm:border-surface-container">
+                <span className="text-on-surface-variant block">Tonelaje del bloque</span>
+                <span className="text-lg font-bold text-on-surface tabular-nums mt-0.5 block">
+                  {mesocycleProgress.totalTonnageKg.toLocaleString('es-ES')} kg
+                </span>
+                <span className="text-[11px] text-on-surface-variant tabular-nums">
+                  {mesocycleProgress.laggingCount} rezago · {mesocycleProgress.excessCount} exceso
+                </span>
+              </div>
+            </div>
+
+            {/* Active Block Fatigue / Deload Status Strip */}
+            <div
+              className={`px-3.5 py-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
+                isDeloadWeekActive
+                  ? 'bg-primary/8 border-primary/30 text-on-surface'
+                  : blockDeloadEvaluation.shouldDeload
+                    ? 'bg-amber-500/8 border-amber-500/30 text-on-surface'
+                    : 'bg-surface-container-lowest border-surface-container text-on-surface-variant'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className={`material-symbols-outlined text-[16px] shrink-0 ${
+                    isDeloadWeekActive
+                      ? 'text-primary'
+                      : blockDeloadEvaluation.shouldDeload
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  {isDeloadWeekActive
+                    ? 'bedtime'
+                    : blockDeloadEvaluation.shouldDeload
+                      ? 'warning'
+                      : 'verified'}
+                </span>
+                <span className="truncate font-medium">
+                  {isDeloadWeekActive
+                    ? 'Descarga activa esta semana (-35% series · RIR 2-3).'
+                    : blockDeloadEvaluation.shouldDeload
+                      ? `Fatiga del bloque (${
+                          blockDeloadEvaluation.confidence === 'high' ? 'alta' : 'media'
+                        }): ${blockDeloadEvaluation.reasonSummary}`
+                      : `Fatiga del bloque: ${blockDeloadEvaluation.reasonSummary}`}
+                </span>
+              </div>
+              {(blockDeloadEvaluation.shouldDeload || isDeloadWeekActive) && (
+                <button
+                  type="button"
+                  disabled={isTogglingDeload}
+                  onClick={handleToggleBlockDeload}
+                  className={`shrink-0 self-start sm:self-auto min-h-[34px] px-3 rounded-lg font-semibold cursor-pointer disabled:opacity-50 ${
+                    isDeloadWeekActive
+                      ? 'bg-surface-container-lowest border border-outline-variant text-on-surface hover:bg-surface-container'
+                      : 'bg-primary hover:bg-primary-container text-on-primary'
+                  }`}
+                >
+                  {isDeloadWeekActive ? 'Finalizar descarga' : 'Activar descarga esta semana'}
+                </button>
+              )}
+            </div>
+
+            {/* Weekly Tonnage & Sessions Progression Strip (S1..Sn) */}
+            <div className="p-3.5 sm:p-4 rounded-xl bg-surface-container-lowest border-0 sm:border sm:border-surface-container flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-on-surface">
+                    Evolución Semanal del Bloque (S1–S{inspectedMesocycle.durationWeeks})
+                  </h3>
+                  <p className="text-[11px] text-on-surface-variant">
+                    Sesiones válidas y tonelaje acumulado por semana
+                  </p>
+                </div>
+                <span className="text-[11px] font-mono text-on-surface-variant tabular-nums">
+                  Prom. {mesocycleProgress.elapsedWeeksForAverage} sem.
+                </span>
+              </div>
+
+              <div className="h-32 flex items-end justify-between gap-2 pt-2">
+                {mesocycleProgress.weeklyBuckets.map((b, idx) => {
+                  const pct =
+                    b.effectiveTonnageKg > 0
+                      ? Math.max(12, Math.round((b.effectiveTonnageKg / maxMesoWeekTonnage) * 100))
+                      : b.effectiveSets > 0
+                        ? 18
+                        : 6;
+                  const isSel = selectedMesoWeekIdx === idx;
+                  const isCurrent = b.weekIndex === mesocycleProgress.currentWeek;
+                  return (
+                    <button
+                      key={b.label}
+                      type="button"
+                      onClick={() => setSelectedMesoWeekIdx(idx)}
+                      title={`${b.label} (${b.weekStart}–${b.weekEnd}): ${b.completedSessions} ses. · ${b.effectiveSets} series · ${b.effectiveTonnageKg.toLocaleString('es-ES')} kg`}
+                      className="flex-1 h-full flex flex-col items-center justify-end gap-1 group cursor-pointer"
+                    >
+                      <span className="text-[10px] font-mono text-on-surface-variant tabular-nums">
+                        {b.effectiveSets > 0 ? `${b.effectiveSets}s` : '—'}
+                      </span>
+                      <div
+                        className={`w-full max-w-[38px] rounded-t transition-colors ${
+                          b.effectiveSets <= 0
+                            ? 'bg-surface-container'
+                            : isSel
+                              ? 'bg-primary ring-2 ring-primary/40'
+                              : isCurrent
+                                ? 'bg-primary'
+                                : 'bg-primary/70 group-hover:bg-primary'
+                        }`}
+                        style={{ height: `${pct}%` }}
+                      />
+                      <span
+                        className={`text-[10px] font-mono tabular-nums ${
+                          isCurrent ? 'text-primary font-bold' : 'text-on-surface-variant'
+                        }`}
+                      >
+                        {b.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-2 border-t border-surface-container tabular-nums">
+                {activeMesoWeekBucket ? (
+                  <>
+                    <span className="font-semibold text-on-surface">
+                      {activeMesoWeekBucket.label} ({activeMesoWeekBucket.weekStart} → {activeMesoWeekBucket.weekEnd})
+                    </span>
+                    <span className="font-mono text-primary font-semibold">
+                      {activeMesoWeekBucket.completedSessions}/{activeMesoWeekBucket.expectedSessions} ses. ·{' '}
+                      {activeMesoWeekBucket.effectiveSets} series ·{' '}
+                      {activeMesoWeekBucket.effectiveTonnageKg.toLocaleString('es-ES')} kg
+                      {activeMesoWeekBucket.averageRir !== null
+                        ? ` · RIR ${activeMesoWeekBucket.averageRir}`
+                        : ''}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-on-surface-variant">
+                    Pulsa cualquier semana para inspeccionar sesiones, series y RIR medio
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Macro-region Filter + 15-Subgroup Weekly Volume Matrix */}
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div
+                  role="tablist"
+                  aria-label="Filtrar subgrupos por región muscular"
+                  className="flex flex-nowrap overflow-x-auto no-scrollbar items-center gap-1 p-1 bg-surface-container rounded-lg max-w-full"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mesocycleMacroFilter === 'all'}
+                    onClick={() => setMesocycleMacroFilter('all')}
+                    className={`shrink-0 whitespace-nowrap min-h-[38px] sm:min-h-[32px] px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                      mesocycleMacroFilter === 'all'
+                        ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+                        : 'text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    Todos (15)
+                  </button>
+                  {MACRO_REGION_ORDER.map(region => {
+                    const meta = MACRO_REGION_META[region];
+                    const selected = mesocycleMacroFilter === region;
+                    return (
+                      <button
+                        key={region}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        onClick={() => setMesocycleMacroFilter(region)}
+                        className={`shrink-0 whitespace-nowrap min-h-[38px] sm:min-h-[32px] px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                          selected
+                            ? 'bg-surface-container-lowest text-on-surface shadow-xs'
+                            : 'text-on-surface-variant hover:text-on-surface'
+                        }`}
+                      >
+                        {meta.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <span className="text-[11px] text-on-surface-variant tabular-nums shrink-0">
+                  {mesocycleProgress.optimalCount} óptimos · {mesocycleProgress.laggingCount} rezago ·{' '}
+                  {mesocycleProgress.excessCount} exceso
+                </span>
+              </div>
+
+              <div className="overflow-x-auto bg-surface-container-lowest rounded-xl border border-surface-container">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-surface-container/40 text-on-surface-variant font-semibold border-b border-surface-container">
+                      <th className="py-2.5 px-3 sm:px-4 whitespace-nowrap">Subgrupo muscular</th>
+                      {mesocycleProgress.weeklyBuckets.map(b => (
+                        <th key={b.label} className="py-2.5 px-2 text-center font-mono whitespace-nowrap">
+                          {b.label}
+                        </th>
+                      ))}
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Prom/sem</th>
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Meta ref.</th>
+                      <th className="py-2.5 px-3 sm:px-4 text-right whitespace-nowrap">Balance</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-surface-container tabular-nums">
+                    {filteredMesocycleSubgroups.map(row => {
+                      const statusConfig: Record<
+                        SubgroupVolumeStatus,
+                        { icon: string; label: string; textClass: string }
+                      > = {
+                        optimal: {
+                          icon: 'check_circle',
+                          label: 'Óptimo',
+                          textClass: 'text-emerald-700 dark:text-emerald-400',
+                        },
+                        lag: {
+                          icon: 'trending_down',
+                          label: 'Rezago',
+                          textClass: 'text-amber-700 dark:text-amber-400',
+                        },
+                        excess: {
+                          icon: 'trending_up',
+                          label: 'Exceso',
+                          textClass: 'text-error',
+                        },
+                        unstarted: {
+                          icon: 'schedule',
+                          label: 'Pendiente',
+                          textClass: 'text-on-surface-variant',
+                        },
+                      };
+                      const st = statusConfig[row.status];
+
+                      return (
+                        <tr key={row.subgroup} className="hover:bg-surface-container/30">
+                          <td className="py-2.5 px-3 sm:px-4 whitespace-nowrap">
+                            <span className="font-semibold text-on-surface block">
+                              {row.label}
+                            </span>
+                            <span className="text-[10px] text-on-surface-variant">
+                              {row.macroRegionLabel}
+                            </span>
+                          </td>
+                          {row.weeklySets.map((setsCount, idx) => (
+                            <td
+                              key={idx}
+                              className={`py-2.5 px-2 text-center font-mono ${
+                                setsCount > 0
+                                  ? 'font-semibold text-on-surface'
+                                  : 'text-on-surface-variant/45'
+                              }`}
+                            >
+                              {setsCount}
+                            </td>
+                          ))}
+                          <td className="py-2.5 px-3 text-right font-mono font-bold text-primary whitespace-nowrap">
+                            {row.avgWeeklySets.toFixed(1)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono text-on-surface-variant whitespace-nowrap">
+                            {row.targetMinWeeklySets}–{row.targetMaxWeeklySets}
+                          </td>
+                          <td className="py-2.5 px-3 sm:px-4 text-right whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center justify-end gap-1 font-medium ${st.textClass}`}
+                            >
+                              <span className="material-symbols-outlined text-[14px]">
+                                {st.icon}
+                              </span>
+                              <span>{st.label}</span>
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
         )}
       </section>
 
@@ -1911,6 +2410,18 @@ export const TrainingProgressView: React.FC = () => {
         userName={currentUser?.name || 'Atleta VigorCore'}
         initialPeriod={selectedPeriod}
         onShowToast={showToast}
+      />
+
+      <MesocycleModal
+        isOpen={mesocycleModalState.isOpen}
+        onClose={() => setMesocycleModalState({ isOpen: false, mode: 'create', mesocycle: null })}
+        mode={mesocycleModalState.mode}
+        initialMesocycle={mesocycleModalState.mesocycle}
+        routines={workoutRoutines}
+        activeRoutineId={activeRoutineId}
+        onCreateMesocycle={createMesocycle}
+        onUpdateMesocycle={updateMesocycle}
+        onDeleteMesocycle={deleteMesocycle}
       />
     </div>
   );

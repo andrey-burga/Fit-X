@@ -46,7 +46,8 @@ export type UserDataEntityType =
   | 'DAILY_LOG'
   | 'biometric_log'
   | 'CUSTOM_FOOD'
-  | 'CUSTOM_EXERCISE';
+  | 'CUSTOM_EXERCISE'
+  | 'mesocycle';
 
 export const CATALYST_BUDGET_LIMITS = {
   MAX_ITEM_BYTES: 400 * 1024,
@@ -447,6 +448,24 @@ export interface WorkoutRoutineRecord {
   };
   days: RoutineDay[];
   createdAt?: string;
+  updatedAt: string;
+}
+
+export type MesocycleGoal = 'hypertrophy' | 'strength' | 'cut_maintenance' | 'recomp';
+export type MesocycleBlockDurationWeeks = 4 | 5 | 6 | 8;
+export type MesocycleStatus = 'active' | 'completed' | 'paused';
+
+export interface MesocycleRecord {
+  id: string;
+  name: string;
+  routineId?: string;
+  goal: MesocycleGoal;
+  startDate: string;
+  durationWeeks: MesocycleBlockDurationWeeks;
+  status: MesocycleStatus;
+  isDeloadWeek?: boolean;
+  notes?: string;
+  createdAt: string;
   updatedAt: string;
 }
 

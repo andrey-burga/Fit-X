@@ -184,3 +184,23 @@ export interface ExecutedWorkout {
   accumulatedPausedMs?: number;
   pausedAt?: number | null;
 }
+
+export type MesocycleGoal = 'hypertrophy' | 'strength' | 'cut_maintenance' | 'recomp';
+export type MesocycleBlockDurationWeeks = 4 | 5 | 6 | 8;
+export type MesocycleStatus = 'active' | 'completed' | 'paused';
+
+export interface Mesocycle {
+  id: string;
+  userId?: string;
+  name: string;
+  routineId?: string;
+  goal: MesocycleGoal;
+  startDate: string; // YYYY-MM-DD
+  durationWeeks: MesocycleBlockDurationWeeks;
+  status: MesocycleStatus;
+  isDeloadWeek?: boolean;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+

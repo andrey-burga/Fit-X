@@ -27,6 +27,7 @@ export type SyncEntityType =
   | 'userProfile'
   | 'preferences'
   | 'workoutRoutines'
+  | 'mesocycles'
   | 'recipes'
   | 'mealPlans'
   | 'personalFoods'

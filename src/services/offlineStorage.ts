@@ -28,7 +28,7 @@ import {
   WorkoutSessionRecord,
 } from '../types';
 import { FoodItem, Recipe, WeeklyMealPlan } from '../types/nutrition';
-import { ExecutedWorkout, HybridExerciseRecord, WorkoutRoutine } from '../types/workout';
+import { ExecutedWorkout, HybridExerciseRecord, Mesocycle, WorkoutRoutine } from '../types/workout';
 
 const IDB_NAME = 'vigorcore_offline_db';
 const IDB_VERSION = 1;
@@ -52,6 +52,7 @@ export interface OfflineUserSnapshot {
   mealPartition: MealMomentPartition;
   customRoutines: WorkoutRoutine[];
   activeRoutineId: string | null;
+  mesocycles?: Mesocycle[];
   workoutLogs: ExecutedWorkout[];
   workoutHistory: WorkoutSessionRecord[];
   cardioSessions: CardioSession[];

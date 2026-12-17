@@ -28,6 +28,13 @@ import {
 } from '../services/progressionEngine';
 import { useWakeLock } from '../hooks/useWakeLock';
 import { triggerHaptic } from '../utils/haptics';
+import {
+  PlateCalculatorModal,
+  type BarbellWeightOption,
+} from '../components/modals/PlateCalculatorModal';
+import { ShareWorkoutModal } from '../components/modals/ShareWorkoutModal';
+import { computeMesocycleProgress } from '../services/mesocycleService';
+import { getTodayLocalDateString } from '../services/dateUtils';
 
 interface ExerciseDraftState {
   setId: string;
@@ -66,6 +73,7 @@ export const WorkoutLogView: React.FC = () => {
     startQuickLiveWorkout,
     startLiveWorkout,
     activeRoutine,
+    isDeloadWeekActive,
     restTimerSeconds,
     restTargetSeconds,
     adjustRestTimer,
@@ -80,6 +88,11 @@ export const WorkoutLogView: React.FC = () => {
     pendingOfflineSetsCount,
     pendingOfflineWorkoutsCount,
     syncPendingOfflineSets,
+    activeMesocycle,
+    workoutRoutines,
+    athletePreferences,
+    selectedDate,
+    showToast,
   } = useApp();
 
   // Per-exercise working draft state for Strong-style simultaneous vertical list
@@ -90,6 +103,12 @@ export const WorkoutLogView: React.FC = () => {
   const [copiedSetId, setCopiedSetId] = useState<string | null>(null);
   const [appliedTargetKey, setAppliedTargetKey] = useState<string | null>(null);
   const [expandedProgKey, setExpandedProgKey] = useState<string | null>(null);
+  const [plateCalcModal, setPlateCalcModal] = useState<{
+    exKey: string;
+    exerciseName: string;
+    initialWeightKg: number;
+    defaultBarWeightKg: BarbellWeightOption;
+  } | null>(null);
 
   const [sessionSeconds, setSessionSeconds] = useState<number>(() =>
     computeSessionElapsedSeconds(activeLiveWorkout)
@@ -108,7 +127,28 @@ export const WorkoutLogView: React.FC = () => {
   const [postWorkoutRpe, setPostWorkoutRpe] = useState(8.5);
   const [selectedHistoricalWorkout, setSelectedHistoricalWorkout] =
     useState<ExecutedWorkout | null>(null);
+  const [shareWorkoutTarget, setShareWorkoutTarget] = useState<ExecutedWorkout | null>(null);
   const [historyFilter, setHistoryFilter] = useState<'all' | 'completed' | 'abandoned'>('all');
+
+  const activeMesocycleProgress = useMemo(() => {
+    if (!activeMesocycle) return null;
+    const linkedRoutine = activeMesocycle.routineId
+      ? workoutRoutines.find(r => r.id === activeMesocycle.routineId) || null
+      : activeRoutine;
+    return computeMesocycleProgress(activeMesocycle, executedWorkoutsHistory, {
+      linkedRoutine,
+      preferences: athletePreferences,
+      referenceDate: isDemoMode ? selectedDate : getTodayLocalDateString(),
+    });
+  }, [
+    activeMesocycle,
+    workoutRoutines,
+    activeRoutine,
+    executedWorkoutsHistory,
+    athletePreferences,
+    isDemoMode,
+    selectedDate,
+  ]);
 
   const suggestedDayId = useMemo(() => {
     if (!activeRoutine || activeRoutine.days.length === 0) return null;
@@ -196,13 +236,20 @@ export const WorkoutLogView: React.FC = () => {
             workoutHistory,
             excludeWorkoutId: activeLiveWorkout.id,
           },
-          weeklySubgroupSets[subgroup] || 0
+          weeklySubgroupSets[subgroup] || 0,
+          { isDeloadWeek: isDeloadWeekActive }
         ),
       });
     });
 
     return result;
-  }, [activeLiveWorkout, executedWorkoutsHistory, workoutHistory, weeklySubgroupSets]);
+  }, [
+    activeLiveWorkout,
+    executedWorkoutsHistory,
+    workoutHistory,
+    weeklySubgroupSets,
+    isDeloadWeekActive,
+  ]);
 
   // Keep each exercise's active set draft synchronized when advancing to a new set
   useEffect(() => {
@@ -722,8 +769,8 @@ export const WorkoutLogView: React.FC = () => {
                           {workout.routineDayName || workout.routineName}
                         </p>
                       </button>
-                      <div className="flex items-center gap-3 shrink-0">
-                        <div className="text-right tabular-nums">
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="text-right tabular-nums mr-1">
                           <p className="text-sm font-semibold text-on-surface">
                             {workout.totalTonnageKg.toLocaleString('es-ES')} kg
                           </p>
@@ -732,6 +779,20 @@ export const WorkoutLogView: React.FC = () => {
                             {Math.round((workout.durationSeconds || 0) / 60)} min
                           </p>
                         </div>
+                        {isCompleted && (
+                          <button
+                            type="button"
+                            onClick={e => {
+                              e.stopPropagation();
+                              setShareWorkoutTarget(workout);
+                            }}
+                            aria-label="Compartir resumen"
+                            title="Compartir resumen"
+                            className="p-2 rounded-lg text-on-surface-variant hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center"
+                          >
+                            <span className="material-symbols-outlined text-lg">ios_share</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={(e) => {
@@ -828,7 +889,20 @@ export const WorkoutLogView: React.FC = () => {
                 })}
               </div>
 
-              <div className="p-4 border-t border-outline-variant/70 flex justify-end">
+              <div className="p-4 border-t border-outline-variant/70 flex items-center justify-end gap-2">
+                {selectedHistoricalWorkout.status === 'completed' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShareWorkoutTarget(selectedHistoricalWorkout);
+                      setSelectedHistoricalWorkout(null);
+                    }}
+                    className="min-h-[40px] px-4 rounded-xl border border-outline-variant bg-surface-container-lowest hover:bg-surface-container-low text-on-surface text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-base text-primary">ios_share</span>
+                    <span>Compartir resumen</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSelectedHistoricalWorkout(null)}
@@ -840,6 +914,15 @@ export const WorkoutLogView: React.FC = () => {
             </div>
           </div>
         )}
+
+        <ShareWorkoutModal
+          isOpen={Boolean(shareWorkoutTarget)}
+          onClose={() => setShareWorkoutTarget(null)}
+          workout={shareWorkoutTarget}
+          activeMesocycle={activeMesocycle}
+          mesocycleProgress={activeMesocycleProgress}
+          onShowToast={showToast}
+        />
       </div>
     );
   }
@@ -995,6 +1078,17 @@ export const WorkoutLogView: React.FC = () => {
               <span>Pantalla activa</span>
             </button>
           </div>
+
+          {isDeloadWeekActive && (
+            <div className="rounded-xl px-3 py-1.5 bg-primary/8 border border-primary/25 text-xs text-on-surface flex items-center justify-between gap-2">
+              <span className="font-medium truncate">
+                Semana de descarga activa · -35% series · RIR 2–3
+              </span>
+              <span className="text-[11px] text-primary font-semibold shrink-0">
+                Rutina base intacta
+              </span>
+            </div>
+          )}
         </div>
       </header>
 
@@ -1109,7 +1203,38 @@ export const WorkoutLogView: React.FC = () => {
                 <div className="grid grid-cols-[36px_minmax(58px,1fr)_64px_54px_54px_44px] sm:grid-cols-[44px_minmax(80px,1fr)_84px_72px_68px_48px] items-center gap-1.5 sm:gap-2.5 px-1 pb-1 text-[11px] font-medium text-on-surface-variant">
                   <span className="text-center">Serie</span>
                   <span>Anterior</span>
-                  <span className="text-center">{weightHeader}</span>
+                  <div className="flex items-center justify-center gap-0.5">
+                    <span>{weightHeader}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const draftWeight = draft
+                          ? sanitizeNumber(draft.weight, 0, { min: 0, max: 1000, roundTo: 2 })
+                          : 0;
+                        const seedWeight =
+                          draftWeight > 0
+                            ? draftWeight
+                            : progression?.suggestedWeightKg && progression.suggestedWeightKg > 0
+                              ? progression.suggestedWeightKg
+                              : lastLift && lastLift.weightKg > 0
+                                ? lastLift.weightKg
+                                : ex.sets.find(s => s.weightKg > 0)?.weightKg || 60;
+                        const defaultBar: BarbellWeightOption =
+                          ex.equipment === 'barra' ? 20 : 0;
+                        setPlateCalcModal({
+                          exKey,
+                          exerciseName: ex.exerciseName,
+                          initialWeightKg: seedWeight,
+                          defaultBarWeightKg: defaultBar,
+                        });
+                      }}
+                      title="Calculadora de discos y calentamiento"
+                      aria-label={`Calculadora de discos y calentamiento para ${ex.exerciseName}`}
+                      className="min-w-7 min-h-8 -my-1.5 rounded-md inline-flex items-center justify-center text-on-surface-variant hover:text-primary hover:bg-surface-container cursor-pointer transition-colors"
+                    >
+                      <span className="material-symbols-outlined text-[15px]">calculate</span>
+                    </button>
+                  </div>
                   <span className="text-center">{repsHeader}</span>
                   <span className="text-center">RIR</span>
                   <span className="text-center">✓</span>
@@ -1466,25 +1591,51 @@ export const WorkoutLogView: React.FC = () => {
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
               <button
                 type="button"
                 disabled={submittingExerciseKey === '__finish__'}
-                onClick={() => setIsFinishModalOpen(false)}
-                className="min-h-[44px] px-4 rounded-xl text-sm font-medium text-on-surface-variant hover:bg-surface-container-low cursor-pointer"
+                onClick={() => {
+                  const elapsed = sanitizeDurationSeconds(
+                    computeSessionElapsedSeconds(activeLiveWorkout),
+                    1,
+                    86400
+                  );
+                  setShareWorkoutTarget({
+                    ...activeLiveWorkout,
+                    status: 'completed',
+                    completedAt: new Date().toISOString(),
+                    durationSeconds: elapsed,
+                    sessionRpe: sanitizeNumber(postWorkoutRpe, 8.5, { min: 1, max: 10, roundTo: 1 }),
+                    notes: String(postWorkoutNotes ?? '').slice(0, 2000),
+                  });
+                }}
+                className="min-h-[44px] px-3.5 rounded-xl border border-outline-variant bg-surface-container-lowest hover:bg-surface-container-low text-on-surface text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
-                Seguir
+                <span className="material-symbols-outlined text-base text-primary">ios_share</span>
+                <span>Compartir resumen</span>
               </button>
-              <button
-                type="button"
-                disabled={submittingExerciseKey === '__finish__'}
-                onClick={handleConfirmFinish}
-                className="min-h-[44px] px-5 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-sm font-semibold cursor-pointer disabled:opacity-60"
-              >
-                {submittingExerciseKey === '__finish__'
-                  ? 'Guardando...'
-                  : 'Guardar y finalizar'}
-              </button>
+
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  disabled={submittingExerciseKey === '__finish__'}
+                  onClick={() => setIsFinishModalOpen(false)}
+                  className="min-h-[44px] px-4 rounded-xl text-sm font-medium text-on-surface-variant hover:bg-surface-container-low cursor-pointer"
+                >
+                  Seguir
+                </button>
+                <button
+                  type="button"
+                  disabled={submittingExerciseKey === '__finish__'}
+                  onClick={handleConfirmFinish}
+                  className="min-h-[44px] px-5 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-sm font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  {submittingExerciseKey === '__finish__'
+                    ? 'Guardando...'
+                    : 'Guardar y finalizar'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1654,6 +1805,32 @@ export const WorkoutLogView: React.FC = () => {
           </div>
         </aside>
       )}
+
+      {plateCalcModal && (
+        <PlateCalculatorModal
+          isOpen={Boolean(plateCalcModal)}
+          onClose={() => setPlateCalcModal(null)}
+          exerciseName={plateCalcModal.exerciseName}
+          initialWeightKg={plateCalcModal.initialWeightKg}
+          defaultBarWeightKg={plateCalcModal.defaultBarWeightKg}
+          onApplyWeight={
+            draftsByExercise[plateCalcModal.exKey]
+              ? weightKg => {
+                  updateExerciseDraft(plateCalcModal.exKey, { weight: String(weightKg) });
+                }
+              : undefined
+          }
+        />
+      )}
+
+      <ShareWorkoutModal
+        isOpen={Boolean(shareWorkoutTarget)}
+        onClose={() => setShareWorkoutTarget(null)}
+        workout={shareWorkoutTarget}
+        activeMesocycle={activeMesocycle}
+        mesocycleProgress={activeMesocycleProgress}
+        onShowToast={showToast}
+      />
     </div>
   );
 };

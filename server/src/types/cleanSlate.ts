@@ -42,7 +42,8 @@ export type UserDataEntityType =
   | 'NOTIFICATION'
   | 'biometric_log'
   | 'CUSTOM_FOOD'
-  | 'CUSTOM_EXERCISE';
+  | 'CUSTOM_EXERCISE'
+  | 'mesocycle';
 
 export const CATALYST_PLATFORM_LIMITS = {
   MAX_ITEM_BYTES: 400 * 1024, // 400 KB official Catalyst NoSQL hard limit
@@ -251,6 +252,7 @@ export const KeyBuilders = {
   recipeSk: (recipeId: string) => `RECIPE#${assertNonEmptyId(recipeId, 'recipeId')}`,
   mealPlanSk: (weekStartIso: string) => `PLAN#${assertNonEmptyId(weekStartIso, 'weekStartIso')}`,
   routineSk: (routineId: string) => `ROUTINE#${assertNonEmptyId(routineId, 'routineId')}`,
+  mesocycleSk: (mesocycleId: string) => `MESOCYCLE#${assertNonEmptyId(mesocycleId, 'mesocycleId')}`,
   executedWorkoutSk: (startedAtIso: string, workoutId: string) =>
     `WORKOUT#${assertNonEmptyId(startedAtIso, 'startedAtIso')}#${assertNonEmptyId(workoutId, 'workoutId')}`,
   workoutSetSk: (executedWorkoutId: string, sessionId: string) =>

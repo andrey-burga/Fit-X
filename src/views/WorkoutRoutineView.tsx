@@ -3,10 +3,12 @@ import { useApp } from '../context/AppContext';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { getAllExercises, getExerciseById } from '../data/exerciseCatalog';
 import {
+  ExecutedWorkout,
   MACRO_FILTER_META,
   MACRO_FILTER_ORDER,
   MUSCLE_SUBGROUP_META,
   MUSCLE_SUBGROUP_ORDER,
+  Mesocycle,
   MuscleSubgroup,
   PlannedExerciseConfig,
   RoutineDay,
@@ -20,6 +22,8 @@ import { ManageRoutinesModal } from '../components/modals/ManageRoutinesModal';
 import { RoutineBuilderModal } from '../components/modals/RoutineBuilderModal';
 import { AutoregulationSuggestionModal } from '../components/modals/AutoregulationSuggestionModal';
 import { DeloadAssistantModal } from '../components/modals/DeloadAssistantModal';
+import { MesocycleModal } from '../components/modals/MesocycleModal';
+import { ShareWorkoutModal } from '../components/modals/ShareWorkoutModal';
 import { MASTER_WORKOUT_TEMPLATES } from '../data/workoutTemplates';
 import {
   formatRoutineGoalLabel,
@@ -36,6 +40,13 @@ import {
   computeWeeklySubgroupSetsMap,
   ProgressionRecommendation,
 } from '../services/progressionEngine';
+import {
+  MESOCYCLE_GOAL_LABELS,
+  MESOCYCLE_STATUS_LABELS,
+  computeMesocycleProgress,
+  evaluateDeloadNeed,
+} from '../services/mesocycleService';
+import { getTodayLocalDateString } from '../services/dateUtils';
 import { athleteRepo, type AiRoutineCoachResult } from '../services/catalystClient';
 
 export const WorkoutRoutineView: React.FC = () => {
@@ -55,14 +66,33 @@ export const WorkoutRoutineView: React.FC = () => {
     reorderExercisesInRoutineDay,
     updateRoutineExerciseConfig,
     isDemoMode,
+    selectedDate,
+    athletePreferences,
     startLiveWorkout,
     executedWorkoutsHistory,
     workoutHistory,
+    mesocycles,
+    activeMesocycle,
+    isDeloadWeekActive,
+    toggleDeloadWeek,
+    createMesocycle,
+    updateMesocycle,
+    setMesocycleStatus,
+    deleteMesocycle,
   } = useApp();
 
   const { isOffline } = useNetworkStatus();
   const [selectedDayId, setSelectedDayId] = useState<string>('d1');
   const [isStartingWorkout, setIsStartingWorkout] = useState(false);
+
+  // Mesocycle planner state (Web >= md)
+  const [mesocycleModalState, setMesocycleModalState] = useState<{
+    isOpen: boolean;
+    mode: 'create' | 'edit';
+    mesocycle: Mesocycle | null;
+  }>({ isOpen: false, mode: 'create', mesocycle: null });
+  const [showAllMesocycles, setShowAllMesocycles] = useState(false);
+  const [updatingMesoId, setUpdatingMesoId] = useState<string | null>(null);
 
   // Web planner management state
   const [showTemplatesDrawer, setShowTemplatesDrawer] = useState(false);
@@ -96,6 +126,67 @@ export const WorkoutRoutineView: React.FC = () => {
   const [isCloningAiDeload, setIsCloningAiDeload] = useState(false);
   const [expandedProgressionId, setExpandedProgressionId] = useState<string | null>(null);
   const [volumeBreakdownMode, setVolumeBreakdownMode] = useState<'subgroup' | 'macro'>('subgroup');
+  const [isTogglingDeload, setIsTogglingDeload] = useState(false);
+  const [shareWorkoutTarget, setShareWorkoutTarget] = useState<ExecutedWorkout | null>(null);
+
+  const latestCompletedWorkout = useMemo(
+    () =>
+      executedWorkoutsHistory.find(
+        w => w.status === 'completed' && (w.totalCompletedSets || 0) > 0
+      ) || null,
+    [executedWorkoutsHistory]
+  );
+
+  const referenceDate = isDemoMode ? selectedDate : getTodayLocalDateString();
+
+  const deloadEvaluation = useMemo(
+    () => evaluateDeloadNeed(executedWorkoutsHistory, activeMesocycle, referenceDate),
+    [executedWorkoutsHistory, activeMesocycle, referenceDate]
+  );
+
+  const handleToggleDeload = async () => {
+    if (isTogglingDeload) return;
+    setIsTogglingDeload(true);
+    try {
+      await toggleDeloadWeek(!isDeloadWeekActive);
+    } finally {
+      setIsTogglingDeload(false);
+    }
+  };
+
+  const activeMesocycleProgress = useMemo(() => {
+    if (!activeMesocycle) return null;
+    const linkedRoutine = activeMesocycle.routineId
+      ? workoutRoutines.find(r => r.id === activeMesocycle.routineId) || null
+      : activeRoutine;
+    return computeMesocycleProgress(activeMesocycle, executedWorkoutsHistory, {
+      linkedRoutine,
+      preferences: athletePreferences,
+      referenceDate: isDemoMode ? selectedDate : getTodayLocalDateString(),
+    });
+  }, [
+    activeMesocycle,
+    workoutRoutines,
+    activeRoutine,
+    executedWorkoutsHistory,
+    athletePreferences,
+    isDemoMode,
+    selectedDate,
+  ]);
+
+  const inactiveMesocycles = useMemo(
+    () => mesocycles.filter(m => m.id !== activeMesocycle?.id),
+    [mesocycles, activeMesocycle?.id]
+  );
+
+  const handleQuickMesoStatus = async (id: string, status: Mesocycle['status']) => {
+    setUpdatingMesoId(id);
+    try {
+      await setMesocycleStatus(id, status);
+    } finally {
+      setUpdatingMesoId(null);
+    }
+  };
 
   const currentDay = useMemo<RoutineDay | null>(() => {
     if (!activeRoutine || activeRoutine.days.length === 0) return null;
@@ -180,12 +271,13 @@ export const WorkoutRoutineView: React.FC = () => {
             trackingMode: resolved.trackingMode,
           },
           { executedWorkouts: executedWorkoutsHistory, workoutHistory },
-          subgroupSets
+          subgroupSets,
+          { isDeloadWeek: isDeloadWeekActive }
         )
       );
     });
     return map;
-  }, [currentDay, executedWorkoutsHistory, workoutHistory, weeklySubgroupSets]);
+  }, [currentDay, executedWorkoutsHistory, workoutHistory, weeklySubgroupSets, isDeloadWeekActive]);
 
   const plateauCountInActiveRoutine = useMemo(() => {
     if (!activeRoutine) return 0;
@@ -449,6 +541,11 @@ export const WorkoutRoutineView: React.FC = () => {
           <>
             {/* Active Routine Quiet Title */}
             <header className="px-0.5">
+              {activeMesocycle && activeMesocycleProgress && (
+                <p className="text-xs font-medium text-primary tabular-nums truncate mb-0.5">
+                  Semana {activeMesocycleProgress.currentWeek} de {activeMesocycle.durationWeeks} · {activeMesocycle.name}
+                </p>
+              )}
               <p className="text-xs font-medium text-on-surface-variant">
                 {formatRoutineGoalLabel(activeRoutine.goal)} · {activeRoutine.frequencyDays} días/sem
               </p>
@@ -492,6 +589,35 @@ export const WorkoutRoutineView: React.FC = () => {
                 );
               })}
             </div>
+
+            {/* Minimalist 1-Line Deload Notice (only shown if fatigue detected or active) */}
+            {(deloadEvaluation.shouldDeload || isDeloadWeekActive) && (
+              <div
+                className={`rounded-xl px-3.5 py-2.5 border flex items-center justify-between gap-2.5 text-xs ${
+                  isDeloadWeekActive
+                    ? 'bg-primary/8 border-primary/30 text-on-surface'
+                    : 'bg-amber-500/8 border-amber-500/30 text-on-surface'
+                }`}
+              >
+                <span className="min-w-0 truncate font-medium">
+                  {isDeloadWeekActive
+                    ? 'Descarga activa · -35% series a RIR 2-3'
+                    : deloadEvaluation.reasonSummary}
+                </span>
+                <button
+                  type="button"
+                  disabled={isTogglingDeload}
+                  onClick={handleToggleDeload}
+                  className={`shrink-0 min-h-[34px] px-2.5 rounded-lg font-semibold cursor-pointer disabled:opacity-50 ${
+                    isDeloadWeekActive
+                      ? 'bg-surface-container-lowest border border-outline-variant text-on-surface'
+                      : 'bg-primary text-on-primary'
+                  }`}
+                >
+                  {isDeloadWeekActive ? 'Finalizar descarga' : 'Activar descarga esta semana'}
+                </button>
+              </div>
+            )}
 
             {/* Clean Exercise List for Selected Day */}
             {currentDay && (
@@ -567,6 +693,17 @@ export const WorkoutRoutineView: React.FC = () => {
               </button>
             )}
 
+            {latestCompletedWorkout && (
+              <button
+                type="button"
+                onClick={() => setShareWorkoutTarget(latestCompletedWorkout)}
+                className="w-full min-h-[44px] px-4 rounded-xl border border-outline-variant bg-surface-container-lowest hover:bg-surface-container-low text-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-base text-primary">ios_share</span>
+                <span>Compartir última sesión</span>
+              </button>
+            )}
+
             <p className="text-center text-xs text-on-surface-variant pt-1 pb-2">
               Crea o edita rutinas completas desde la versión Web
             </p>
@@ -593,6 +730,18 @@ export const WorkoutRoutineView: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {latestCompletedWorkout && (
+                <button
+                  type="button"
+                  onClick={() => setShareWorkoutTarget(latestCompletedWorkout)}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl border border-outline-variant bg-surface-container-lowest hover:bg-surface-container-low text-on-surface text-sm font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[18px] text-primary">
+                    ios_share
+                  </span>
+                  <span>Compartir última sesión</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowTemplatesDrawer(prev => !prev)}
@@ -674,6 +823,162 @@ export const WorkoutRoutineView: React.FC = () => {
               </div>
             </div>
           )}
+
+          {/* Desktop Mesocycle Planner Bar (>= md) */}
+          <section className="vc-card rounded-2xl p-5 flex flex-col gap-3.5">
+            {activeMesocycle && activeMesocycleProgress ? (
+              <>
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-primary tabular-nums">
+                      Mesociclo activo · Semana {activeMesocycleProgress.currentWeek} de {activeMesocycle.durationWeeks} · {MESOCYCLE_GOAL_LABELS[activeMesocycle.goal]}
+                    </p>
+                    <h2 className="text-base font-semibold text-on-surface truncate mt-0.5">
+                      {activeMesocycle.name}
+                    </h2>
+                    <p className="text-xs text-on-surface-variant tabular-nums mt-0.5">
+                      {activeMesocycleProgress.startDate} → {activeMesocycleProgress.endDate} ·{' '}
+                      {activeMesocycleProgress.totalCompletedSessions} sesiones completadas ·{' '}
+                      {activeMesocycleProgress.totalTonnageKg.toLocaleString('es-ES')} kg ·{' '}
+                      {activeMesocycleProgress.daysRemaining}d restantes
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMesocycleModalState({
+                          isOpen: true,
+                          mode: 'edit',
+                          mesocycle: activeMesocycle,
+                        })
+                      }
+                      className="min-h-[36px] px-3 rounded-xl border border-outline-variant bg-surface-container-lowest hover:bg-surface-container-low text-on-surface text-xs font-medium cursor-pointer"
+                    >
+                      Editar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={updatingMesoId === activeMesocycle.id}
+                      onClick={() => handleQuickMesoStatus(activeMesocycle.id, 'paused')}
+                      className="min-h-[36px] px-3 rounded-xl border border-outline-variant bg-surface-container-lowest hover:bg-surface-container-low text-on-surface text-xs font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      Pausar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={updatingMesoId === activeMesocycle.id}
+                      onClick={() => handleQuickMesoStatus(activeMesocycle.id, 'completed')}
+                      className="min-h-[36px] px-3 rounded-xl border border-outline-variant bg-surface-container-lowest hover:bg-surface-container-low text-on-surface text-xs font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      Completar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMesocycleModalState({ isOpen: true, mode: 'create', mesocycle: null })
+                      }
+                      className="min-h-[36px] px-3.5 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold cursor-pointer"
+                    >
+                      + Nuevo bloque
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div className="flex-1 h-1.5 rounded-full bg-surface-container-low overflow-hidden">
+                    <div
+                      className="h-full bg-primary rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.max(4, activeMesocycleProgress.timeProgressPct)}%`,
+                      }}
+                    />
+                  </div>
+                  <span className="text-xs font-medium text-on-surface-variant tabular-nums shrink-0">
+                    {activeMesocycleProgress.timeProgressPct}%
+                  </span>
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-sm font-semibold text-on-surface">
+                    Planificación por Mesociclos
+                  </h2>
+                  <p className="text-xs text-on-surface-variant mt-0.5">
+                    Define un bloque de 4, 5, 6 u 8 semanas para seguir tu progresión y volumen semanal por subgrupo muscular.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMesocycleModalState({ isOpen: true, mode: 'create', mesocycle: null })
+                  }
+                  className="min-h-[38px] px-4 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <span className="material-symbols-outlined text-[16px]">event_repeat</span>
+                  <span>Crear mesociclo</span>
+                </button>
+              </div>
+            )}
+
+            {inactiveMesocycles.length > 0 && (
+              <div className="pt-2 border-t border-outline-variant/60 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAllMesocycles(prev => !prev)}
+                  className="self-start text-xs font-medium text-on-surface-variant hover:text-on-surface inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>
+                    {showAllMesocycles ? 'Ocultar' : 'Ver'} bloques pausados / completados ({inactiveMesocycles.length})
+                  </span>
+                  <span className="material-symbols-outlined text-sm">
+                    {showAllMesocycles ? 'expand_less' : 'expand_more'}
+                  </span>
+                </button>
+
+                {showAllMesocycles && (
+                  <div className="divide-y divide-outline-variant/60 rounded-xl border border-outline-variant/60 bg-surface-container-low/50">
+                    {inactiveMesocycles.map(m => (
+                      <div
+                        key={m.id}
+                        className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-semibold text-on-surface truncate block">
+                            {m.name}
+                          </span>
+                          <span className="text-on-surface-variant tabular-nums">
+                            {MESOCYCLE_STATUS_LABELS[m.status]} · {MESOCYCLE_GOAL_LABELS[m.goal]} · {m.durationWeeks} sem. · Inicio {m.startDate}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={updatingMesoId === m.id}
+                            onClick={() => handleQuickMesoStatus(m.id, 'active')}
+                            className="px-2.5 py-1 rounded-lg bg-primary text-on-primary font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            Activar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMesocycleModalState({ isOpen: true, mode: 'edit', mesocycle: m })
+                            }
+                            className="px-2.5 py-1 rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface font-medium cursor-pointer"
+                          >
+                            Editar
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
 
           {/* Clean Routines List */}
           {workoutRoutines.length === 0 ? (
@@ -850,6 +1155,38 @@ export const WorkoutRoutineView: React.FC = () => {
                 )}
               </div>
             </div>
+
+            {(deloadEvaluation.shouldDeload || isDeloadWeekActive) && (
+              <div
+                className={`rounded-xl px-4 py-2.5 border flex items-center justify-between gap-4 text-xs ${
+                  isDeloadWeekActive
+                    ? 'bg-primary/8 border-primary/30 text-on-surface'
+                    : 'bg-amber-500/8 border-amber-500/30 text-on-surface'
+                }`}
+              >
+                <span className="min-w-0 truncate">
+                  {isDeloadWeekActive
+                    ? 'Semana de descarga activa: objetivos ajustados a -35% series y RIR 2–3 sin modificar tu rutina base.'
+                    : `${deloadEvaluation.reasonSummary}${
+                        deloadEvaluation.affectedExercises.length > 0
+                          ? ` (${deloadEvaluation.affectedExercises.slice(0, 3).join(', ')})`
+                          : ''
+                      }`}
+                </span>
+                <button
+                  type="button"
+                  disabled={isTogglingDeload}
+                  onClick={handleToggleDeload}
+                  className={`min-h-[34px] px-3 rounded-lg font-semibold cursor-pointer shrink-0 disabled:opacity-50 ${
+                    isDeloadWeekActive
+                      ? 'bg-surface-container-lowest border border-outline-variant text-on-surface hover:bg-surface-container-low'
+                      : 'bg-primary hover:bg-primary-container text-on-primary'
+                  }`}
+                >
+                  {isDeloadWeekActive ? 'Finalizar descarga' : 'Activar descarga esta semana'}
+                </button>
+              </div>
+            )}
 
             {plateauCountInActiveRoutine > 0 && (
               <div className="rounded-xl px-4 py-3 bg-amber-500/10 border border-amber-500/30 text-on-surface flex items-center justify-between gap-4 text-xs">
@@ -1400,6 +1737,27 @@ export const WorkoutRoutineView: React.FC = () => {
           />
         </>
       )}
+
+      <MesocycleModal
+        isOpen={mesocycleModalState.isOpen}
+        onClose={() => setMesocycleModalState({ isOpen: false, mode: 'create', mesocycle: null })}
+        mode={mesocycleModalState.mode}
+        initialMesocycle={mesocycleModalState.mesocycle}
+        routines={workoutRoutines}
+        activeRoutineId={activeRoutineId}
+        onCreateMesocycle={createMesocycle}
+        onUpdateMesocycle={updateMesocycle}
+        onDeleteMesocycle={deleteMesocycle}
+      />
+
+      <ShareWorkoutModal
+        isOpen={Boolean(shareWorkoutTarget)}
+        onClose={() => setShareWorkoutTarget(null)}
+        workout={shareWorkoutTarget}
+        activeMesocycle={activeMesocycle}
+        mesocycleProgress={activeMesocycleProgress}
+        onShowToast={showToast}
+      />
     </div>
   );
 };

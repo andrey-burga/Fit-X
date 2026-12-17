@@ -249,6 +249,41 @@ export function validateMealPlanInput(payload: Record<string, unknown>): void {
   assertPayloadSizeBudget(payload);
 }
 
+const VALID_MESOCYCLE_GOALS = new Set(['hypertrophy', 'strength', 'cut_maintenance', 'recomp']);
+const VALID_MESOCYCLE_STATUSES = new Set(['active', 'completed', 'paused']);
+const VALID_MESOCYCLE_DURATIONS = new Set([4, 5, 6, 8]);
+
+export function validateMesocycleInput(payload: Record<string, unknown>): void {
+  if (!isNonEmptyString(payload.name, 120)) {
+    throw new CleanSlateRepositoryError('INVALID_MESOCYCLE', 'El nombre del mesociclo es obligatorio (máx. 120 caracteres).', 400);
+  }
+  if (!VALID_MESOCYCLE_GOALS.has(String(payload.goal))) {
+    throw new CleanSlateRepositoryError('INVALID_MESOCYCLE', 'El objetivo del mesociclo no es válido.', 400);
+  }
+  if (!isNonEmptyString(payload.startDate, 20) || !/^\d{4}-\d{2}-\d{2}$/.test(String(payload.startDate))) {
+    throw new CleanSlateRepositoryError('INVALID_MESOCYCLE', 'La fecha de inicio debe cumplir YYYY-MM-DD.', 400);
+  }
+  const duration = Number(payload.durationWeeks);
+  if (!Number.isInteger(duration) || !VALID_MESOCYCLE_DURATIONS.has(duration)) {
+    throw new CleanSlateRepositoryError('INVALID_MESOCYCLE', 'La duración debe ser 4, 5, 6 u 8 semanas.', 400);
+  }
+  if (!VALID_MESOCYCLE_STATUSES.has(String(payload.status))) {
+    throw new CleanSlateRepositoryError('INVALID_MESOCYCLE', 'El estado del mesociclo no es válido.', 400);
+  }
+  if (payload.routineId !== undefined && payload.routineId !== null && payload.routineId !== '') {
+    if (!isNonEmptyString(payload.routineId, 128) || !/^[A-Za-z0-9_-]+$/.test(payload.routineId)) {
+      throw new CleanSlateRepositoryError('INVALID_MESOCYCLE', 'El identificador de la rutina asociada no es válido.', 400);
+    }
+  }
+  if (payload.isDeloadWeek !== undefined && typeof payload.isDeloadWeek !== 'boolean') {
+    throw new CleanSlateRepositoryError('INVALID_MESOCYCLE', 'El indicador de descarga debe ser booleano.', 400);
+  }
+  if (payload.notes !== undefined && (typeof payload.notes !== 'string' || payload.notes.length > 1000)) {
+    throw new CleanSlateRepositoryError('INVALID_MESOCYCLE', 'Las notas no pueden superar 1,000 caracteres.', 400);
+  }
+  assertPayloadSizeBudget(payload);
+}
+
 const VALID_ROUTINE_GOALS = new Set(['hipertrofia', 'fuerza', 'recomposicion', 'resistencia']);
 
 export function validateWorkoutRoutineInput(payload: Record<string, unknown>): void {

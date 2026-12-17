@@ -16,6 +16,7 @@ import type {
   GroceryItemRecord,
   MealLogRecord,
   MealPlanRecord,
+  MesocycleRecord,
   MuscleGroup as CleanMuscleGroup,
   NotificationRecord,
   PreferencesPayload,
@@ -59,6 +60,8 @@ import type {
   ExecutedWorkout,
   LiveExerciseSession,
   LiveWorkoutSet,
+  Mesocycle,
+  MesocycleBlockDurationWeeks,
   MuscleGroup,
   PlannedExerciseConfig,
   RoutineDay,
@@ -1014,6 +1017,58 @@ export function fromCleanWorkoutRoutine(
   }
 
   return base;
+}
+
+export function toCleanMesocycle(meso: Mesocycle): MesocycleRecord {
+  const validDuration: MesocycleBlockDurationWeeks =
+    meso.durationWeeks === 4 || meso.durationWeeks === 5 || meso.durationWeeks === 6 || meso.durationWeeks === 8
+      ? meso.durationWeeks
+      : 4;
+  return {
+    id: meso.id,
+    name: meso.name.trim(),
+    ...(meso.routineId ? { routineId: meso.routineId } : {}),
+    goal: meso.goal,
+    startDate: meso.startDate,
+    durationWeeks: validDuration,
+    status: meso.status,
+    ...(meso.isDeloadWeek !== undefined ? { isDeloadWeek: Boolean(meso.isDeloadWeek) } : {}),
+    ...(meso.notes?.trim() ? { notes: meso.notes.trim() } : {}),
+    createdAt: meso.createdAt,
+    updatedAt: meso.updatedAt,
+  };
+}
+
+export function fromCleanMesocycle(rec: MesocycleRecord, userId?: string): Mesocycle {
+  const durationNum = Number(rec.durationWeeks);
+  const durationWeeks: MesocycleBlockDurationWeeks =
+    durationNum === 4 || durationNum === 5 || durationNum === 6 || durationNum === 8
+      ? durationNum
+      : 4;
+  const nowIso = new Date().toISOString();
+  return {
+    id: rec.id,
+    userId,
+    name: rec.name || 'Bloque de entrenamiento',
+    routineId: rec.routineId || undefined,
+    goal:
+      rec.goal === 'hypertrophy' ||
+      rec.goal === 'strength' ||
+      rec.goal === 'cut_maintenance' ||
+      rec.goal === 'recomp'
+        ? rec.goal
+        : 'hypertrophy',
+    startDate: rec.startDate || nowIso.slice(0, 10),
+    durationWeeks,
+    status:
+      rec.status === 'active' || rec.status === 'paused' || rec.status === 'completed'
+        ? rec.status
+        : 'active',
+    isDeloadWeek: Boolean(rec.isDeloadWeek),
+    notes: rec.notes || undefined,
+    createdAt: rec.createdAt || nowIso,
+    updatedAt: rec.updatedAt || nowIso,
+  };
 }
 
 export function toCleanExercisesSnapshot(
