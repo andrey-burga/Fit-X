@@ -73,6 +73,7 @@ import {
   RoutineDay,
   HybridExerciseRecord,
 } from '../types/workout';
+import type { PerSetProgressionTarget } from '../services/progressionEngine';
 import {
   instantiateRoutineFromTemplate,
 } from '../data/workoutTemplates';
@@ -392,7 +393,13 @@ interface AppContextType {
   startQuickLiveWorkout: (name?: string) => Promise<string>;
   commitLiveSet: (exerciseIndex: number, weightKg: number, reps: number, rir: number, setType: WorkoutSetType) => Promise<void>;
   addExtraLiveSet: (exerciseIndex: number, type?: WorkoutSetType) => void;
-  applyLiveExerciseTarget: (exerciseIndex: number, weightKg: number | null, reps: number, suggestedSets?: number) => void;
+  applyLiveExerciseTarget: (
+    exerciseIndex: number,
+    weightKg: number | null,
+    reps: number,
+    suggestedSets?: number,
+    perSetTargets?: PerSetProgressionTarget[]
+  ) => void;
   finishLiveWorkout: (
     notes?: string,
     sessionRpe?: number,
@@ -6645,7 +6652,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     exerciseIndex: number,
     weightKg: number | null,
     reps: number,
-    suggestedSets?: number
+    suggestedSets?: number,
+    perSetTargets?: PerSetProgressionTarget[]
   ) => {
     if (!activeLiveWorkout) return;
     const targetEx = activeLiveWorkout.exercisesSnapshot[exerciseIndex];
@@ -6672,13 +6680,34 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       }
     }
 
-    const updatedPending = pendingSets.map(s => ({
-      ...s,
-      weightKg: safeWeight !== null ? safeWeight : s.weightKg,
-      reps: safeReps,
-      targetRepsMin: safeReps,
-      targetRepsMax: Math.max(safeReps, s.targetRepsMax ?? safeReps),
-    }));
+    const updatedPending = pendingSets.map((s, idx) => {
+      const setTarget =
+        perSetTargets?.find(t => t.setNumber === s.setNumber) ??
+        perSetTargets?.[s.setNumber - 1] ??
+        perSetTargets?.[idx];
+
+      const setWeight =
+        setTarget && setTarget.suggestedWeightKg !== null && Number.isFinite(setTarget.suggestedWeightKg)
+          ? sanitizeNumber(setTarget.suggestedWeightKg, 0, { min: 0, max: 1000, roundTo: 2 })
+          : safeWeight;
+
+      const setReps = setTarget
+        ? sanitizeNumber(setTarget.suggestedReps, 1, { min: 1, max: 1000, integer: true })
+        : safeReps;
+
+      const setRir =
+        setTarget && typeof setTarget.targetRir === 'number' && Number.isFinite(setTarget.targetRir)
+          ? sanitizeNumber(setTarget.targetRir, 2, { min: 0, max: 10, roundTo: 1 })
+          : s.targetRir;
+
+      return {
+        ...s,
+        weightKg: setWeight !== null ? setWeight : s.weightKg,
+        reps: setReps,
+        rir: setRir,
+        targetRir: setRir,
+      };
+    });
 
     const mergedSets = [...completedSets, ...updatedPending].map((s, idx) => ({
       ...s,
@@ -6696,10 +6725,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     setActiveLiveWorkout(updatedWorkout);
     localStorage.setItem(LIVE_SESSION_STORAGE_KEY, JSON.stringify(updatedWorkout));
+    const repSequence = updatedPending.map(u => u.reps).join('/');
+    const hasDistinctReps = new Set(updatedPending.map(u => u.reps)).size > 1;
     showToast(
-      safeWeight !== null
-        ? `Meta sugerida aplicada: ${safeWeight} kg × ${safeReps} reps`
-        : `Meta sugerida aplicada: ${safeReps} reps`,
+      hasDistinctReps
+        ? `Meta por serie aplicada: ${safeWeight !== null ? `${safeWeight} kg · ` : ''}${repSequence}`
+        : safeWeight !== null
+          ? `Meta sugerida aplicada: ${safeWeight} kg × ${updatedPending[0]?.reps ?? safeReps}`
+          : `Meta sugerida aplicada: ${updatedPending[0]?.reps ?? safeReps}`,
       'success'
     );
   };

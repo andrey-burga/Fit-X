@@ -342,13 +342,27 @@ export const WorkoutLogView: React.FC = () => {
       exIdx,
       progression.suggestedWeightKg,
       progression.suggestedReps,
-      progression.actionType === 'reduce_fatigue' ? progression.suggestedSets : undefined
+      progression.actionType === 'reduce_fatigue' ? progression.suggestedSets : undefined,
+      progression.perSetTargets
     );
+    const activeEx = activeLiveWorkout?.exercisesSnapshot[exIdx];
+    const nextPending = activeEx?.sets.find(s => !s.completed);
+    const activeSetTarget =
+      (nextPending
+        ? progression.perSetTargets.find(t => t.setNumber === nextPending.setNumber) ??
+          progression.perSetTargets[nextPending.setNumber - 1]
+        : undefined) ?? progression.perSetTargets[0];
+
+    const draftWeight = activeSetTarget?.suggestedWeightKg ?? progression.suggestedWeightKg;
+    const draftReps = activeSetTarget?.suggestedReps ?? progression.suggestedReps;
+    const draftRir = activeSetTarget?.targetRir;
+
     updateExerciseDraft(exKey, {
-      ...(progression.suggestedWeightKg !== null
-        ? { weight: String(progression.suggestedWeightKg) }
+      ...(draftWeight !== null && draftWeight !== undefined
+        ? { weight: String(draftWeight) }
         : {}),
-      reps: String(progression.suggestedReps),
+      reps: String(draftReps),
+      ...(typeof draftRir === 'number' ? { rir: Math.min(3, Math.max(0, Math.round(draftRir))) } : {}),
     });
     triggerHaptic('light');
     setAppliedTargetKey(exKey);
@@ -1000,13 +1014,16 @@ export const WorkoutLogView: React.FC = () => {
             .filter(s => s.completed && s.type !== 'warmup')
             .reduce((sum, s) => sum + s.weightKg * s.reps, 0);
 
+          const unitLabel = progression?.unitLabel || 'reps';
+          const unitSuffix = ex.trackingMode === 'distance_time' ? unitLabel : '';
           const weightHeader =
             ex.trackingMode === 'bodyweight_reps'
               ? 'Lastre'
               : ex.trackingMode === 'distance_time'
               ? 'Carga'
               : 'kg';
-          const repsHeader = ex.trackingMode === 'distance_time' ? 'Seg' : 'Reps';
+          const repsHeader =
+            ex.trackingMode === 'distance_time' ? (unitLabel === 'm' ? 'Metros' : 'Seg') : 'Reps';
 
           return (
             <section key={exKey} className="py-6 flex flex-col gap-3.5">
@@ -1050,11 +1067,20 @@ export const WorkoutLogView: React.FC = () => {
                         <span>
                           {isApplied
                             ? 'Meta aplicada'
-                            : `Aplicar meta${
-                                progression.suggestedWeightKg
-                                  ? ` · ${progression.suggestedWeightKg} kg × ${progression.suggestedReps}`
-                                  : ` · ${progression.suggestedReps}`
-                              }`}
+                            : progression.actionType === 'increase_reps' &&
+                                progression.lastTotalReps &&
+                                progression.targetTotalReps &&
+                                progression.targetTotalReps > progression.lastTotalReps
+                              ? `Aplicar meta · ${
+                                  progression.suggestedWeightKg
+                                    ? `${progression.suggestedWeightKg} kg · `
+                                    : ''
+                                }${progression.lastTotalReps}→${progression.targetTotalReps}${unitSuffix}`
+                              : `Aplicar meta${
+                                  progression.suggestedWeightKg
+                                    ? ` · ${progression.suggestedWeightKg} kg × ${progression.suggestedReps}${unitSuffix}`
+                                    : ` · ${progression.suggestedReps}${unitSuffix}`
+                                }`}
                         </span>
                       </button>
                       <button
@@ -1089,12 +1115,23 @@ export const WorkoutLogView: React.FC = () => {
                   <span className="text-center">✓</span>
                 </div>
 
-                {ex.sets.map(set => {
+                {ex.sets.map((set, setIdx) => {
                   const prevSet = lastSetsSummary?.setsByNumber[set.setNumber];
                   const isCompleted = set.completed;
                   const isWorking = !isCompleted && nextIncompleteSet?.id === set.id;
                   const isCopied = copiedSetId === set.id;
                   const isSubmittingThis = submittingExerciseKey === exKey;
+                  const setTarget =
+                    progression?.perSetTargets.find(t => t.setNumber === set.setNumber) ??
+                    progression?.perSetTargets[setIdx];
+                  const setTargetHint =
+                    !isCompleted && setTarget
+                      ? setTarget.suggestedWeightKg !== null &&
+                        setTarget.suggestedWeightKg > 0 &&
+                        (!prevSet || setTarget.suggestedWeightKg !== prevSet.weightKg)
+                        ? `Meta ${setTarget.suggestedWeightKg}×${setTarget.suggestedReps}${unitSuffix}`
+                        : `Meta ${setTarget.suggestedReps}${unitSuffix}`
+                      : null;
 
                   if (isCompleted) {
                     const overload = evaluateSetOverloadBadge(
@@ -1111,7 +1148,7 @@ export const WorkoutLogView: React.FC = () => {
                             {SET_TYPE_SHORT[set.type] || set.setNumber}
                           </span>
                           <span className="text-xs text-on-surface-variant truncate">
-                            {prevSet ? `${prevSet.weightKg}×${prevSet.reps}` : '—'}
+                            {prevSet ? `${prevSet.weightKg}×${prevSet.reps}${unitSuffix}` : '—'}
                           </span>
                           <span className="text-center font-semibold text-on-surface">
                             {set.weightKg}
@@ -1165,12 +1202,26 @@ export const WorkoutLogView: React.FC = () => {
                               type="button"
                               onClick={() => handleCopyPreviousSet(exKey, prevSet, set.id)}
                               title="Copiar peso y reps anteriores"
-                              className="min-h-11 text-left text-xs text-on-surface-variant hover:text-primary truncate cursor-pointer tabular-nums"
+                              className="min-h-11 flex flex-col justify-center text-left leading-tight cursor-pointer tabular-nums min-w-0"
                             >
-                              {isCopied ? 'Copiado' : `${prevSet.weightKg}×${prevSet.reps}`}
+                              <span className="text-xs text-on-surface-variant hover:text-primary truncate">
+                                {isCopied ? 'Copiado' : `${prevSet.weightKg}×${prevSet.reps}${unitSuffix}`}
+                              </span>
+                              {setTargetHint && (
+                                <span className="text-[10px] font-medium text-primary/80 truncate">
+                                  {setTargetHint}
+                                </span>
+                              )}
                             </button>
                           ) : (
-                            <span className="text-xs text-on-surface-variant/70">—</span>
+                            <div className="min-h-11 flex flex-col justify-center leading-tight min-w-0">
+                              <span className="text-xs text-on-surface-variant/70">—</span>
+                              {setTargetHint && (
+                                <span className="text-[10px] font-medium text-primary/80 truncate">
+                                  {setTargetHint}
+                                </span>
+                              )}
+                            </div>
                           )}
 
                           <input
@@ -1264,18 +1315,32 @@ export const WorkoutLogView: React.FC = () => {
                           type="button"
                           onClick={() => handleCopyPreviousSet(exKey, prevSet, set.id)}
                           title="Copiar esta carga a la serie actual"
-                          className="min-h-11 text-left text-xs hover:text-primary truncate cursor-pointer"
+                          className="min-h-11 flex flex-col justify-center text-left leading-tight hover:text-primary cursor-pointer min-w-0"
                         >
-                          {isCopied ? 'Copiado' : `${prevSet.weightKg}×${prevSet.reps}`}
+                          <span className="text-xs truncate">
+                            {isCopied ? 'Copiado' : `${prevSet.weightKg}×${prevSet.reps}${unitSuffix}`}
+                          </span>
+                          {setTargetHint && (
+                            <span className="text-[10px] font-medium text-primary/75 truncate">
+                              {setTargetHint}
+                            </span>
+                          )}
                         </button>
                       ) : (
-                        <span className="text-xs">—</span>
+                        <div className="min-h-11 flex flex-col justify-center leading-tight min-w-0">
+                          <span className="text-xs">—</span>
+                          {setTargetHint && (
+                            <span className="text-[10px] font-medium text-primary/75 truncate">
+                              {setTargetHint}
+                            </span>
+                          )}
+                        </div>
                       )}
                       <span className="text-center text-xs">
                         {set.weightKg > 0 ? set.weightKg : '—'}
                       </span>
                       <span className="text-center text-xs">
-                        {set.targetRepsMin || set.reps || 8}
+                        {set.reps > 0 ? set.reps : set.targetRepsMin || 8}
                       </span>
                       <span className="text-center text-xs">{set.targetRir ?? 2}</span>
                       <div className="flex justify-center">

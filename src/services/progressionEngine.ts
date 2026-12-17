@@ -2,10 +2,11 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * VigorCore — Motor Determinista de Progresión y Autorregulación (v1.2)
+ * VigorCore — Motor Determinista de Progresión y Autorregulación (v1.4.1)
  *
  * 0 tokens de IA. Cálculo puro e instantáneo sobre `executedWorkoutsHistory` y
- * `workoutHistory` para recomendar carga, repeticiones y series en la próxima sesión.
+ * `workoutHistory` evaluando por Top Set, rango real [repMin, repMax], soporte
+ * para distance_time y metas individuales por serie (`perSetTargets[]`).
  */
 
 import { getExerciseById } from '../data/exerciseCatalog';
@@ -31,6 +32,16 @@ export type ProgressionActionType =
   | 'reduce_fatigue'
   | 'baseline';
 
+export type ProgressionUnitLabel = 'reps' | 's' | 'm';
+
+export interface PerSetProgressionTarget {
+  setIndex: number;
+  setNumber: number;
+  suggestedWeightKg: number | null;
+  suggestedReps: number;
+  targetRir: number;
+}
+
 export interface ProgressionExerciseInput {
   exerciseId: string;
   exerciseName?: string;
@@ -39,10 +50,12 @@ export interface ProgressionExerciseInput {
   movementPattern?: string;
   trackingMode?: ExerciseTrackingMode;
   sets: number;
-  repsMin: number;
-  repsMax: number;
+  repsMin?: number;
+  repsMax?: number;
+  repRange?: string;
   targetRir?: number;
   targetWeightKg?: number;
+  notes?: string;
 }
 
 export interface ProgressionRecentLogsInput {
@@ -62,6 +75,15 @@ export interface ProgressionRecommendation {
   lastWeightKg?: number | null;
   lastReps?: number | null;
   lastAvgRir?: number | null;
+  repMin: number;
+  repMax: number;
+  topSetWeightKg?: number | null;
+  topSetReps?: number | null;
+  lastTotalReps?: number | null;
+  targetTotalReps?: number | null;
+  isDistanceTime?: boolean;
+  unitLabel?: ProgressionUnitLabel;
+  perSetTargets: PerSetProgressionTarget[];
 }
 
 interface NormalizedSessionSet {
@@ -75,7 +97,9 @@ interface NormalizedExerciseSession {
   timestamp: number;
   dateIso: string;
   sets: NormalizedSessionSet[];
+  topSet: NormalizedSessionSet;
   workingWeightKg: number;
+  totalReps: number;
   medianReps: number;
   avgRir: number | null;
 }
@@ -94,6 +118,65 @@ function isLiveExerciseSession(
   return Array.isArray((ex as LiveExerciseSession).sets);
 }
 
+function detectDistanceTimeUnit(
+  trackingMode: ExerciseTrackingMode,
+  exerciseName: string,
+  repRange?: string,
+  notes?: string
+): ProgressionUnitLabel {
+  if (trackingMode !== 'distance_time') return 'reps';
+
+  const rawRange = String(repRange || '').toLowerCase();
+  if (/\d\s*m\b/.test(rawRange) && !/\d\s*min\b/.test(rawRange)) {
+    return 'm';
+  }
+  if (/\d\s*(s|seg)\b/.test(rawRange)) {
+    return 's';
+  }
+
+  const combined = normalizeName(`${exerciseName} ${notes || ''}`);
+  if (/\b(metro|metros|paseo|granjero|farmer|trineo|sled|carry|sprint|distancia)\b/.test(combined)) {
+    return 'm';
+  }
+  return 's';
+}
+
+function parseRepRangeNumbers(
+  repRange?: string,
+  explicitMin?: number,
+  explicitMax?: number,
+  defaultMin = 8,
+  defaultMax = 12
+): { repsMin: number; repsMax: number } {
+  const hasValidMin = typeof explicitMin === 'number' && Number.isFinite(explicitMin) && explicitMin > 0;
+  const hasValidMax = typeof explicitMax === 'number' && Number.isFinite(explicitMax) && explicitMax > 0;
+
+  if (hasValidMin && hasValidMax) {
+    const minVal = Math.max(1, Math.round(explicitMin));
+    const maxVal = Math.max(minVal, Math.round(explicitMax));
+    return { repsMin: minVal, repsMax: maxVal };
+  }
+
+  if (repRange && typeof repRange === 'string') {
+    const matches = repRange.match(/\d+/g);
+    if (matches && matches.length >= 2) {
+      const a = Math.max(1, parseInt(matches[0], 10));
+      const b = Math.max(a, parseInt(matches[1], 10));
+      return { repsMin: a, repsMax: b };
+    }
+    if (matches && matches.length === 1) {
+      const val = Math.max(1, parseInt(matches[0], 10));
+      return { repsMin: val, repsMax: val };
+    }
+  }
+
+  const fallbackMin = hasValidMin ? Math.max(1, Math.round(explicitMin!)) : defaultMin;
+  const fallbackMax = hasValidMax
+    ? Math.max(fallbackMin, Math.round(explicitMax!))
+    : Math.max(fallbackMin, defaultMax);
+  return { repsMin: fallbackMin, repsMax: fallbackMax };
+}
+
 function resolveExerciseInput(
   ex: PlannedExerciseConfig | LiveExerciseSession | ProgressionExerciseInput
 ): {
@@ -103,6 +186,7 @@ function resolveExerciseInput(
   equipment: string;
   movementPattern: string;
   trackingMode: ExerciseTrackingMode;
+  unitLabel: ProgressionUnitLabel;
   plannedSets: number;
   repsMin: number;
   repsMax: number;
@@ -110,6 +194,8 @@ function resolveExerciseInput(
   targetWeightKg: number;
 } {
   const catalog = getExerciseById(ex.exerciseId);
+  const rawRepRange = (ex as { repRange?: string }).repRange;
+  const rawNotes = (ex as { notes?: string }).notes;
 
   if (isLiveExerciseSession(ex)) {
     const firstSet = ex.sets[0];
@@ -119,9 +205,30 @@ function resolveExerciseInput(
       ex.trackingMode ||
       catalog?.trackingMode ||
       (equipment === 'peso_corporal' ? 'bodyweight_reps' : 'weight_reps');
-    const repsMin = Math.max(1, firstSet?.targetRepsMin ?? 8);
-    const repsMax = Math.max(repsMin, firstSet?.targetRepsMax ?? repsMin);
-    const plannedWeight = firstSet?.weightKg && firstSet.weightKg > 0 ? firstSet.weightKg : 0;
+    const unitLabel = detectDistanceTimeUnit(trackingMode, name, rawRepRange, rawNotes || ex.cue);
+
+    const mins = ex.sets
+      .map(s => s.targetRepsMin)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
+    const maxs = ex.sets
+      .map(s => s.targetRepsMax)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0);
+
+    const defaultMin = trackingMode === 'distance_time' ? (unitLabel === 'm' ? 20 : 30) : 8;
+    const defaultMax = trackingMode === 'distance_time' ? (unitLabel === 'm' ? 40 : 45) : 12;
+
+    const { repsMin, repsMax } = parseRepRangeNumbers(
+      rawRepRange,
+      mins.length > 0 ? Math.min(...mins) : undefined,
+      maxs.length > 0 ? Math.max(...maxs) : undefined,
+      defaultMin,
+      defaultMax
+    );
+
+    const plannedWeight =
+      ex.sets.find(s => s.weightKg > 0)?.weightKg ??
+      (firstSet?.weightKg && firstSet.weightKg > 0 ? firstSet.weightKg : 0);
+
     return {
       exerciseId: ex.exerciseId,
       exerciseName: name,
@@ -129,6 +236,7 @@ function resolveExerciseInput(
       equipment,
       movementPattern: String(ex.movementPattern || catalog?.movementPattern || 'compuesto'),
       trackingMode,
+      unitLabel,
       plannedSets: Math.max(1, ex.sets.length || 3),
       repsMin,
       repsMax,
@@ -143,8 +251,18 @@ function resolveExerciseInput(
     ex.trackingMode ||
     catalog?.trackingMode ||
     (equipment === 'peso_corporal' ? 'bodyweight_reps' : 'weight_reps');
-  const repsMin = Math.max(1, ex.repsMin || 8);
-  const repsMax = Math.max(repsMin, ex.repsMax || repsMin);
+  const unitLabel = detectDistanceTimeUnit(trackingMode, name, rawRepRange, rawNotes);
+
+  const defaultMin = trackingMode === 'distance_time' ? (unitLabel === 'm' ? 20 : 30) : 8;
+  const defaultMax = trackingMode === 'distance_time' ? (unitLabel === 'm' ? 40 : 45) : 12;
+
+  const { repsMin, repsMax } = parseRepRangeNumbers(
+    rawRepRange,
+    ex.repsMin,
+    ex.repsMax,
+    defaultMin,
+    defaultMax
+  );
 
   return {
     exerciseId: ex.exerciseId,
@@ -155,6 +273,7 @@ function resolveExerciseInput(
       (ex as ProgressionExerciseInput).movementPattern || catalog?.movementPattern || 'compuesto'
     ),
     trackingMode,
+    unitLabel,
     plannedSets: Math.max(1, ex.sets || 3),
     repsMin,
     repsMax,
@@ -192,6 +311,50 @@ function roundToPracticalLoad(weightKg: number, equipment: string): number {
   return Math.round(rounded * 100) / 100;
 }
 
+function getStepForRange(
+  trackingMode: ExerciseTrackingMode,
+  repsMin: number,
+  repsMax: number
+): number {
+  if (trackingMode !== 'distance_time') return 1;
+  const span = Math.max(0, repsMax - repsMin);
+  if (span >= 10) {
+    return Math.min(5, Math.max(1, Math.round(span / 4)));
+  }
+  return 1;
+}
+
+function formatUnitValue(
+  reps: number,
+  isDistanceTime: boolean,
+  unitLabel: ProgressionUnitLabel
+): string {
+  return isDistanceTime ? `${reps}${unitLabel}` : `${reps} reps`;
+}
+
+function computeSetPerformanceScore(set: NormalizedSessionSet): number {
+  if (set.weightKg > 0) {
+    return set.weightKg * (1 + set.reps / 30);
+  }
+  return set.reps;
+}
+
+function pickTopSet(sets: NormalizedSessionSet[]): NormalizedSessionSet {
+  return sets.reduce((best, curr) => {
+    const bestScore = computeSetPerformanceScore(best);
+    const currScore = computeSetPerformanceScore(curr);
+    if (currScore > bestScore + 0.001) return curr;
+    if (Math.abs(currScore - bestScore) <= 0.001) {
+      if (curr.weightKg > best.weightKg) return curr;
+      if (curr.weightKg === best.weightKg && curr.reps > best.reps) return curr;
+      if (curr.weightKg === best.weightKg && curr.reps === best.reps && curr.setNumber < best.setNumber) {
+        return curr;
+      }
+    }
+    return best;
+  }, sets[0]);
+}
+
 function extractRecentSessions(
   exerciseId: string,
   exerciseName: string,
@@ -226,9 +389,12 @@ function extractRecentSessions(
     for (const exSnap of session.exercisesSnapshot || []) {
       if (!matchesExercise(exSnap.exerciseId, exSnap.exerciseName)) continue;
 
-      const working = (exSnap.sets || [])
+      const nonWarmup = (exSnap.sets || [])
         .filter(s => s.completed && s.type !== 'warmup' && s.reps > 0 && s.weightKg >= 0)
         .sort((a, b) => a.setNumber - b.setNumber);
+
+      const primaryWorking = nonWarmup.filter(s => s.type !== 'dropset');
+      const working = primaryWorking.length > 0 ? primaryWorking : nonWarmup;
 
       working.forEach((s, idx) => {
         collectedSets.push({
@@ -266,7 +432,9 @@ function extractRecentSessions(
   }
 
   legacyBuckets.forEach((records, key) => {
-    const sorted = [...records].sort((a, b) => {
+    const primary = records.filter(r => r.setType !== 'dropset');
+    const source = primary.length > 0 ? primary : records;
+    const sorted = [...source].sort((a, b) => {
       const aNum = a.setNumber ?? 0;
       const bNum = b.setNumber ?? 0;
       if (aNum > 0 && bNum > 0 && aNum !== bNum) return aNum - bNum;
@@ -288,12 +456,11 @@ function extractRecentSessions(
 
   const normalized: NormalizedExerciseSession[] = [];
   sessionMap.forEach(entry => {
-    const weights = entry.sets.map(s => s.weightKg);
     const repsArr = [...entry.sets.map(s => s.reps)].sort((a, b) => a - b);
     const rirs = entry.sets.map(s => s.rir).filter((r): r is number => r !== null);
+    const topSet = pickTopSet(entry.sets);
+    const totalReps = entry.sets.reduce((sum, s) => sum + s.reps, 0);
 
-    // Representative working weight: top working weight used in the session
-    const workingWeightKg = Math.max(...weights);
     const mid = Math.floor(repsArr.length / 2);
     const medianReps =
       repsArr.length % 2 === 0
@@ -306,7 +473,9 @@ function extractRecentSessions(
       timestamp: entry.timestamp,
       dateIso: entry.dateIso,
       sets: entry.sets,
-      workingWeightKg,
+      topSet,
+      workingWeightKg: topSet.weightKg,
+      totalReps,
       medianReps,
       avgRir,
     });
@@ -348,6 +517,25 @@ export function computeWeeklySubgroupSetsMap(
   return counts;
 }
 
+function buildPerSetTargets(
+  count: number,
+  repsPerSet: number[],
+  weightKg: number | null,
+  targetRir: number
+): PerSetProgressionTarget[] {
+  const targets: PerSetProgressionTarget[] = [];
+  for (let i = 0; i < count; i++) {
+    targets.push({
+      setIndex: i,
+      setNumber: i + 1,
+      suggestedWeightKg: weightKg,
+      suggestedReps: repsPerSet[i] ?? repsPerSet[repsPerSet.length - 1] ?? 1,
+      targetRir,
+    });
+  }
+  return targets;
+}
+
 /**
  * Pure deterministic progression and autoregulation engine.
  */
@@ -361,10 +549,24 @@ export function computeExerciseNextTarget(
   const subgroupMeta = MUSCLE_SUBGROUP_META[info.subgroup];
   const subgroupLabel = formatMuscleSubgroupLabel(info.subgroup, info.exerciseName);
   const mrvWeeklySets = subgroupMeta?.recommendedMaxWeeklySets ?? 16;
+  const isDistanceTime = info.trackingMode === 'distance_time';
+  const unitLabel = info.unitLabel;
+  const step = getStepForRange(info.trackingMode, info.repsMin, info.repsMax);
 
   // 1. Baseline: no prior completed sessions
   if (sessions.length === 0) {
     const baseWeight = info.targetWeightKg > 0 ? info.targetWeightKg : null;
+    const baseRir = Math.min(3, Math.max(2, info.targetRir));
+    const perSetTargets = buildPerSetTargets(
+      info.plannedSets,
+      Array(info.plannedSets).fill(info.repsMin),
+      baseWeight,
+      baseRir
+    );
+    const targetTotalReps = perSetTargets.reduce((sum, s) => sum + s.suggestedReps, 0);
+    const minStr = formatUnitValue(info.repsMin, isDistanceTime, unitLabel);
+    const maxStr = isDistanceTime ? `${info.repsMax}${unitLabel}` : `${info.repsMax} reps`;
+
     return {
       actionType: 'baseline',
       badgeLabel: 'Línea base · RIR 2-3',
@@ -372,11 +574,20 @@ export function computeExerciseNextTarget(
       suggestedReps: info.repsMin,
       suggestedSets: info.plannedSets,
       rationale: baseWeight
-        ? `Sin registros previos para ${info.exerciseName}. Inicia con ${baseWeight} kg a ${info.repsMin} reps dejando 2–3 repeticiones en recámara (RIR 2-3) para calibrar tu base.`
-        : `Primera sesión registrada en ${info.exerciseName}. Elige una carga controlada para ${info.repsMin}–${info.repsMax} reps a RIR 2–3 y establecer tu referencia.`,
+        ? `Sin registros previos para ${info.exerciseName}. Inicia con ${baseWeight} kg a ${minStr} dejando 2–3 en recámara (RIR 2-3) para calibrar tu base.`
+        : `Primera sesión en ${info.exerciseName}. Elige una carga controlada dentro de ${info.repsMin}–${maxStr} a RIR 2–3 para establecer tu referencia.`,
       lastWeightKg: null,
       lastReps: null,
       lastAvgRir: null,
+      repMin: info.repsMin,
+      repMax: info.repsMax,
+      topSetWeightKg: null,
+      topSetReps: null,
+      lastTotalReps: null,
+      targetTotalReps,
+      isDistanceTime,
+      unitLabel,
+      perSetTargets,
     };
   }
 
@@ -384,127 +595,260 @@ export function computeExerciseNextTarget(
   const prev = sessions[1];
   const workingSets = latest.sets;
   const workingWeight = latest.workingWeightKg;
+  const topSet = latest.topSet;
 
   const majorityThreshold = Math.max(1, Math.ceil(workingSets.length / 2));
-  const setsAtMaxReps = workingSets.filter(s => s.reps >= info.repsMax).length;
-  const setsAtMinReps = workingSets.filter(s => s.reps >= info.repsMin).length;
   const setsBelowMinReps = workingSets.filter(s => s.reps < info.repsMin).length;
-  const setsAtZeroRir = workingSets.filter(s => s.rir !== null && s.rir <= 0).length;
-
+  const allSetsAtMax = workingSets.length > 0 && workingSets.every(s => s.reps >= info.repsMax);
   const noTechnicalFailure = latest.avgRir === null || latest.avgRir >= 1;
-  const hitUpperLimitMajority = setsAtMaxReps >= majorityThreshold;
-  const metMinMajority = setsAtMinReps >= majorityThreshold;
-  const failedMinMajority = setsBelowMinReps >= majorityThreshold;
+
+  const prevSetsBelowMin = prev
+    ? prev.sets.filter(s => s.reps < info.repsMin).length
+    : 0;
+  const prevMajorityThreshold = prev
+    ? Math.max(1, Math.ceil(prev.sets.length / 2))
+    : 1;
+
+  const twoSessionsBelowMin =
+    Boolean(prev) &&
+    setsBelowMinReps >= majorityThreshold &&
+    prevSetsBelowMin >= prevMajorityThreshold;
 
   const prevChainedRirZero =
-    sessions.length >= 2 &&
+    Boolean(prev) &&
     latest.avgRir !== null &&
     latest.avgRir <= 0.5 &&
-    prev.avgRir !== null &&
-    prev.avgRir <= 0.5;
+    prev!.avgRir !== null &&
+    prev!.avgRir <= 0.5;
 
-  const performanceDropped =
+  const topSetDropped =
     Boolean(prev) &&
-    (latest.workingWeightKg < prev!.workingWeightKg ||
-      (latest.workingWeightKg === prev!.workingWeightKg && latest.medianReps < prev!.medianReps));
+    (topSet.weightKg < prev!.topSet.weightKg ||
+      (topSet.weightKg === prev!.topSet.weightKg && topSet.reps < prev!.topSet.reps));
 
   const highWeeklyVolume = subGroupWeeklySets > mrvWeeklySets;
 
-  // 2. Fatigue dissipation / Deload trigger
+  // 2. Fatigue dissipation / Deload trigger (never triggered by normal inter-set drop-off)
   if (
-    (prevChainedRirZero && (performanceDropped || failedMinMajority)) ||
-    (highWeeklyVolume && (failedMinMajority || (latest.avgRir !== null && latest.avgRir <= 0.5)))
+    (prevChainedRirZero && (topSetDropped || twoSessionsBelowMin)) ||
+    (highWeeklyVolume &&
+      (topSetDropped ||
+        twoSessionsBelowMin ||
+        (latest.avgRir !== null && latest.avgRir <= 0.5 && topSet.reps < info.repsMax)))
   ) {
     const canReduceSet = info.plannedSets >= 3;
     const suggestedSets = canReduceSet ? info.plannedSets - 1 : info.plannedSets;
     const deloadWeight =
       workingWeight > 0
-        ? roundToPracticalLoad(workingWeight * (performanceDropped ? 0.95 : 1), info.equipment)
+        ? roundToPracticalLoad(workingWeight * (topSetDropped ? 0.95 : 1), info.equipment)
         : 0;
-    const targetReps = Math.min(info.repsMax, Math.max(info.repsMin, latest.medianReps));
+    const deloadRir = Math.max(2, info.targetRir);
+
+    const perSetReps: number[] = [];
+    for (let i = 0; i < suggestedSets; i++) {
+      const refSet = workingSets[i] ?? workingSets[workingSets.length - 1];
+      const clamped = Math.min(info.repsMax, Math.max(info.repsMin, refSet.reps));
+      perSetReps.push(clamped);
+    }
+
+    const finalWeight = workingWeight > 0 ? deloadWeight : 0;
+    const perSetTargets = buildPerSetTargets(suggestedSets, perSetReps, finalWeight, deloadRir);
+    const targetTotalReps = perSetTargets.reduce((sum, s) => sum + s.suggestedReps, 0);
+    const topTargetReps = perSetTargets[0]?.suggestedReps ?? info.repsMin;
+
     const fatigueReason = highWeeklyVolume
       ? `${subgroupLabel} acumula ${subGroupWeeklySets} series semanales (máx. ref. ${mrvWeeklySets}) con fatiga alta.`
-      : 'Encadenaste sesiones al límite (RIR 0) con caída de rendimiento.';
+      : 'Encadenaste sesiones al límite (RIR 0) con caída en tu Top Set.';
 
     return {
       actionType: 'reduce_fatigue',
-      badgeLabel: canReduceSet ? `Descargar (-1 serie)` : 'Descargar (-5%)',
-      suggestedWeightKg: workingWeight > 0 ? deloadWeight : 0,
-      suggestedReps: targetReps,
+      badgeLabel: canReduceSet ? 'Descargar (-1 serie)' : 'Descargar (-5%)',
+      suggestedWeightKg: finalWeight,
+      suggestedReps: topTargetReps,
       suggestedSets,
       rationale: `${fatigueReason} ${
-        canReduceSet
-          ? `Baja a ${suggestedSets} series`
-          : `Ajusta a ${deloadWeight} kg`
-      } para disipar fatiga y recuperar RIR ${Math.max(1, info.targetRir)}.`,
+        canReduceSet ? `Baja a ${suggestedSets} series` : `Ajusta a ${deloadWeight} kg`
+      } para disipar fatiga y recuperar RIR ${deloadRir}.`,
       lastWeightKg: workingWeight,
-      lastReps: latest.medianReps,
+      lastReps: topSet.reps,
       lastAvgRir: latest.avgRir,
+      repMin: info.repsMin,
+      repMax: info.repsMax,
+      topSetWeightKg: topSet.weightKg,
+      topSetReps: topSet.reps,
+      lastTotalReps: latest.totalReps,
+      targetTotalReps,
+      isDistanceTime,
+      unitLabel,
+      perSetTargets,
     };
   }
 
-  // 3. Increase Weight: hit upper rep limit in majority of sets with RIR >= 1
-  if (hitUpperLimitMajority && noTechnicalFailure) {
+  // 3. Increase Weight: ALL effective working sets reached >= repMax with RIR >= 1
+  if (allSetsAtMax && noTechnicalFailure) {
     const inc = getPracticalIncrementKg(info.equipment, info.movementPattern, workingWeight);
     const nextWeight =
-      info.trackingMode === 'bodyweight_reps' && workingWeight === 0
+      workingWeight === 0
         ? inc
         : Math.round((workingWeight + inc) * 100) / 100;
 
+    const perSetTargets = buildPerSetTargets(
+      info.plannedSets,
+      Array(info.plannedSets).fill(info.repsMin),
+      nextWeight,
+      info.targetRir
+    );
+    const targetTotalReps = perSetTargets.reduce((sum, s) => sum + s.suggestedReps, 0);
+    const maxStr = formatUnitValue(info.repsMax, isDistanceTime, unitLabel);
+    const minStr = formatUnitValue(info.repsMin, isDistanceTime, unitLabel);
+
     return {
       actionType: 'increase_weight',
-      badgeLabel: `Subir carga (+${inc} kg)`,
+      badgeLabel: `Subir a ${nextWeight} kg × ${isDistanceTime ? `${info.repsMin}${unitLabel}` : info.repsMin}`,
       suggestedWeightKg: nextWeight,
       suggestedReps: info.repsMin,
       suggestedSets: info.plannedSets,
       incrementKg: inc,
-      rationale: `Completaste ${setsAtMaxReps}/${workingSets.length} series en ${info.repsMax} reps con ${workingWeight} kg${
+      rationale: `Completaste las ${workingSets.length}/${workingSets.length} series en el techo (${maxStr}) con ${workingWeight} kg${
         latest.avgRir !== null ? ` (RIR ${latest.avgRir})` : ''
-      }. Sube +${inc} kg y reinicia en ${info.repsMin} reps.`,
+      }. Sube +${inc} kg y reinicia todas las series en ${minStr}.`,
       lastWeightKg: workingWeight,
-      lastReps: latest.medianReps,
+      lastReps: topSet.reps,
       lastAvgRir: latest.avgRir,
+      repMin: info.repsMin,
+      repMax: info.repsMax,
+      topSetWeightKg: topSet.weightKg,
+      topSetReps: topSet.reps,
+      lastTotalReps: latest.totalReps,
+      targetTotalReps,
+      isDistanceTime,
+      unitLabel,
+      perSetTargets,
     };
   }
 
-  // 4. Consolidate: below repsMin OR hit repsMax but grinding at RIR 0
-  if (failedMinMajority || !metMinMajority || setsAtZeroRir >= majorityThreshold || !noTechnicalFailure) {
-    const targetReps = failedMinMajority
-      ? info.repsMin
-      : Math.min(info.repsMax, Math.max(info.repsMin, latest.medianReps));
+  // 4. Consolidate: ONLY if all sets hit max at RIR < 1, OR Top Set dropped, OR >=2 sessions below repMin, OR chained RIR <= 0
+  if (
+    (allSetsAtMax && !noTechnicalFailure) ||
+    topSetDropped ||
+    twoSessionsBelowMin ||
+    prevChainedRirZero
+  ) {
+    const cleanRir = Math.max(1, info.targetRir);
+    const perSetReps: number[] = [];
 
-    const reasonDetail = failedMinMajority
-      ? `La última sesión quedó debajo del mínimo (${latest.medianReps} vs ${info.repsMin} reps).`
-      : `Última sesión al fallo (RIR ${latest.avgRir ?? 0}).`;
+    for (let i = 0; i < info.plannedSets; i++) {
+      const refSet = workingSets[i] ?? workingSets[workingSets.length - 1];
+      let nextVal: number;
+      if (allSetsAtMax) {
+        nextVal = info.repsMax;
+      } else if (refSet.reps < info.repsMin) {
+        nextVal = Math.min(info.repsMin, refSet.reps + step);
+      } else {
+        nextVal = Math.min(info.repsMax, refSet.reps);
+      }
+      if (i === 0 && !allSetsAtMax) {
+        nextVal = Math.min(info.repsMax, Math.max(nextVal, Math.min(topSet.reps, info.repsMax)));
+      }
+      perSetReps.push(nextVal);
+    }
+
+    const perSetTargets = buildPerSetTargets(
+      info.plannedSets,
+      perSetReps,
+      workingWeight,
+      cleanRir
+    );
+    const targetTotalReps = perSetTargets.reduce((sum, s) => sum + s.suggestedReps, 0);
+    const topTargetReps = perSetTargets[0]?.suggestedReps ?? info.repsMin;
+
+    let reasonDetail = 'Consolida la técnica antes de añadir más carga.';
+    if (allSetsAtMax && !noTechnicalFailure) {
+      reasonDetail = `Alcanzaste ${formatUnitValue(info.repsMax, isDistanceTime, unitLabel)} en todas las series, pero al fallo (RIR ${latest.avgRir ?? 0}).`;
+    } else if (topSetDropped) {
+      reasonDetail = `El Top Set cayó frente a la sesión previa (${workingWeight} kg × ${formatUnitValue(topSet.reps, isDistanceTime, unitLabel)}).`;
+    } else if (twoSessionsBelowMin) {
+      reasonDetail = `Acumulas 2 sesiones seguidas por debajo del mínimo de ${formatUnitValue(info.repsMin, isDistanceTime, unitLabel)}.`;
+    } else if (prevChainedRirZero) {
+      reasonDetail = `Dos sesiones consecutivas al límite (RIR ${latest.avgRir ?? 0}).`;
+    }
 
     return {
       actionType: 'consolidate',
-      badgeLabel: 'Consolidar técnica',
+      badgeLabel: 'Consolidar carga',
       suggestedWeightKg: workingWeight,
-      suggestedReps: targetReps,
+      suggestedReps: topTargetReps,
       suggestedSets: info.plannedSets,
-      rationale: `${reasonDetail} Mantén ${workingWeight} kg buscando ${targetReps} reps limpias con RIR ≥ 1 antes de subir carga.`,
+      rationale: `${reasonDetail} Mantén ${workingWeight} kg consolidando ${formatUnitValue(topTargetReps, isDistanceTime, unitLabel)} en Top Set con RIR ≥ 1.`,
       lastWeightKg: workingWeight,
-      lastReps: latest.medianReps,
+      lastReps: topSet.reps,
       lastAvgRir: latest.avgRir,
+      repMin: info.repsMin,
+      repMax: info.repsMax,
+      topSetWeightKg: topSet.weightKg,
+      topSetReps: topSet.reps,
+      lastTotalReps: latest.totalReps,
+      targetTotalReps,
+      isDistanceTime,
+      unitLabel,
+      perSetTargets,
     };
   }
 
-  // 5. Increase Reps: inside [repsMin, repsMax) with RIR >= 1
-  const nextReps = Math.min(info.repsMax, Math.max(info.repsMin, latest.medianReps + 1));
-  const repDelta = Math.max(1, nextReps - latest.medianReps);
+  // 5. Increase Reps / Time / Distance (Double Progression with normal inter-set fatigue)
+  const perSetReps: number[] = [];
+  for (let i = 0; i < info.plannedSets; i++) {
+    const refSet = workingSets[i] ?? workingSets[workingSets.length - 1];
+    let targetForSet =
+      refSet.reps >= info.repsMax
+        ? info.repsMax
+        : Math.min(info.repsMax, refSet.reps + step);
+
+    // Never drop S1 below the previous Top Set (capped at repMax) or repMin
+    if (i === 0) {
+      const topFloor = Math.min(info.repsMax, Math.max(info.repsMin, topSet.reps));
+      targetForSet = Math.max(targetForSet, topFloor);
+    }
+
+    perSetReps.push(targetForSet);
+  }
+
+  const perSetTargets = buildPerSetTargets(
+    info.plannedSets,
+    perSetReps,
+    workingWeight,
+    info.targetRir
+  );
+  const targetTotalReps = perSetTargets.reduce((sum, s) => sum + s.suggestedReps, 0);
+  const topTargetReps = perSetTargets[0]?.suggestedReps ?? info.repsMin;
+  const totalDelta = targetTotalReps - latest.totalReps;
+  const unitName = isDistanceTime ? unitLabel : 'reps';
+
+  const badgeLabel =
+    totalDelta > 0
+      ? `+${totalDelta} ${unitName} totales (${latest.totalReps}→${targetTotalReps})`
+      : `Meta ${formatUnitValue(topTargetReps, isDistanceTime, unitLabel)}`;
 
   return {
     actionType: 'increase_reps',
-    badgeLabel: `+${repDelta} rep objetivo`,
+    badgeLabel,
     suggestedWeightKg: workingWeight,
-    suggestedReps: nextReps,
+    suggestedReps: topTargetReps,
     suggestedSets: info.plannedSets,
-    rationale: `Buen margen con ${workingWeight} kg (${latest.medianReps} reps${
-      latest.avgRir !== null ? ` · RIR ${latest.avgRir}` : ''
-    }). Mantén la carga e intenta ${nextReps} reps rumbo al techo de ${info.repsMax}.`,
+    rationale: `Top Set en ${workingWeight} kg × ${formatUnitValue(topSet.reps, isDistanceTime, unitLabel)}${
+      latest.avgRir !== null ? ` (RIR ${latest.avgRir})` : ''
+    }. Mantén ${workingWeight} kg e intenta llevar el volumen total de ${latest.totalReps} a ${targetTotalReps} ${unitName} rumbo al techo de ${info.repsMax} en todas las series.`,
     lastWeightKg: workingWeight,
-    lastReps: latest.medianReps,
+    lastReps: topSet.reps,
     lastAvgRir: latest.avgRir,
+    repMin: info.repsMin,
+    repMax: info.repsMax,
+    topSetWeightKg: topSet.weightKg,
+    topSetReps: topSet.reps,
+    lastTotalReps: latest.totalReps,
+    targetTotalReps,
+    isDistanceTime,
+    unitLabel,
+    perSetTargets,
   };
 }

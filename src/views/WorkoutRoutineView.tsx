@@ -388,18 +388,45 @@ export const WorkoutRoutineView: React.FC = () => {
     }
   };
 
-  const formatProgTarget = (prog: ProgressionRecommendation) => {
-    const base =
+  const formatProgTarget = (prog: ProgressionRecommendation, includePrefix = false) => {
+    const unit = prog.isDistanceTime ? prog.unitLabel || 's' : 'reps';
+    const repUnitSuffix = prog.isDistanceTime ? unit : '';
+    const repValueWithUnit = prog.isDistanceTime
+      ? `${prog.suggestedReps}${unit}`
+      : `${prog.suggestedReps}`;
+    const weightPart =
       prog.suggestedWeightKg !== null && prog.suggestedWeightKg > 0
-        ? `${prog.suggestedWeightKg} kg × ${prog.suggestedReps}`
-        : `${prog.suggestedReps} reps`;
-    if (prog.actionType === 'increase_weight' && prog.incrementKg) {
-      return `${base} (+${prog.incrementKg} kg)`;
+        ? `${prog.suggestedWeightKg} kg`
+        : '';
+
+    if (prog.actionType === 'increase_weight') {
+      return weightPart
+        ? `Subir a ${weightPart} × ${repValueWithUnit}`
+        : `Subir a ${prog.suggestedReps}${repUnitSuffix || ' reps'}`;
     }
+
+    if (prog.actionType === 'increase_reps') {
+      const hasTotalDelta =
+        typeof prog.lastTotalReps === 'number' &&
+        typeof prog.targetTotalReps === 'number' &&
+        prog.targetTotalReps > prog.lastTotalReps;
+      const prefix = includePrefix ? 'Meta: ' : '';
+      if (hasTotalDelta) {
+        const delta = prog.targetTotalReps! - prog.lastTotalReps!;
+        return `${prefix}${weightPart ? `${weightPart} · ` : ''}+${delta} ${unit} totales (${prog.lastTotalReps}→${prog.targetTotalReps})`;
+      }
+      return `${prefix}${weightPart ? `${weightPart} × ` : ''}${prog.suggestedReps}${repUnitSuffix || ' reps'}`;
+    }
+
     if (prog.actionType === 'reduce_fatigue') {
-      return `${base} · ${prog.suggestedSets} series`;
+      return `Descarga: ${weightPart ? `${weightPart} × ` : ''}${repValueWithUnit} · ${prog.suggestedSets} series`;
     }
-    return `${base} · ${prog.badgeLabel}`;
+
+    if (prog.actionType === 'consolidate') {
+      return `Consolidar: ${weightPart ? `${weightPart} × ` : ''}${prog.suggestedReps}${repUnitSuffix || ' reps'}`;
+    }
+
+    return `Base: ${weightPart ? `${weightPart} × ` : ''}${prog.suggestedReps}${repUnitSuffix || ' reps'} · RIR 2-3`;
   };
 
   return (
@@ -490,10 +517,12 @@ export const WorkoutRoutineView: React.FC = () => {
                     {currentDay.exercises.map(cfg => {
                       const resolved = resolvePlannedExerciseDisplay(cfg);
                       const prog = dayProgressionMap.get(cfg.id);
+                      const repUnit =
+                        resolved.trackingMode === 'distance_time' ? prog?.unitLabel || 's' : '';
                       const repRange =
                         cfg.repsMin === cfg.repsMax
-                          ? `${cfg.repsMin}`
-                          : `${cfg.repsMin}-${cfg.repsMax}`;
+                          ? `${cfg.repsMin}${repUnit}`
+                          : `${cfg.repsMin}-${cfg.repsMax}${repUnit}`;
 
                       return (
                         <li key={cfg.id} className="px-4 py-3.5 flex flex-col gap-1">
@@ -510,8 +539,8 @@ export const WorkoutRoutineView: React.FC = () => {
                               {formatMuscleSubgroupLabel(resolved.muscleGroup, resolved.name)}
                             </span>
                             {prog && (
-                              <span className="text-primary font-medium tabular-nums shrink-0">
-                                Meta: {formatProgTarget(prog)}
+                              <span className="text-primary font-medium tabular-nums shrink-0 text-right">
+                                {formatProgTarget(prog, true)}
                               </span>
                             )}
                           </div>
@@ -935,10 +964,12 @@ export const WorkoutRoutineView: React.FC = () => {
                           const isExpanded = expandedProgressionId === cfg.id;
                           const isFirst = index === 0;
                           const isLast = index === currentDay.exercises.length - 1;
+                          const repUnit =
+                            resolved.trackingMode === 'distance_time' ? prog?.unitLabel || 's' : '';
                           const repRange =
                             cfg.repsMin === cfg.repsMax
-                              ? `${cfg.repsMin}`
-                              : `${cfg.repsMin}-${cfg.repsMax}`;
+                              ? `${cfg.repsMin}${repUnit}`
+                              : `${cfg.repsMin}-${cfg.repsMax}${repUnit}`;
 
                           return (
                             <div key={cfg.id} className="p-5 flex flex-col gap-3">
@@ -1074,7 +1105,7 @@ export const WorkoutRoutineView: React.FC = () => {
                                     }
                                     className="text-left text-primary font-medium hover:underline cursor-pointer tabular-nums inline-flex items-center gap-1"
                                   >
-                                    <span>Meta hoy: {formatProgTarget(prog)}</span>
+                                    <span>{formatProgTarget(prog, true)}</span>
                                     <span className="material-symbols-outlined text-[14px]">
                                       {isExpanded ? 'expand_less' : 'info'}
                                     </span>
