@@ -43,7 +43,7 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
               VigorCore
             </span>
             <p className="text-xs text-on-surface-variant">
-              Espacio privado de entrenamiento de fuerza y nutrición estructurada.
+              Aislamiento estricto de datos por cuenta · Soporte PWA offline-first.
             </p>
           </div>
 
@@ -53,24 +53,24 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
           >
             <button
               type="button"
-              onClick={() => onNavigateSection('modulos')}
+              onClick={() => onNavigateSection('preview')}
               className="hover:text-on-background hover:underline underline-offset-4 transition-colors duration-150 cursor-pointer py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             >
-              Módulos
+              Vista previa
             </button>
             <button
               type="button"
-              onClick={() => onNavigateSection('confianza')}
+              onClick={() => onNavigateSection('pilares')}
               className="hover:text-on-background hover:underline underline-offset-4 transition-colors duration-150 cursor-pointer py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             >
-              Modelo de acceso
+              Pilares
             </button>
             <button
               type="button"
-              onClick={() => onNavigateSection('como-funciona')}
+              onClick={() => onNavigateSection('comparativa')}
               className="hover:text-on-background hover:underline underline-offset-4 transition-colors duration-150 cursor-pointer py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             >
-              Cómo funciona
+              Comparativa
             </button>
             <button
               type="button"
