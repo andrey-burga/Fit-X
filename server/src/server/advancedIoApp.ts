@@ -58,6 +58,10 @@ import {
   HttpSecurityPolicy,
   type CorsHandlingMode,
 } from '../security/httpSecurityPolicy.js';
+import {
+  resolveFrontendBaseUrl,
+  sendPasswordResetEmail,
+} from '../services/emailService.js';
 import { AdminGovernanceService } from '../services/adminGovernanceService.js';
 import { AthleteDataService } from '../services/athleteDataService.js';
 
@@ -725,8 +729,9 @@ function createPostgresBackedAuthRuntime(
       );
       return res.updated;
     },
-    async sendPasswordReset(_email: string): Promise<void> {
-      return;
+    async sendPasswordReset(email: string): Promise<void> {
+      const resetUrl = `${resolveFrontendBaseUrl()}/recuperar-password`;
+      await sendPasswordResetEmail(email, resetUrl);
     },
   };
 }

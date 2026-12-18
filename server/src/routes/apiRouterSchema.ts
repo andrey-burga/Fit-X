@@ -35,6 +35,11 @@ import { redactSecretsFromString } from '../sdk/catalystSdkBridge.js';
 import type { AthleteDataService } from '../services/athleteDataService.js';
 import { NutritionistService } from '../services/nutritionistService.js';
 import {
+  resolveFrontendBaseUrl,
+  sendAdminInviteEmail,
+  sendNutritionistInviteEmail,
+} from '../services/emailService.js';
+import {
   bulkImportGlobalFoods,
   createGlobalFood,
   deleteGlobalFood,
@@ -955,6 +960,16 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
         );
       }
       const res = await ctx.adminService.createInvitation(actor, targetEmail, rawRole);
+      const inviteUrl = `${resolveFrontendBaseUrl()}/accept-invitation?inviteId=${encodeURIComponent(res.inviteId)}&token=${encodeURIComponent(res.rawToken)}`;
+      void sendAdminInviteEmail(targetEmail, inviteUrl, rawRole).catch(err => {
+        console.error(
+          JSON.stringify({
+            event: 'EMAIL_SEND_ERROR',
+            flow: 'admin_invite',
+            message: err instanceof Error ? err.message : 'Unknown error',
+          })
+        );
+      });
       return { status: 201, headers: ctx.corsHeaders, body: { success: true, ...res } };
     },
   },
@@ -2317,6 +2332,17 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
       const email = typeof body.email === 'string' ? body.email : '';
       const coachNote = typeof body.coachNote === 'string' ? body.coachNote : undefined;
       const res = await ctx.nutritionistService.inviteClient(actor, email, coachNote);
+      const appUrl = `${resolveFrontendBaseUrl()}/guia-y-ajustes`;
+      const nutritionistName = (actor.displayName || actor.email || 'Tu nutricionista').trim();
+      void sendNutritionistInviteEmail(res.client.email, nutritionistName, appUrl).catch(err => {
+        console.error(
+          JSON.stringify({
+            event: 'EMAIL_SEND_ERROR',
+            flow: 'nutritionist_invite',
+            message: err instanceof Error ? err.message : 'Unknown error',
+          })
+        );
+      });
       return {
         status: res.alreadyPending ? 200 : 201,
         headers: ctx.corsHeaders,
