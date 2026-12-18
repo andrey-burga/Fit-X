@@ -82,18 +82,13 @@ export function getPool(): Pool {
     connectionString,
     ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
     max: Number(process.env.PG_POOL_MAX || 10),
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 10_000,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 10000,
   };
 
   const pool = new Pool(config);
   pool.on('error', (err: Error) => {
-    console.error(
-      JSON.stringify({
-        event: 'VIGORCORE_PG_POOL_ERROR',
-        message: err instanceof Error ? err.message : 'Unexpected PostgreSQL pool error',
-      })
-    );
+    console.error('PG_POOL_ERROR', err);
   });
 
   poolInstance = pool;
@@ -114,6 +109,10 @@ export async function withTransaction<R>(
 ): Promise<R> {
   const pool = getPool();
   const client = await pool.connect();
+  const onClientError = (err: Error) => {
+    console.error('PG_POOL_CLIENT_ERROR', err);
+  };
+  client.on('error', onClientError);
   try {
     await client.query('BEGIN');
     const result = await fn(client);
@@ -127,6 +126,7 @@ export async function withTransaction<R>(
     }
     throw err;
   } finally {
+    client.off('error', onClientError);
     client.release();
   }
 }

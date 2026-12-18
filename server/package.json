@@ -5,7 +5,7 @@
   "type": "module",
   "description": "VigorCore API server for Render + Neon PostgreSQL",
   "engines": {
-    "node": ">=20"
+    "node": "22.x"
   },
   "scripts": {
     "build": "tsc",
