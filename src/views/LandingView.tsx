@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Moon, Sun, Check, ArrowRight } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useTheme } from '../context/ThemeContext';
 import { PublicFooter } from '../components/layout/PublicFooter';
+import { warmupBackendSilently } from '../services/catalystClient';
 
 type PreviewTab = 'en-vivo' | 'bloque' | 'nutricion';
 type DayTypeOption = 'base' | 'fuerza' | 'fondo';
@@ -139,6 +140,10 @@ export const LandingView: React.FC = () => {
   const isDark = theme === 'dark';
 
   const [previewTab, setPreviewTab] = useState<PreviewTab>('en-vivo');
+
+  useEffect(() => {
+    warmupBackendSilently();
+  }, []);
   const [checkedSets, setCheckedSets] = useState<Record<number, boolean>>(() => ({
     1: true,
     2: true,

@@ -64,7 +64,15 @@ export interface HttpTransportConfig {
   timeoutMs?: number;
   maxRetries?: number;
   retryDelayMs?: number;
+  retryDelaysMs?: number[];
   defaultHeaders?: Record<string, string>;
+}
+
+export interface HttpRetryInfo {
+  attempt: number;
+  maxRetries: number;
+  delayMs: number;
+  error: CleanSlateRepositoryError;
 }
 
 export interface HttpRequestOptions<TBody = unknown> {
@@ -77,6 +85,7 @@ export interface HttpRequestOptions<TBody = unknown> {
   idempotent?: boolean;
   maxRetries?: number;
   retryDelaysMs?: number[];
+  onRetry?: (info: HttpRetryInfo) => void;
   autoRefreshCsrfOn403?: boolean;
   preSessionExchange?: boolean;
 }
@@ -169,6 +178,7 @@ export class CatalystHttpTransport {
   private readonly timeoutMs?: number;
   private readonly maxRetries: number;
   private readonly retryDelayMs: number;
+  private readonly retryDelaysMs?: number[];
   private readonly defaultHeaders: Record<string, string>;
 
   constructor(config: HttpTransportConfig) {
@@ -197,6 +207,7 @@ export class CatalystHttpTransport {
     this.timeoutMs = config.timeoutMs;
     this.maxRetries = Math.max(0, Math.floor(config.maxRetries ?? 0));
     this.retryDelayMs = Math.max(0, Math.floor(config.retryDelayMs ?? 25));
+    this.retryDelaysMs = config.retryDelaysMs;
     this.defaultHeaders = { ...(config.defaultHeaders ?? {}) };
   }
 
@@ -228,8 +239,15 @@ export class CatalystHttpTransport {
     if (err.code === 'REQUEST_ABORTED' || err.code === 'CSRF_TOKEN_MISSING') {
       return false;
     }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return false;
+    }
+    const isColdStartAuthLogin = options.method === 'POST' && options.path === '/api/v1/auth/login';
     const idempotentAllowed =
-      options.method === 'GET' || options.method === 'PUT' || options.idempotent === true;
+      options.method === 'GET' ||
+      options.method === 'PUT' ||
+      options.idempotent === true ||
+      isColdStartAuthLogin;
     if (!idempotentAllowed) {
       return false;
     }
@@ -349,12 +367,18 @@ export class CatalystHttpTransport {
         }
 
         if (attempt < retryBudget && this.isSafeToRetry(options, repoErr)) {
-          const customDelay = options.retryDelaysMs?.[attempt];
+          const customDelay = options.retryDelaysMs?.[attempt] ?? this.retryDelaysMs?.[attempt];
           const delayMs =
             typeof customDelay === 'number' && Number.isFinite(customDelay) && customDelay >= 0
               ? customDelay
               : this.retryDelayMs * (attempt + 1);
           attempt += 1;
+          options.onRetry?.({
+            attempt,
+            maxRetries: retryBudget,
+            delayMs,
+            error: repoErr,
+          });
           await waitWithAbort(delayMs, options.signal);
           continue;
         }
@@ -421,10 +445,14 @@ export class CatalystHttpTransport {
           : typeof errRecord.code === 'string' && errRecord.code.trim()
             ? errRecord.code
             : mapStatusToDefaultCode(response.status);
+      const fallbackMessage =
+        response.status === 502 || response.status === 503 || response.status === 504
+          ? 'El servidor está iniciando o temporalmente no disponible. Intenta de nuevo en unos segundos.'
+          : `Error HTTP ${response.status} en ${options.method} ${options.path}`;
       const message =
         typeof errRecord.message === 'string' && errRecord.message.trim()
           ? errRecord.message
-          : `Error HTTP ${response.status} en ${options.method} ${options.path}`;
+          : fallbackMessage;
       if (response.status === 401 && SESSION_INVALIDATING_401_CODES.has(code)) {
         this.csrfProvider?.clear?.();
       }
@@ -476,6 +504,10 @@ export class CatalystHttpTransport {
       return JSON.parse(rawText) as unknown;
     } catch {
       if (!response.ok) {
+        const trimmed = rawText.trim();
+        if (trimmed.startsWith('<')) {
+          return null;
+        }
         return { message: rawText.slice(0, 300) };
       }
       throw new CleanSlateRepositoryError(

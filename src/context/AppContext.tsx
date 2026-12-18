@@ -218,7 +218,11 @@ interface AppContextType {
   isLoggingOut: boolean;
   loginWithGoogle: () => Promise<{ success: boolean; error?: string }>;
   completeCatalystSession: () => Promise<{ success: boolean; error?: string }>;
-  loginWithEmail: (email: string, password: string) => Promise<{ success: boolean; error?: string; verificationRequired?: boolean }>;
+  loginWithEmail: (
+    email: string,
+    password: string,
+    options?: { onWakingUp?: () => void }
+  ) => Promise<{ success: boolean; error?: string; verificationRequired?: boolean }>;
   registerWithInvitation: (input: {
     inviteId: string;
     token: string;
@@ -2504,14 +2508,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const loginWithEmail = async (
     email: string,
-    password: string
+    password: string,
+    options?: { onWakingUp?: () => void }
   ): Promise<{ success: boolean; error?: string; verificationRequired?: boolean }> => {
     try {
       setIsDemoMode(false);
       localStorage.setItem('vigor_is_demo', 'false');
       setAuthError(null);
 
-      const sessionResult = await authRepo.login(email, password);
+      const sessionResult = await authRepo.login(email, password, {
+        onColdStartRetry: () => options?.onWakingUp?.(),
+      });
       const uid = extractSessionUid(sessionResult);
       if (!uid) {
         throw new CleanSlateRepositoryError(

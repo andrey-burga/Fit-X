@@ -175,7 +175,13 @@ export class CatalystHttpAuthRepository {
     return token;
   }
 
-  async login(email: string, password: string): Promise<HttpAuthSessionResult> {
+  async login(
+    email: string,
+    password: string,
+    options?: {
+      onColdStartRetry?: (info: { attempt: number; maxRetries: number; delayMs: number }) => void;
+    }
+  ): Promise<HttpAuthSessionResult> {
     const normalizedEmail = email.trim();
     if (!normalizedEmail || !password) {
       throw new CleanSlateRepositoryError(
@@ -191,6 +197,13 @@ export class CatalystHttpAuthRepository {
       path: '/api/v1/auth/login',
       preSessionExchange: true,
       body: { email: normalizedEmail, password },
+      onRetry: info => {
+        options?.onColdStartRetry?.({
+          attempt: info.attempt,
+          maxRetries: info.maxRetries,
+          delayMs: info.delayMs,
+        });
+      },
     });
 
     const normalized = normalizeAuthPayload(res.data);

@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { UserAvatar } from '../layout/UserAvatar';
 import { formatUserRoleLabel } from '../../utils/roleDisplay';
-import { navigateBrowserPath } from '../../services/catalystClient';
+import { navigateBrowserPath, warmupBackendSilently } from '../../services/catalystClient';
 
 export const AuthModal: React.FC = () => {
   const {
@@ -22,13 +22,21 @@ export const AuthModal: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isWakingServer, setIsWakingServer] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isAuthModalOpen && (!isAuthenticated || isDemoMode)) {
+      warmupBackendSilently();
+    }
+  }, [isAuthModalOpen, isAuthenticated, isDemoMode]);
 
   if (!isAuthModalOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setIsWakingServer(false);
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !password) {
       setErrorMessage('Ingresa tu correo electrónico y contraseña.');
@@ -37,7 +45,9 @@ export const AuthModal: React.FC = () => {
 
     setIsSubmitting(true);
     try {
-      const result = await loginWithEmail(trimmedEmail, password);
+      const result = await loginWithEmail(trimmedEmail, password, {
+        onWakingUp: () => setIsWakingServer(true),
+      });
       if (result.success) {
         setPassword('');
         closeAuthModal();
@@ -48,6 +58,7 @@ export const AuthModal: React.FC = () => {
       setErrorMessage(err?.message || 'Error al iniciar sesión.');
     } finally {
       setIsSubmitting(false);
+      setIsWakingServer(false);
     }
   };
 
@@ -249,8 +260,19 @@ export const AuthModal: React.FC = () => {
                   <span className={`material-symbols-outlined text-base ${isSubmitting ? 'animate-spin' : ''}`}>
                     {isSubmitting ? 'progress_activity' : 'login'}
                   </span>
-                  <span>{isSubmitting ? 'Iniciando sesión...' : 'Iniciar sesión'}</span>
+                  <span>
+                    {isSubmitting
+                      ? isWakingServer
+                        ? 'Despertando servidor, un momento...'
+                        : 'Iniciando sesión...'
+                      : 'Iniciar sesión'}
+                  </span>
                 </button>
+                {isSubmitting && isWakingServer && (
+                  <p className="text-[11px] text-center text-on-surface-variant">
+                    El servidor estuvo inactivo y está iniciando. Reintentando conexión…
+                  </p>
+                )}
               </form>
 
               <div className="flex items-center justify-center">

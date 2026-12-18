@@ -7,9 +7,9 @@
  * invitation activation shortcut, and Local Demo Mode.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { navigateBrowserPath } from '../services/catalystClient';
+import { navigateBrowserPath, warmupBackendSilently } from '../services/catalystClient';
 
 export const LoginView: React.FC = () => {
   const {
@@ -25,11 +25,17 @@ export const LoginView: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isWakingServer, setIsWakingServer] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    warmupBackendSilently();
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setIsWakingServer(false);
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !password) {
@@ -39,7 +45,9 @@ export const LoginView: React.FC = () => {
 
     setIsSubmitting(true);
     try {
-      const result = await loginWithEmail(trimmedEmail, password);
+      const result = await loginWithEmail(trimmedEmail, password, {
+        onWakingUp: () => setIsWakingServer(true),
+      });
       if (!result.success) {
         setErrorMessage(result.error || 'No se pudo iniciar sesión. Verifica tus credenciales.');
       }
@@ -47,6 +55,7 @@ export const LoginView: React.FC = () => {
       setErrorMessage(err?.message || 'Error al conectar con el servidor de autenticación.');
     } finally {
       setIsSubmitting(false);
+      setIsWakingServer(false);
     }
   };
 
@@ -61,7 +70,7 @@ export const LoginView: React.FC = () => {
     showToast('Modo Demostración activado como Camilo R.', 'success');
   };
 
-  const visibleError = errorMessage || authError;
+  const visibleError = isSubmitting ? null : (errorMessage || authError);
 
   return (
     <div className="min-h-screen bg-surface flex flex-col justify-center items-center px-4 sm:px-6 lg:px-8 pt-[calc(var(--sat)+1rem)] pb-[max(1rem,var(--sab))] sm:py-6 lg:py-8 antialiased">
@@ -200,8 +209,19 @@ export const LoginView: React.FC = () => {
               <span className={`material-symbols-outlined text-lg ${isSubmitting ? 'animate-spin' : ''}`}>
                 {isSubmitting ? 'progress_activity' : 'login'}
               </span>
-              <span>{isSubmitting ? 'Verificando acceso...' : 'Iniciar sesión'}</span>
+              <span>
+                {isSubmitting
+                  ? isWakingServer
+                    ? 'Despertando servidor, un momento...'
+                    : 'Verificando acceso...'
+                  : 'Iniciar sesión'}
+              </span>
             </button>
+            {isSubmitting && isWakingServer && (
+              <p className="text-[11px] text-center text-on-surface-variant">
+                El servidor estuvo inactivo y está iniciando. Reintentando conexión automáticamente…
+              </p>
+            )}
           </form>
 
           <div className="flex items-center justify-center">
