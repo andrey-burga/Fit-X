@@ -10,7 +10,7 @@
 
 import { ROUTE_CONTRACT_SPECS } from './routeContracts';
 
-export type UserRole = 'athlete' | 'admin' | 'superadmin';
+export type UserRole = 'athlete' | 'nutritionist' | 'admin' | 'superadmin';
 export type AccountStatus = 'active' | 'suspended';
 export type InviteStatus = 'pending' | 'redeeming' | 'redeemed' | 'revoked' | 'expired';
 
@@ -552,7 +552,7 @@ export interface NotificationRecord {
 export interface AdminInvitationModel {
   inviteId: string;
   emailNormalized: string;
-  targetRole: 'athlete' | 'admin';
+  targetRole: 'athlete' | 'nutritionist' | 'admin';
   status: InviteStatus;
   rawTokenPreview?: string; // Mock-only preview token for UI testing
   createdBy: string;

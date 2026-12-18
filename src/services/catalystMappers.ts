@@ -137,7 +137,7 @@ export function toCleanEquipment(eq?: string): CleanEquipmentRequired {
 
 export function resolveUserRole(actorOrProfile: Record<string, unknown> | null | undefined): UserRole {
   const role = actorOrProfile?.role;
-  if (role === 'superadmin' || role === 'admin') return role;
+  if (role === 'superadmin' || role === 'admin' || role === 'nutritionist') return role;
   return 'athlete';
 }
 

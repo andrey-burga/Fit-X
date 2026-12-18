@@ -326,7 +326,7 @@ export async function revokeUserSessions(
  */
 export async function createInvitation(
   targetEmail: string,
-  targetRole: 'athlete' | 'admin'
+  targetRole: 'athlete' | 'nutritionist' | 'admin'
 ): Promise<{ inviteId: string; rawToken: string; inviteLink: string; expiresAt: string }> {
   const { actorUid, isDemo } = resolveActorContext();
   const origin =

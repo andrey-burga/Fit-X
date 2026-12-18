@@ -835,7 +835,7 @@ function isTimeoutError(err: unknown): boolean {
   return err instanceof CatalystTimeoutError || Boolean((err as { isTimeout?: boolean })?.isTimeout);
 }
 
-const VALID_USER_ROLES = new Set<UserRole>(['athlete', 'admin', 'superadmin']);
+const VALID_USER_ROLES = new Set<UserRole>(['athlete', 'nutritionist', 'admin', 'superadmin']);
 
 function redactAuthGuardErrorText(raw: string): string {
   let text = String(raw || 'Unknown Data Store error');

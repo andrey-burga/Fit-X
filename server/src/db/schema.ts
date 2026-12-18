@@ -145,6 +145,23 @@ const SCHEMA_STATEMENTS: readonly string[] = [
 
   `CREATE INDEX IF NOT EXISTS idx_ai_analysis_cache_created_at
     ON ai_analysis_cache (created_at DESC);`,
+
+  `CREATE TABLE IF NOT EXISTS nutritionist_clients (
+    id UUID PRIMARY KEY,
+    nutritionist_id TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    client_id TEXT NOT NULL REFERENCES users(uid) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'revoked')),
+    coach_note TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (nutritionist_id, client_id)
+  );`,
+
+  `CREATE INDEX IF NOT EXISTS idx_nutritionist_clients_nutri_status
+    ON nutritionist_clients (nutritionist_id, status);`,
+
+  `CREATE INDEX IF NOT EXISTS idx_nutritionist_clients_client_status
+    ON nutritionist_clients (client_id, status);`,
 ];
 
 let pendingMigration: Promise<{ initialized: boolean; skipped: boolean }> | null = null;
@@ -183,6 +200,7 @@ export async function ensureDatabaseSchema(): Promise<{
             'global_foods',
             'global_exercises',
             'ai_analysis_cache',
+            'nutritionist_clients',
           ],
         })
       );

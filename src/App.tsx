@@ -31,6 +31,7 @@ import { CardioHiitView } from './views/CardioHiitView';
 import { TrainingProgressView } from './views/TrainingProgressView';
 import { OnboardingView } from './views/OnboardingView';
 import { AthleteProfileView } from './views/AthleteProfileView';
+import { NutritionistPanelView } from './views/NutritionistPanelView';
 import { AdminUsersView } from './views/AdminUsersView';
 import { AcceptInvitationView } from './views/AcceptInvitationView';
 
@@ -159,6 +160,19 @@ const AppContent: React.FC = () => {
         return <CardioHiitView />;
       case 'progreso-del-entrenamiento':
         return <TrainingProgressView />;
+      case 'panel-nutricionista':
+        if (currentUserRole !== 'nutritionist') {
+          return (
+            <div className="p-space-xl text-center max-w-md mx-auto my-16">
+              <span className="material-symbols-outlined text-5xl text-rose-500 mb-2">gpp_bad</span>
+              <h2 className="text-xl font-bold">Acceso Denegado</h2>
+              <p className="text-sm text-on-surface-variant mt-2">
+                Esta sección está reservada exclusivamente para cuentas con rol de nutricionista.
+              </p>
+            </div>
+          );
+        }
+        return <NutritionistPanelView />;
       case 'admin-usuarios':
         if (currentUserRole !== 'admin' && currentUserRole !== 'superadmin') {
           return (

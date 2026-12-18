@@ -22,7 +22,7 @@ export type TableName =
   | 'AuditLogs'
   | 'SystemControl';
 
-export type UserRole = 'athlete' | 'admin' | 'superadmin';
+export type UserRole = 'athlete' | 'nutritionist' | 'admin' | 'superadmin';
 export type AccountStatus = 'active' | 'suspended';
 export type InviteStatus = 'pending' | 'redeeming' | 'redeemed' | 'revoked' | 'expired';
 
@@ -399,7 +399,7 @@ export interface AdminInvitationItem {
   pk: string; // INVITE#<inviteId>
   inviteId: string;
   emailNormalized: string;
-  targetRole: 'athlete' | 'admin';
+  targetRole: 'athlete' | 'nutritionist' | 'admin';
   status: InviteStatus;
   tokenHash: string;
   createdBy: string;

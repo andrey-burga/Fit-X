@@ -13,6 +13,7 @@ const ROLE_DISPLAY_LABELS: Record<string, string> = {
   'Atleta Pro': 'Atleta Pro',
   Coach: 'Entrenador',
   Nutricionista: 'Nutricionista',
+  nutritionist: 'Nutricionista',
   athlete: 'Atleta',
   admin: 'Administrador',
   superadmin: 'Superadministrador',
@@ -41,5 +42,6 @@ export const PRIVATE_ROUTE_META: Partial<Record<NavigationPath, PrivateRouteMeta
   'registro-de-entrenamiento': { title: 'Registro de Entrenamiento', section: 'Entrenamiento' },
   'cardio-y-hiit': { title: 'Running & Cardio', section: 'Entrenamiento' },
   'progreso-del-entrenamiento': { title: 'Progreso del Entrenamiento', section: 'Entrenamiento' },
+  'panel-nutricionista': { title: 'Panel Nutricionista', section: 'Nutrición' },
   'admin-usuarios': { title: 'Gestión de Usuarios', section: 'Administración' },
 };

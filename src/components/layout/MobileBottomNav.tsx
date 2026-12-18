@@ -18,6 +18,7 @@ const MORE_ROUTES: NavigationPath[] = [
   'progreso-del-entrenamiento',
   'guia-y-ajustes',
   'perfil-atleta',
+  'panel-nutricionista',
   'admin-usuarios',
 ];
 

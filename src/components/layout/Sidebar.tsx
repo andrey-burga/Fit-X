@@ -79,6 +79,7 @@ export const Sidebar: React.FC = () => {
     </div>
   );
 
+  const isNutritionist = currentUserRole === 'nutritionist';
   const isAdmin = currentUserRole === 'admin' || currentUserRole === 'superadmin';
   const isProfileActive = currentPath === 'perfil-atleta';
 
@@ -114,6 +115,11 @@ export const Sidebar: React.FC = () => {
             {renderNavSection('General', generalNav)}
             {renderNavSection('Entrenamiento', trainingNav)}
             {renderNavSection('Nutrición', nutritionNav)}
+
+            {isNutritionist &&
+              renderNavSection('Nutricionista', [
+                { id: 'panel-nutricionista', label: 'Panel de Clientes', icon: 'clinical_notes' },
+              ])}
 
             {isAdmin &&
               renderNavSection('Administración', [

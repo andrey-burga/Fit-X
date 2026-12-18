@@ -21,6 +21,7 @@ const SHORT_VIEW_TITLES: Partial<Record<NavigationPath, string>> = {
   'lista-de-compras': 'Lista de Compras',
   'guia-y-ajustes': 'Protocolo',
   'perfil-atleta': 'Perfil del Atleta',
+  'panel-nutricionista': 'Panel Nutricionista',
   'admin-usuarios': 'Administración',
   onboarding: 'Configuración',
 };

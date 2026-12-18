@@ -182,7 +182,7 @@ export const AdminUsersView: React.FC = () => {
 
   // Form states
   const [inviteEmail, setInviteEmail] = useState<string>('');
-  const [inviteRole, setInviteRole] = useState<'athlete' | 'admin'>('athlete');
+  const [inviteRole, setInviteRole] = useState<'athlete' | 'nutritionist' | 'admin'>('athlete');
   const [generatedInviteLink, setGeneratedInviteLink] = useState<string | null>(null);
   const [inviteCopied, setInviteCopied] = useState<boolean>(false);
   const [actionReason, setActionReason] = useState<string>('');
@@ -1187,6 +1187,7 @@ export const AdminUsersView: React.FC = () => {
               >
                 <option value="all">Todos los roles</option>
                 <option value="athlete">Atletas</option>
+                <option value="nutritionist">Nutricionistas</option>
                 <option value="admin">Administradores</option>
                 <option value="superadmin">Superadministradores</option>
               </select>
@@ -1850,17 +1851,18 @@ export const AdminUsersView: React.FC = () => {
                   </label>
                   <select
                     value={inviteRole}
-                    onChange={e => setInviteRole(e.target.value as 'athlete' | 'admin')}
+                    onChange={e => setInviteRole(e.target.value as 'athlete' | 'nutritionist' | 'admin')}
                     className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden"
                   >
                     <option value="athlete">Atleta (acceso estándar)</option>
+                    <option value="nutritionist">Nutricionista (seguimiento de clientes)</option>
                     {isSuperadmin && (
                       <option value="admin">Administrador (gestión de usuarios)</option>
                     )}
                   </select>
                   {!isSuperadmin && (
                     <span className="text-[11px] text-on-surface-variant mt-1 block">
-                      Solo superadministradores pueden invitar otros administradores.
+                      Solo superadministradores pueden invitar administradores.
                     </span>
                   )}
                 </div>
@@ -1984,6 +1986,7 @@ export const AdminUsersView: React.FC = () => {
                   className="w-full min-h-[40px] px-3 py-2 bg-surface-container rounded-lg text-xs text-on-surface border border-transparent focus:border-primary focus:outline-hidden disabled:opacity-50"
                 >
                   <option value="athlete">Atleta (acceso estándar)</option>
+                  <option value="nutritionist">Nutricionista (seguimiento de clientes)</option>
                   <option value="admin">Administrador (gestión operativa)</option>
                   <option value="superadmin">Superadministrador (gobernanza total)</option>
                 </select>

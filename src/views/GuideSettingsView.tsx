@@ -12,6 +12,7 @@ import {
   exportNutritionAndBiometricsCsv,
   exportWorkoutsCsv,
 } from '../services/dataExportService';
+import { ClientNutritionistCard } from '../components/nutritionist/ClientNutritionistCard';
 
 type ProtocolGoal = 'definicion' | 'mantenimiento' | 'volumen';
 type BiologicalSex = 'male' | 'female';
@@ -1186,6 +1187,9 @@ export const GuideSettingsView: React.FC = () => {
           })}
         </div>
       </section>
+
+      {/* BLOQUE 3.5 — MI NUTRICIONISTA (OPCIONAL) */}
+      <ClientNutritionistCard />
 
       {/* BLOQUE 4 — RESPALDO Y EXPORTACIÓN OFFLINE (SOLO ESCRITORIO >= md) */}
       <section className="hidden md:flex bg-surface-container-lowest rounded-2xl border border-surface-container p-5 sm:p-space-lg flex-col gap-4">

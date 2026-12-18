@@ -150,10 +150,15 @@ export class AdminGovernanceService {
     if (!allowed.includes(actor.role)) {
       throw new AdminGovernanceError('PERMISSION_DENIED', `Role '${actor.role}' lacks '${permission}'.`, 403);
     }
-    if (permission === 'invitations:create' && actor.role === 'admin' && context?.targetRole !== 'athlete') {
+    if (
+      permission === 'invitations:create' &&
+      actor.role === 'admin' &&
+      context?.targetRole !== 'athlete' &&
+      context?.targetRole !== 'nutritionist'
+    ) {
       throw new AdminGovernanceError(
         'PRIVILEGE_ESCALATION_BLOCKED',
-        'Admins can only invite athletes. Only superadmin can invite admins.',
+        'Admins can only invite athletes or nutritionists. Only superadmin can invite admins.',
         403
       );
     }
@@ -610,7 +615,7 @@ export class AdminGovernanceService {
   async createInvitation(
     actor: AuthoritativeActor,
     targetEmail: string,
-    targetRole: 'athlete' | 'admin'
+    targetRole: 'athlete' | 'nutritionist' | 'admin'
   ): Promise<{ inviteId: string; rawToken: string; expiresAt: string }> {
     this.assertPermission(actor, 'invitations:create', { targetRole });
     const emailNormalized = targetEmail.toLowerCase().trim();

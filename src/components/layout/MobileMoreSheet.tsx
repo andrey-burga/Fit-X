@@ -58,6 +58,7 @@ export const MobileMoreSheet: React.FC = () => {
     return null;
   }
 
+  const isNutritionist = currentUserRole === 'nutritionist';
   const isAdmin = currentUserRole === 'admin' || currentUserRole === 'superadmin';
 
   const shortcuts: ShortcutItem[] = [
@@ -65,6 +66,9 @@ export const MobileMoreSheet: React.FC = () => {
     { id: 'progreso-del-entrenamiento', label: 'Analítica', icon: 'trending_up' },
     { id: 'guia-y-ajustes', label: 'Protocolo Nutricional', icon: 'tune' },
     { id: 'menu-semanal', label: 'Plan Semanal', icon: 'calendar_view_week' },
+    ...(isNutritionist
+      ? [{ id: 'panel-nutricionista' as NavigationPath, label: 'Panel Nutricionista', icon: 'clinical_notes' }]
+      : []),
     ...(isAdmin ? [{ id: 'admin-usuarios' as NavigationPath, label: 'Admin', icon: 'manage_accounts' }] : []),
   ];
 

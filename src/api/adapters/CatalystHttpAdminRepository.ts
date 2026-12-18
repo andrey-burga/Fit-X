@@ -168,7 +168,7 @@ export class CatalystHttpAdminRepository implements IAdminGovernanceRepository {
   async createInvitation(
     _actorUid: string,
     targetEmail: string,
-    targetRole: 'athlete' | 'admin'
+    targetRole: 'athlete' | 'nutritionist' | 'admin'
   ): Promise<AdminInvitationModel> {
     const res = await this.transport.request<{
       invitation?: AdminInvitationModel;

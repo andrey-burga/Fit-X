@@ -179,6 +179,10 @@ function normalizeAndEnrichBiometrics(payload: Record<string, unknown>): Record<
 export class AthleteDataService {
   constructor(private db: ICleanSlateNoSQLAdapter) {}
 
+  getDb(): ICleanSlateNoSQLAdapter {
+    return this.db;
+  }
+
   private async findExecutedWorkoutById(
     pk: string,
     workoutId: string,

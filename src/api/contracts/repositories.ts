@@ -514,7 +514,7 @@ export interface IAdminGovernanceRepository {
   createInvitation(
     actorUid: string,
     targetEmail: string,
-    targetRole: 'athlete' | 'admin'
+    targetRole: 'athlete' | 'nutritionist' | 'admin'
   ): Promise<AdminInvitationModel>;
   revokeInvitation(actorUid: string, inviteId: string, reason?: string): Promise<AdminInvitationModel>;
   redeemInvitationPreview(

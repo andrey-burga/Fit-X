@@ -33,6 +33,7 @@ import {
 import { AdminGovernanceError, type AdminGovernanceService } from '../services/adminGovernanceService.js';
 import { redactSecretsFromString } from '../sdk/catalystSdkBridge.js';
 import type { AthleteDataService } from '../services/athleteDataService.js';
+import { NutritionistService } from '../services/nutritionistService.js';
 import {
   bulkImportGlobalFoods,
   createGlobalFood,
@@ -92,6 +93,7 @@ export interface RouteHandlerContext {
   authGuard: CleanSlateAuthGuard;
   athleteService: AthleteDataService;
   adminService: AdminGovernanceService;
+  nutritionistService: NutritionistService;
   spec: RouteContractSpec;
 }
 
@@ -225,7 +227,7 @@ async function authenticateForSpec(ctx: RouteHandlerContext): Promise<Authoritat
   return actor;
 }
 
-const VALID_ROLES: ReadonlySet<string> = new Set(['athlete', 'admin', 'superadmin']);
+const VALID_ROLES: ReadonlySet<string> = new Set(['athlete', 'nutritionist', 'admin', 'superadmin']);
 const VALID_ACCOUNT_STATUSES: ReadonlySet<string> = new Set(['active', 'suspended']);
 const VALID_WORKOUT_STATUSES: ReadonlySet<string> = new Set(['in_progress', 'completed', 'abandoned']);
 const VALID_GROCERY_FILTER_STATUSES: ReadonlySet<string> = new Set(['pending', 'bought', 'in_pantry', 'completed']);
@@ -945,7 +947,7 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
       const body = asPlainObject(ctx.req.body);
       const targetEmail = typeof body.targetEmail === 'string' ? body.targetEmail.trim() : '';
       const rawRole = body.targetRole === undefined ? 'athlete' : String(body.targetRole);
-      if (rawRole !== 'athlete' && rawRole !== 'admin') {
+      if (rawRole !== 'athlete' && rawRole !== 'nutritionist' && rawRole !== 'admin') {
         throw new AdminGovernanceError(
           'PRIVILEGE_ESCALATION_BLOCKED',
           `Invitation targetRole '${rawRole}' is not permitted.`,
@@ -1017,7 +1019,7 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
       if (typeof newRole !== 'string' || !VALID_ROLES.has(newRole)) {
         throw new DomainValidationError(
           'INVALID_ROLE',
-          "newRole must be 'athlete', 'admin', or 'superadmin'.",
+          "newRole must be 'athlete', 'nutritionist', 'admin', or 'superadmin'.",
           400
         );
       }
@@ -2295,6 +2297,127 @@ export const ROUTE_DEFINITIONS: readonly RouteDefinition[] = [
       };
     },
   },
+  {
+    ...specById('nutritionist.clients.list'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const clients = await ctx.nutritionistService.listClients(actor);
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: { success: true, clients },
+      };
+    },
+  },
+  {
+    ...specById('nutritionist.clients.invite'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const email = typeof body.email === 'string' ? body.email : '';
+      const coachNote = typeof body.coachNote === 'string' ? body.coachNote : undefined;
+      const res = await ctx.nutritionistService.inviteClient(actor, email, coachNote);
+      return {
+        status: res.alreadyPending ? 200 : 201,
+        headers: ctx.corsHeaders,
+        body: { success: true, ...res },
+      };
+    },
+  },
+  {
+    ...specById('nutritionist.clients.overview'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const overview = await ctx.nutritionistService.getClientOverview(actor, ctx.params.clientId);
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: { success: true, overview },
+      };
+    },
+  },
+  {
+    ...specById('nutritionist.clients.logs'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const days = queryIntParam(ctx.req.query, 'days', 1, 30) ?? 14;
+      const result = await ctx.nutritionistService.getClientLogs(actor, ctx.params.clientId, days);
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: { success: true, ...result },
+      };
+    },
+  },
+  {
+    ...specById('nutritionist.clients.targets.update'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const result = await ctx.nutritionistService.updateClientTargets(actor, ctx.params.clientId, {
+        base: asPlainObject(body.base, 'INVALID_TARGETS') as {
+          calories: number;
+          protein: number;
+          carbs: number;
+          fats: number;
+        },
+        strength:
+          body.strength !== undefined
+            ? (asPlainObject(body.strength, 'INVALID_TARGETS') as {
+                carbs?: number;
+                fats?: number;
+                carbsDeltaG?: number;
+                fatsDeltaG?: number;
+              })
+            : undefined,
+        longRun:
+          body.longRun !== undefined
+            ? (asPlainObject(body.longRun, 'INVALID_TARGETS') as {
+                carbs?: number;
+                fats?: number;
+                carbsDeltaG?: number;
+                fatsDeltaG?: number;
+              })
+            : undefined,
+        coachNote: typeof body.coachNote === 'string' ? body.coachNote : undefined,
+      });
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: { success: true, ...result },
+      };
+    },
+  },
+  {
+    ...specById('client.nutritionist.get'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const result = await ctx.nutritionistService.getMyNutritionist(actor);
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: { success: true, ...result },
+      };
+    },
+  },
+  {
+    ...specById('client.nutritionist.respond'),
+    handler: async ctx => {
+      const actor = await authenticateForSpec(ctx);
+      const body = asPlainObject(ctx.req.body);
+      const action = body.action === 'accept' || body.action === 'revoke' ? body.action : ('' as 'accept' | 'revoke');
+      const link = await ctx.nutritionistService.respondToInvite(actor, {
+        linkId: typeof body.linkId === 'string' ? body.linkId : undefined,
+        nutritionistId: typeof body.nutritionistId === 'string' ? body.nutritionistId : undefined,
+        action,
+      });
+      return {
+        status: 200,
+        headers: ctx.corsHeaders,
+        body: { success: true, link },
+      };
+    },
+  },
 ];
 
 interface CompiledRouteEntry {
@@ -2414,6 +2537,7 @@ export function matchCompiledRoute(
 
 export class CleanSlateApiDispatcher {
   private readonly httpPolicy: HttpSecurityPolicy;
+  private readonly nutritionistService: NutritionistService;
 
   constructor(
     private authGuard: CleanSlateAuthGuard,
@@ -2422,6 +2546,7 @@ export class CleanSlateApiDispatcher {
     httpPolicy?: HttpSecurityPolicy
   ) {
     this.httpPolicy = httpPolicy ?? new HttpSecurityPolicy();
+    this.nutritionistService = new NutritionistService(athleteService.getDb());
   }
 
   async dispatch(
@@ -2462,6 +2587,7 @@ export class CleanSlateApiDispatcher {
         authGuard: this.authGuard,
         athleteService: this.athleteService,
         adminService: this.adminService,
+        nutritionistService: this.nutritionistService,
         spec: matched.def,
       });
     } catch (err) {

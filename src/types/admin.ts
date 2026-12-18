@@ -6,7 +6,7 @@
  * Invitaciones y Auditoría Administrativa
  */
 
-export type UserRole = 'athlete' | 'admin' | 'superadmin';
+export type UserRole = 'athlete' | 'nutritionist' | 'admin' | 'superadmin';
 
 export type FutureUserRole = UserRole | 'coach';
 
@@ -96,7 +96,7 @@ export interface AdminUserEntityCounts {
 export interface AdminInvitation {
   inviteId: string;
   emailNormalized: string;
-  targetRole: 'athlete' | 'admin';
+  targetRole: 'athlete' | 'nutritionist' | 'admin';
   status: 'pending' | 'redeeming' | 'redeemed' | 'revoked' | 'expired';
   tokenHash: string; // SHA-256 hash of random secret token
   createdBy: string; // Actor UID
@@ -125,7 +125,7 @@ export interface AdminInvitationOperation {
   operationId: string;
   inviteId: string;
   callerUid: string;
-  targetRole: 'athlete' | 'admin';
+  targetRole: 'athlete' | 'nutritionist' | 'admin';
   status: InvitationOperationStatus;
   roleVersionAssigned?: number;
   startedAt?: string; // ISO

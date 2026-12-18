@@ -18,6 +18,7 @@ export type NavigationPath =
   | 'registro-de-entrenamiento'
   | 'cardio-y-hiit'
   | 'progreso-del-entrenamiento'
+  | 'panel-nutricionista'
   | 'admin-usuarios'
   | 'aceptar-invitacion'
   | 'legal'
@@ -37,6 +38,7 @@ export const PRIVATE_NAVIGATION_PATHS: NavigationPath[] = [
   'registro-de-entrenamiento',
   'cardio-y-hiit',
   'progreso-del-entrenamiento',
+  'panel-nutricionista',
   'admin-usuarios',
 ];
 
