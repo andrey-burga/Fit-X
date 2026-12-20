@@ -191,6 +191,12 @@ export interface MealLogRecord {
   source: 'Manual' | 'Receta' | 'Plan';
   foodId?: string;
   grams?: number;
+  recurrence?:
+    | { type: 'once'; date: string }
+    | { type: 'weekdays'; days: number[] }
+    | { type: 'day_profile'; profiles: ('Base' | 'Fuerza' | 'Fondo')[] };
+  status?: 'planned' | 'consumed';
+  sourceRuleId?: string;
 }
 
 export interface DailyLogRecord {
@@ -199,6 +205,7 @@ export interface DailyLogRecord {
   waterLiters: number;
   fastingDeclared?: boolean;
   dayType?: 'base' | 'strength' | 'long_run';
+  dayProfile?: 'Base' | 'Fuerza' | 'Fondo';
   notes?: string;
   updatedAt?: string;
 }
@@ -319,6 +326,7 @@ export interface DayMealPlan {
   date: string; // YYYY-MM-DD
   dayLabel: string;
   dayType?: string;
+  dayProfile?: 'Base' | 'Fuerza' | 'Fondo';
   meals: Partial<Record<MealMoment, PlannedMealSlot>>;
 }
 

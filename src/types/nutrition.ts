@@ -131,6 +131,15 @@ export interface Recipe {
   updatedAt: string;
 }
 
+export type MealDayProfile = 'Base' | 'Fuerza' | 'Fondo';
+
+export type MealEntryStatus = 'planned' | 'consumed';
+
+export type MealRecurrence =
+  | { type: 'once'; date: string }
+  | { type: 'weekdays'; days: number[] }
+  | { type: 'day_profile'; profiles: MealDayProfile[] };
+
 export type MealPlanEntryItem =
   | {
       id: string;
@@ -142,6 +151,9 @@ export type MealPlanEntryItem =
       protein?: number;
       carbs?: number;
       fats?: number;
+      recurrence?: MealRecurrence;
+      status?: MealEntryStatus;
+      sourceRuleId?: string;
     }
   | {
       id: string;
@@ -153,9 +165,13 @@ export type MealPlanEntryItem =
       proteinG: number;
       carbsG: number;
       fatsG: number;
+      recurrence?: MealRecurrence;
+      status?: MealEntryStatus;
+      sourceRuleId?: string;
     };
 
 export interface PlannedMealSlot {
+  id?: string;
   items?: MealPlanEntryItem[];
   recipeId?: string;
   recipeName: string;
@@ -168,6 +184,9 @@ export interface PlannedMealSlot {
   prepTimeMinutes?: number;
   logged?: boolean;
   loggedAt?: string;
+  recurrence?: MealRecurrence;
+  status?: MealEntryStatus;
+  sourceRuleId?: string;
   ingredients?: Array<{
     foodId: string;
     foodName: string;
@@ -181,6 +200,7 @@ export interface DayMealPlan {
   date: string; // 'YYYY-MM-DD'
   dayLabel: string; // 'Lun 21', 'Mar 22', etc.
   dayType?: string;
+  dayProfile?: MealDayProfile;
   meals: {
     desayuno?: PlannedMealSlot;
     almuerzo?: PlannedMealSlot;

@@ -612,6 +612,14 @@ export class AthleteDataService {
         : prevPayload.dayType === 'strength' || prevPayload.dayType === 'long_run'
           ? prevPayload.dayType
           : 'base';
+    const dayProfile =
+      payload.dayProfile === 'Base' || payload.dayProfile === 'Fuerza' || payload.dayProfile === 'Fondo'
+        ? payload.dayProfile
+        : prevPayload.dayProfile === 'Base' ||
+            prevPayload.dayProfile === 'Fuerza' ||
+            prevPayload.dayProfile === 'Fondo'
+          ? prevPayload.dayProfile
+          : undefined;
 
     const item: UserDataItem = {
       pk,
@@ -627,6 +635,7 @@ export class AthleteDataService {
         waterLiters,
         fastingDeclared,
         dayType,
+        ...(dayProfile !== undefined ? { dayProfile } : {}),
         notes,
         updatedAt: nowIso,
       },

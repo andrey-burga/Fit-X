@@ -1,7 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { MealMoment } from '../types';
-import { PlannedMealSlot, Recipe } from '../types/nutrition';
+import {
+  MealDayProfile,
+  PlannedMealSlot,
+  Recipe,
+  computeAdjustedMacroTargets,
+} from '../types/nutrition';
+import {
+  dayProfileToNutritionDayType,
+  nutritionDayTypeToDayProfile,
+  resolveWeekMeals,
+} from '../utils/mealPlanResolver';
 import {
   getLocalDateString,
   getTodayLocalDateString,
@@ -14,6 +24,7 @@ import {
   resolveMealPlanItemDetails,
 } from '../services/mealPlanSlots';
 import { FoodSubstitutionModal } from '../components/modals/FoodSubstitutionModal';
+import { WeeklyMenuPrintView } from '../components/nutrition/WeeklyMenuPrintView';
 
 const MOMENT_ICONS: Record<MealMoment, string> = {
   desayuno: 'wb_twilight',
@@ -64,6 +75,9 @@ export const WeeklyMenuView: React.FC = () => {
     biometrics,
     hasBiometricsConfigured,
     mealLogs,
+    dailyLogsByDate,
+    updateDailyLogMeta,
+    cloneWeekMealsFromPrevious,
     setSelectedDate,
     hybridFoods,
   } = useApp();
@@ -72,6 +86,9 @@ export const WeeklyMenuView: React.FC = () => {
   const [isCopyDayModalOpen, setIsCopyDayModalOpen] = useState(false);
   const [copyTargetDates, setCopyTargetDates] = useState<string[]>([]);
   const [isCopyingDayPlan, setIsCopyingDayPlan] = useState(false);
+  const [isCloningWeek, setIsCloningWeek] = useState(false);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [isPrintPreviewOpen, setIsPrintPreviewOpen] = useState(false);
 
   const [viewMode, setViewMode] = useState<'detail' | 'matrix' | 'recipes'>('detail');
   const [isSyncingGroceries, setIsSyncingGroceries] = useState(false);
@@ -111,9 +128,56 @@ export const WeeklyMenuView: React.FC = () => {
     return { calories, protein, carbs, fats };
   }, [biometrics, hasBiometricsConfigured]);
 
+  const weekDayProfiles = useMemo(() => {
+    const map: Partial<Record<string, MealDayProfile>> = {};
+    for (const d of weekDays) {
+      const dl = dailyLogsByDate[d.dateStr];
+      const planDay = currentMealPlan?.days?.[d.dateStr];
+      map[d.dateStr] =
+        dl?.dayProfile ??
+        planDay?.dayProfile ??
+        nutritionDayTypeToDayProfile(dl?.dayType ?? planDay?.dayType);
+    }
+    return map;
+  }, [weekDays, dailyLogsByDate, currentMealPlan]);
+
+  const resolvedWeek = useMemo(() => {
+    const pointEntries = mealLogs.filter(m => !m.recurrence || m.recurrence.type === 'once');
+    const recurringRules = mealLogs.filter(m => m.recurrence && m.recurrence.type !== 'once');
+    return resolveWeekMeals({
+      weekStart: activeWeekStart,
+      dayProfiles: weekDayProfiles,
+      pointEntries,
+      recurringRules,
+    });
+  }, [activeWeekStart, weekDayProfiles, mealLogs]);
+
+  const resolvedByDate = useMemo(() => {
+    const map = new Map(resolvedWeek.map(d => [d.date, d]));
+    return map;
+  }, [resolvedWeek]);
+
+  const selectedDayProfile: MealDayProfile = weekDayProfiles[selectedDayDate] ?? 'Base';
+
+  const selectedDayTargets = useMemo(() => {
+    const adj = computeAdjustedMacroTargets(
+      biometrics,
+      dayProfileToNutritionDayType(selectedDayProfile)
+    );
+    return {
+      calories: adj.calories,
+      protein: adj.protein,
+      carbs: adj.carbs,
+      fats: adj.fats,
+      caloriesDelta: adj.caloriesDelta,
+      carbsDeltaG: adj.carbsDeltaG,
+    };
+  }, [biometrics, selectedDayProfile]);
+
   const computedWeekDays = useMemo(() => {
     return weekDays.map(d => {
       const dayPlan = currentMealPlan?.days?.[d.dateStr];
+      const resolvedDay = resolvedByDate.get(d.dateStr);
       let kcal = 0;
       let p = 0;
       let c = 0;
@@ -133,26 +197,39 @@ export const WeeklyMenuView: React.FC = () => {
         });
       }
 
+      const dayProfile = weekDayProfiles[d.dateStr] ?? 'Base';
+      const resolvedPlannedKcal = resolvedDay?.totals.planned.calories ?? 0;
+      const resolvedConsumedKcal = resolvedDay?.totals.consumed.calories ?? 0;
+      const resolvedEntryCount = resolvedDay?.entries.length ?? 0;
+      const resolvedPlannedCount =
+        resolvedDay?.entries.filter(e => e.effectiveStatus === 'planned').length ?? 0;
+
       return {
         ...d,
         label: d.dayLabel,
         dayFull: d.dayFull,
         type: dayPlan?.dayType || 'Planificación Diaria',
+        dayProfile,
         kcal: Math.round(kcal),
         p: Math.round(p * 10) / 10,
         c: Math.round(c * 10) / 10,
         f: Math.round(f * 10) / 10,
         mealCount,
-        hasMeals: mealCount > 0,
+        hasMeals: mealCount > 0 || resolvedEntryCount > 0,
+        resolvedPlannedKcal,
+        resolvedConsumedKcal,
+        resolvedEntryCount,
+        resolvedPlannedCount,
       };
     });
-  }, [weekDays, currentMealPlan]);
+  }, [weekDays, currentMealPlan, resolvedByDate, weekDayProfiles]);
 
   const currentDayInfo = useMemo(() => {
     return computedWeekDays.find(d => d.dateStr === selectedDayDate) || computedWeekDays[0];
   }, [computedWeekDays, selectedDayDate]);
 
   const currentDayPlan = currentMealPlan?.days?.[selectedDayDate];
+  const currentDayResolved = resolvedByDate.get(selectedDayDate);
 
   const weeklyKpis = useMemo(() => {
     const activeDays = computedWeekDays.filter(d => d.hasMeals);
@@ -217,6 +294,36 @@ export const WeeklyMenuView: React.FC = () => {
     const { weekStart } = getWeekStartEnd(getTodayLocalDateString());
     setActiveWeekStart(weekStart);
     setSelectedDayDate(getTodayLocalDateString());
+  };
+
+  const handleChangeSelectedDayProfile = async (nextProfile: MealDayProfile) => {
+    if (nextProfile === selectedDayProfile) return;
+    setIsSavingProfile(true);
+    try {
+      const nextType = dayProfileToNutritionDayType(nextProfile);
+      const ok = await updateDailyLogMeta(selectedDayDate, {
+        dayProfile: nextProfile,
+        dayType: nextType,
+      });
+      if (ok) {
+        const nextTarget = computeAdjustedMacroTargets(biometrics, nextType);
+        showToast(
+          `Perfil de ${currentDayInfo.dayLabel}: ${nextProfile} (${nextTarget.calories.toLocaleString('es-ES')} kcal)`,
+          'info'
+        );
+      }
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
+
+  const handleClonePreviousWeek = async () => {
+    setIsCloningWeek(true);
+    try {
+      await cloneWeekMealsFromPrevious(activeWeekStart);
+    } finally {
+      setIsCloningWeek(false);
+    }
   };
 
   const handleSyncGroceriesClick = async () => {
@@ -378,12 +485,63 @@ export const WeeklyMenuView: React.FC = () => {
           })}
         </div>
 
+        {/* Mobile Day Profile Selector + Clone Previous Week */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center rounded-xl border border-outline-variant/80 bg-surface-container-low divide-x divide-outline-variant/70 overflow-hidden">
+            {(['Base', 'Fuerza', 'Fondo'] as MealDayProfile[]).map(profile => {
+              const isSelected = selectedDayProfile === profile;
+              return (
+                <button
+                  key={profile}
+                  type="button"
+                  disabled={isSavingProfile}
+                  onClick={() => handleChangeSelectedDayProfile(profile)}
+                  className={`min-h-9 px-3 py-1 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    isSelected
+                      ? 'bg-primary text-on-primary'
+                      : 'text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {profile}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={isCloningWeek}
+              onClick={handleClonePreviousWeek}
+              className="min-h-9 px-3 py-1 rounded-xl border border-outline-variant bg-surface-container-low hover:bg-surface-container text-xs font-medium text-on-surface inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <span className="material-symbols-outlined text-base text-primary">content_copy</span>
+              <span>{isCloningWeek ? 'Clonando...' : 'Clonar semana anterior'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsPrintPreviewOpen(true)}
+              className="min-h-9 px-3 py-1 rounded-xl border border-outline-variant bg-surface-container-low hover:bg-surface-container text-xs font-medium text-on-surface inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <span className="material-symbols-outlined text-base text-on-surface-variant">print</span>
+              <span>Imprimir / PDF</span>
+            </button>
+          </div>
+        </div>
+
         {/* Selected Day Macro Summary + Primary Action */}
         <section className="vc-card rounded-2xl p-4 space-y-3.5">
           <div className="flex items-baseline justify-between gap-2">
-            <h2 className="text-base font-semibold text-on-surface">
-              {currentDayInfo.dayFull}
-            </h2>
+            <div>
+              <h2 className="text-base font-semibold text-on-surface">
+                {currentDayInfo.dayFull}
+              </h2>
+              <p className="text-[11px] text-on-surface-variant tabular-nums">
+                Meta {selectedDayProfile}: {selectedDayTargets.calories.toLocaleString('es-ES')} kcal
+                {currentDayInfo.resolvedPlannedCount > 0
+                  ? ` · Plan: ${currentDayInfo.resolvedPlannedKcal.toLocaleString('es-ES')} kcal`
+                  : ''}
+              </p>
+            </div>
             <span className="text-sm font-bold text-on-surface tabular-nums">
               {currentDayInfo.kcal}{' '}
               <span className="text-xs font-normal text-on-surface-variant">kcal</span>
@@ -472,6 +630,32 @@ export const WeeklyMenuView: React.FC = () => {
           })}
         </section>
 
+        {currentDayResolved && currentDayResolved.entries.some(e => e.isRecurringInstance) && (
+          <section className="vc-card rounded-2xl p-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant inline-flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-sm text-primary">repeat</span>
+                <span>Recurrentes ({selectedDayProfile})</span>
+              </h3>
+              <span className="text-xs text-on-surface-variant tabular-nums">
+                Comido: {currentDayResolved.totals.consumed.calories} kcal
+              </span>
+            </div>
+            <ul className="divide-y divide-outline-variant/50">
+              {currentDayResolved.entries
+                .filter(e => e.isRecurringInstance)
+                .map(r => (
+                  <li key={r.entry.id} className="py-1.5 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-on-surface truncate">{r.entry.title}</span>
+                    <span className="text-on-surface-variant tabular-nums shrink-0">
+                      {r.entry.calories} kcal · {r.effectiveStatus === 'planned' ? 'Plan' : 'Comido'}
+                    </span>
+                  </li>
+                ))}
+            </ul>
+          </section>
+        )}
+
         <p className="text-center text-xs text-on-surface-variant px-2 pb-2">
           Planifica la semana completa y crea recetas nuevas desde la versión Web
         </p>
@@ -559,6 +743,25 @@ export const WeeklyMenuView: React.FC = () => {
                 Mis Recetas ({recipes.length})
               </button>
             </div>
+
+            <button
+              type="button"
+              disabled={isCloningWeek}
+              onClick={handleClonePreviousWeek}
+              className="min-h-10 flex items-center gap-1.5 px-3.5 py-2 bg-surface-container-low hover:bg-surface-container text-on-surface rounded-xl text-xs font-medium border border-outline-variant transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+            >
+              <span className="material-symbols-outlined text-base text-primary">content_copy</span>
+              <span>{isCloningWeek ? 'Clonando...' : 'Clonar semana anterior'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsPrintPreviewOpen(true)}
+              className="min-h-10 flex items-center gap-1.5 px-3.5 py-2 bg-surface-container-low hover:bg-surface-container text-on-surface rounded-xl text-xs font-medium border border-outline-variant transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <span className="material-symbols-outlined text-base text-on-surface-variant">print</span>
+              <span>Imprimir / PDF</span>
+            </button>
 
             <button
               onClick={() => openRecipeModal()}
@@ -686,14 +889,15 @@ export const WeeklyMenuView: React.FC = () => {
                       isSelected ? 'text-on-primary' : 'text-on-surface'
                     }`}
                   >
-                    {d.kcal}
+                    {d.kcal > 0 ? d.kcal : d.resolvedConsumedKcal}
                   </span>
                   <span
                     className={`text-[11px] tabular-nums ${
                       isSelected ? 'text-on-primary/85' : 'text-on-surface-variant'
                     }`}
                   >
-                    {d.hasMeals ? `kcal · ${d.p}g P` : 'Sin comidas'}
+                    {d.dayProfile}
+                    {d.resolvedPlannedCount > 0 ? ` · Plan ${d.resolvedPlannedKcal}` : ''}
                   </span>
                 </button>
               );
@@ -706,15 +910,58 @@ export const WeeklyMenuView: React.FC = () => {
           <section className="space-y-5">
             {/* Day Summary & Actions */}
             <div className="vc-card rounded-2xl p-5 space-y-4">
-              <div className="flex items-center justify-between gap-4">
-                <div>
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-1.5">
                   <h2 className="text-xl font-semibold text-on-surface">
                     Menú del {currentDayInfo.dayFull}
                   </h2>
-                  <p className="text-xs text-on-surface-variant mt-0.5 tabular-nums">
+                  <p className="text-xs text-on-surface-variant tabular-nums">
                     {currentDayInfo.mealCount} momentos asignados · {currentDayInfo.kcal} kcal · P{' '}
                     {currentDayInfo.p}g · C {currentDayInfo.c}g · G {currentDayInfo.f}g
+                    {currentDayInfo.resolvedPlannedCount > 0
+                      ? ` · Plan diario: ${currentDayInfo.resolvedPlannedKcal.toLocaleString('es-ES')} kcal`
+                      : ''}
                   </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <div className="inline-flex items-center rounded-lg border border-outline-variant/80 bg-surface-container-low divide-x divide-outline-variant/70 overflow-hidden">
+                      {(['Base', 'Fuerza', 'Fondo'] as MealDayProfile[]).map(profile => {
+                        const isSelected = selectedDayProfile === profile;
+                        const pTarget = computeAdjustedMacroTargets(
+                          biometrics,
+                          dayProfileToNutritionDayType(profile)
+                        );
+                        return (
+                          <button
+                            key={profile}
+                            type="button"
+                            disabled={isSavingProfile}
+                            onClick={() => handleChangeSelectedDayProfile(profile)}
+                            className={`px-3 py-1 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                              isSelected
+                                ? 'bg-primary text-on-primary'
+                                : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
+                            }`}
+                          >
+                            <span>{profile}</span>
+                            <span
+                              className={`text-[11px] font-normal tabular-nums ${
+                                isSelected ? 'text-on-primary/85' : 'text-on-surface-variant/80'
+                              }`}
+                            >
+                              {pTarget.calories.toLocaleString('es-ES')}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {selectedDayProfile !== 'Base' && (
+                      <span className="text-xs font-medium text-primary tabular-nums">
+                        {selectedDayProfile === 'Fuerza' ? 'Entreno pesado' : 'Día de fondo'} · +
+                        {selectedDayTargets.carbsDeltaG}g C ({selectedDayTargets.caloriesDelta >= 0 ? '+' : ''}
+                        {selectedDayTargets.caloriesDelta} kcal)
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -757,28 +1004,28 @@ export const WeeklyMenuView: React.FC = () => {
                   {
                     label: 'Calorías',
                     val: currentDayInfo.kcal,
-                    target: protocolTargets.calories,
+                    target: selectedDayTargets.calories,
                     unit: 'kcal',
                     color: 'bg-primary',
                   },
                   {
                     label: 'Proteína',
                     val: currentDayInfo.p,
-                    target: protocolTargets.protein,
+                    target: selectedDayTargets.protein,
                     unit: 'g',
                     color: 'bg-primary',
                   },
                   {
                     label: 'Carbos',
                     val: currentDayInfo.c,
-                    target: protocolTargets.carbs,
+                    target: selectedDayTargets.carbs,
                     unit: 'g',
                     color: 'bg-tertiary',
                   },
                   {
                     label: 'Grasas',
                     val: currentDayInfo.f,
-                    target: protocolTargets.fats,
+                    target: selectedDayTargets.fats,
                     unit: 'g',
                     color: 'bg-secondary',
                   },
@@ -1534,6 +1781,14 @@ export const WeeklyMenuView: React.FC = () => {
           </div>
         </div>
       )}
+
+      <WeeklyMenuPrintView
+        isOpen={isPrintPreviewOpen}
+        onClose={() => setIsPrintPreviewOpen(false)}
+        resolvedWeek={resolvedWeek}
+        weekLabel={weekRange.label}
+        biometrics={biometrics}
+      />
     </div>
   );
 };

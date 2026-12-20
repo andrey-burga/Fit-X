@@ -25,8 +25,16 @@ import {
   PlannedMealSlot,
   DayMealPlan,
   MealPlanEntryItem,
+  MealDayProfile,
   NutritionDayType,
 } from '../types/nutrition';
+import {
+  cloneDayEntries,
+  cloneWeekEntries,
+  dayProfileToNutritionDayType,
+  nutritionDayTypeToDayProfile,
+  resolveDayMeals,
+} from '../utils/mealPlanResolver';
 import { NUTRITION_CATALOG } from '../data/nutritionCatalog';
 import {
   mapFoodCategoryToHybridCategory,
@@ -62,6 +70,7 @@ import {
   formatSpanishDate,
   getWeekStartEnd,
   shiftDate,
+  shiftWeek,
 } from '../services/dateUtils';
 import {
   WorkoutRoutine,
@@ -306,12 +315,19 @@ interface AppContextType {
   deleteMealLog: (id: string) => Promise<boolean>;
   duplicateMealLog: (id: string, targetDate?: string) => Promise<MealLogItem | null>;
   copyMealsFromPreviousDay: (targetDate: string, momentFilter?: MealMoment) => Promise<number>;
+  cloneWeekMealsFromPrevious: (targetWeekStart: string) => Promise<number>;
   dailyLogsByDate: Record<string, DailyLogEntry>;
   setDayWaterLiters: (date: string, liters: number) => Promise<boolean>;
   adjustWaterLiters: (date: string, deltaLiters: number) => Promise<boolean>;
   updateDailyLogMeta: (
     date: string,
-    patch: { waterLiters?: number; fastingDeclared?: boolean; dayType?: NutritionDayType; notes?: string }
+    patch: {
+      waterLiters?: number;
+      fastingDeclared?: boolean;
+      dayType?: NutritionDayType;
+      dayProfile?: MealDayProfile;
+      notes?: string;
+    }
   ) => Promise<boolean>;
   selectedDate: string;
   setSelectedDate: (date: string) => void;
@@ -321,10 +337,16 @@ interface AppContextType {
     protein: number;
     carbs: number;
     fats: number;
+    plannedCalories?: number;
+    plannedProtein?: number;
+    plannedCarbs?: number;
+    plannedFats?: number;
+    plannedCount?: number;
     waterLiters: number;
     mealCount: number;
     fastingDeclared?: boolean;
     dayType?: NutritionDayType;
+    dayProfile?: MealDayProfile;
     notes?: string;
   };
   todaySummary: {
@@ -332,10 +354,16 @@ interface AppContextType {
     protein: number;
     carbs: number;
     fats: number;
+    plannedCalories?: number;
+    plannedProtein?: number;
+    plannedCarbs?: number;
+    plannedFats?: number;
+    plannedCount?: number;
     waterLiters: number;
-    mealCount?: number;
+    mealCount: number;
     fastingDeclared?: boolean;
     dayType?: NutritionDayType;
+    dayProfile?: MealDayProfile;
     notes?: string;
   };
   hasBiometricsConfigured: boolean;
@@ -4533,12 +4561,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     momentFilter?: MealMoment
   ): Promise<number> => {
     const prevDate = shiftDate(targetDate, -1);
-    const sourceMeals = mealLogs.filter(
-      m =>
-        getLocalDateString(m.dateTime) === prevDate &&
-        (!momentFilter || m.moment === momentFilter)
+    const filteredSource = momentFilter
+      ? mealLogs.filter(m => m.moment === momentFilter)
+      : mealLogs;
+    const clonedTemplates = cloneDayEntries(filteredSource, prevDate, targetDate, ({ index }) =>
+      `meal_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 6)}`
     );
-    if (sourceMeals.length === 0) {
+    if (clonedTemplates.length === 0) {
       showToast(
         momentFilter
           ? `No hay comidas en ${momentFilter} el día anterior (${prevDate}).`
@@ -4548,29 +4577,49 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return 0;
     }
 
+    const existingTodayConsumedKeys = new Set(
+      mealLogs
+        .filter(
+          m =>
+            getLocalDateString(m.dateTime) === targetDate &&
+            (!m.recurrence || m.recurrence.type === 'once') &&
+            m.status !== 'planned'
+        )
+        .map(m => `${m.moment}::${m.title.trim().toLowerCase()}`)
+    );
+
+    const safeClones = clonedTemplates.filter(
+      item => !existingTodayConsumedKeys.has(`${item.moment}::${item.title.trim().toLowerCase()}`)
+    );
+    if (safeClones.length === 0) {
+      showToast('Esas comidas ya están marcadas como comidas hoy.', 'info');
+      return 0;
+    }
+
     const copiedItems: MealLogItem[] = [];
     let queuedOfflineCount = 0;
 
-    for (const src of sourceMeals) {
-      const timePart = src.dateTime.includes('T') ? src.dateTime.split('T')[1].slice(0, 5) : '12:00';
+    for (const clone of safeClones) {
+      const tempId = clone.id;
       const payload: Omit<MealLogItem, 'id'> = {
-        dateTime: `${targetDate}T${timePart}`,
-        moment: src.moment,
-        title: src.title,
-        description: src.description,
-        portion: src.portion,
-        calories: src.calories,
-        protein: src.protein,
-        carbs: src.carbs,
-        fats: src.fats,
-        source: src.source,
-        verified: src.verified,
-        foodId: src.foodId,
-        foodFdcId: src.foodFdcId,
-        grams: src.grams,
-        fiber: src.fiber,
+        dateTime: clone.dateTime || `${targetDate}T12:00`,
+        moment: clone.moment,
+        title: clone.title,
+        description: clone.description,
+        portion: clone.portion,
+        calories: clone.calories,
+        protein: clone.protein,
+        carbs: clone.carbs,
+        fats: clone.fats,
+        source: clone.source,
+        verified: clone.verified,
+        foodId: clone.foodId,
+        foodFdcId: clone.foodFdcId,
+        grams: clone.grams,
+        fiber: clone.fiber,
+        recurrence: { type: 'once', date: targetDate },
+        status: 'planned',
       };
-      const tempId = `meal_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
       if (sessionUid && !isDemoMode) {
         const cleanPayload = toCleanMealLog({ ...payload, id: tempId });
@@ -4618,11 +4667,128 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setMealLogs(prev => [...copiedItems, ...prev]);
       if (queuedOfflineCount > 0) {
         showToast(
-          `${copiedItems.length} comida(s) copiada(s) localmente · Se sincronizarán al volver online`,
+          `${copiedItems.length} comida(s) copiada(s) como planificadas (offline).`,
           'info'
         );
       } else {
-        showToast(`${copiedItems.length} comida(s) copiada(s) de ${prevDate}`, 'success');
+        showToast(
+          `${copiedItems.length} comida(s) copiada(s) de ayer como planificadas.`,
+          'success'
+        );
+      }
+    }
+    return copiedItems.length;
+  };
+
+  const cloneWeekMealsFromPrevious = async (targetWeekStart: string): Promise<number> => {
+    const sourceWeekStart = shiftWeek(targetWeekStart, -1);
+    const pointEntries = mealLogs.filter(m => !m.recurrence || m.recurrence.type === 'once');
+    const clonedTemplates = cloneWeekEntries(
+      pointEntries,
+      sourceWeekStart,
+      targetWeekStart,
+      ({ targetDate, index }) =>
+        `meal_${Date.now()}_${targetDate.replace(/-/g, '')}_${index}_${Math.random().toString(36).slice(2, 6)}`
+    );
+
+    if (clonedTemplates.length === 0) {
+      showToast(`No hay comidas registradas la semana anterior (${sourceWeekStart}).`, 'info');
+      return 0;
+    }
+
+    const existingConsumedKeys = new Set(
+      pointEntries
+        .filter(m => m.status !== 'planned')
+        .map(m => `${getLocalDateString(m.dateTime)}::${m.moment}::${m.title.trim().toLowerCase()}`)
+    );
+
+    const safeClones = clonedTemplates.filter(clone => {
+      const targetDate = getLocalDateString(clone.dateTime);
+      return !existingConsumedKeys.has(`${targetDate}::${clone.moment}::${clone.title.trim().toLowerCase()}`);
+    });
+
+    if (safeClones.length === 0) {
+      showToast('Todas las comidas de la semana anterior ya están registradas como comidas.', 'info');
+      return 0;
+    }
+
+    const copiedItems: MealLogItem[] = [];
+    let queuedOfflineCount = 0;
+
+    for (const clone of safeClones) {
+      const targetDate = getLocalDateString(clone.dateTime);
+      const tempId = clone.id;
+      const payload: Omit<MealLogItem, 'id'> = {
+        dateTime: clone.dateTime,
+        moment: clone.moment,
+        title: clone.title,
+        description: clone.description,
+        portion: clone.portion,
+        calories: clone.calories,
+        protein: clone.protein,
+        carbs: clone.carbs,
+        fats: clone.fats,
+        source: clone.source,
+        verified: clone.verified,
+        foodId: clone.foodId,
+        foodFdcId: clone.foodFdcId,
+        grams: clone.grams,
+        fiber: clone.fiber,
+        recurrence: { type: 'once', date: targetDate },
+        status: 'planned',
+      };
+
+      if (sessionUid && !isDemoMode) {
+        const cleanPayload = toCleanMealLog({ ...payload, id: tempId });
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          await enqueueMutationOffline(sessionUid, {
+            entityType: 'mealLogs',
+            entityId: tempId,
+            method: 'UPSERT',
+            createdLocally: true,
+            payload: cleanPayload,
+          });
+          copiedItems.push({ ...payload, id: tempId });
+          queuedOfflineCount += 1;
+          continue;
+        }
+        try {
+          const saved = await athleteRepo.logMeal(sessionUid, cleanPayload);
+          copiedItems.push(fromCleanMealLog(saved));
+        } catch (err: any) {
+          if (isOfflineOrNetworkFailure(err)) {
+            await enqueueMutationOffline(sessionUid, {
+              entityType: 'mealLogs',
+              entityId: tempId,
+              method: 'UPSERT',
+              createdLocally: true,
+              payload: cleanPayload,
+            });
+            copiedItems.push({ ...payload, id: tempId });
+            queuedOfflineCount += 1;
+          } else {
+            console.warn('Error clonando semana anterior:', err);
+            showToast(err?.message || 'Ocurrió un error al clonar algunas comidas.', 'warning');
+            break;
+          }
+        }
+      } else {
+        copiedItems.push({ ...payload, id: tempId });
+      }
+    }
+
+    if (copiedItems.length > 0) {
+      setMealLogs(prev => [...copiedItems, ...prev]);
+      if (queuedOfflineCount > 0) {
+        showToast(
+          `${copiedItems.length} comida(s) clonadas de la semana anterior (offline).`,
+          'info'
+        );
+      } else {
+        showToast(
+          `${copiedItems.length} comida(s) clonadas de la semana anterior como planificadas.`,
+          'success'
+        );
       }
     }
     return copiedItems.length;
@@ -4630,7 +4796,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const updateDailyLogMeta = async (
     date: string,
-    patch: { waterLiters?: number; fastingDeclared?: boolean; dayType?: NutritionDayType; notes?: string }
+    patch: {
+      waterLiters?: number;
+      fastingDeclared?: boolean;
+      dayType?: NutritionDayType;
+      dayProfile?: MealDayProfile;
+      notes?: string;
+    }
   ): Promise<boolean> => {
     const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : getTodayLocalDateString();
     const previous = dailyLogsByDate[safeDate];
@@ -4639,6 +4811,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         ? Math.max(0, Math.min(20, Math.round(patch.waterLiters * 100) / 100))
         : previous?.waterLiters ?? 0;
 
+    const resolvedDayProfile: MealDayProfile =
+      patch.dayProfile !== undefined
+        ? patch.dayProfile
+        : patch.dayType !== undefined
+          ? nutritionDayTypeToDayProfile(patch.dayType)
+          : previous?.dayProfile ?? nutritionDayTypeToDayProfile(previous?.dayType);
+
+    const resolvedDayType: NutritionDayType =
+      patch.dayType !== undefined
+        ? patch.dayType
+        : patch.dayProfile !== undefined
+          ? dayProfileToNutritionDayType(patch.dayProfile)
+          : previous?.dayType ?? dayProfileToNutritionDayType(resolvedDayProfile);
+
     const nextEntry: DailyLogEntry = {
       date: safeDate,
       waterLiters: nextWater,
@@ -4646,7 +4832,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         patch.fastingDeclared !== undefined
           ? patch.fastingDeclared
           : previous?.fastingDeclared ?? false,
-      dayType: patch.dayType !== undefined ? patch.dayType : previous?.dayType ?? 'base',
+      dayType: resolvedDayType,
+      dayProfile: resolvedDayProfile,
       notes: patch.notes !== undefined ? patch.notes : previous?.notes ?? '',
       updatedAt: new Date().toISOString(),
     };
@@ -4709,61 +4896,53 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return updateDailyLogMeta(safeDate, { waterLiters: next });
   };
 
-  const selectedDaySummary = (() => {
-    const dayLogs = mealLogs.filter(m => getLocalDateString(m.dateTime) === selectedDate);
-    let calories = 0;
-    let protein = 0;
-    let carbs = 0;
-    let fats = 0;
-    dayLogs.forEach(item => {
-      calories += item.calories || 0;
-      protein += item.protein || 0;
-      carbs += item.carbs || 0;
-      fats += item.fats || 0;
-    });
-    const currentDailyEntry = dailyLogsByDate[selectedDate];
-    return {
-      calories: Math.round(calories),
-      protein: Math.round(protein * 10) / 10,
-      carbs: Math.round(carbs * 10) / 10,
-      fats: Math.round(fats * 10) / 10,
-      waterLiters: currentDailyEntry?.waterLiters ?? 0,
-      mealCount: dayLogs.length,
-      fastingDeclared: Boolean(currentDailyEntry?.fastingDeclared),
-      dayType: currentDailyEntry?.dayType ?? 'base',
-      notes: currentDailyEntry?.notes ?? '',
-    };
-  })();
+  const buildDaySummary = useCallback(
+    (targetDate: string) => {
+      const currentDailyEntry = dailyLogsByDate[targetDate];
+      const dayProfile: MealDayProfile =
+        currentDailyEntry?.dayProfile ?? nutritionDayTypeToDayProfile(currentDailyEntry?.dayType);
+      const pointEntries = mealLogs.filter(m => !m.recurrence || m.recurrence.type === 'once');
+      const recurringRules = mealLogs.filter(m => m.recurrence && m.recurrence.type !== 'once');
+      const resolved = resolveDayMeals({
+        date: targetDate,
+        dayProfile,
+        pointEntries,
+        recurringRules,
+      });
+      const plannedCount = resolved.entries.filter(e => e.effectiveStatus === 'planned').length;
+      return {
+        calories: resolved.totals.consumed.calories,
+        protein: resolved.totals.consumed.protein,
+        carbs: resolved.totals.consumed.carbs,
+        fats: resolved.totals.consumed.fats,
+        plannedCalories: resolved.totals.planned.calories,
+        plannedProtein: resolved.totals.planned.protein,
+        plannedCarbs: resolved.totals.planned.carbs,
+        plannedFats: resolved.totals.planned.fats,
+        plannedCount,
+        waterLiters: currentDailyEntry?.waterLiters ?? 0,
+        mealCount: resolved.entries.length,
+        fastingDeclared: Boolean(currentDailyEntry?.fastingDeclared),
+        dayType: currentDailyEntry?.dayType ?? dayProfileToNutritionDayType(dayProfile),
+        dayProfile,
+        notes: currentDailyEntry?.notes ?? '',
+      };
+    },
+    [mealLogs, dailyLogsByDate]
+  );
+
+  const selectedDaySummary = useMemo(
+    () => buildDaySummary(selectedDate),
+    [buildDaySummary, selectedDate]
+  );
 
   const todaySummary = useMemo(() => {
     const todayStr = isDemoMode ? '2024-10-24' : getTodayLocalDateString();
     if (todayStr === selectedDate) {
       return selectedDaySummary;
     }
-    const dayLogs = mealLogs.filter(m => getLocalDateString(m.dateTime) === todayStr);
-    let calories = 0;
-    let protein = 0;
-    let carbs = 0;
-    let fats = 0;
-    dayLogs.forEach(item => {
-      calories += item.calories || 0;
-      protein += item.protein || 0;
-      carbs += item.carbs || 0;
-      fats += item.fats || 0;
-    });
-    const currentDailyEntry = dailyLogsByDate[todayStr];
-    return {
-      calories: Math.round(calories),
-      protein: Math.round(protein * 10) / 10,
-      carbs: Math.round(carbs * 10) / 10,
-      fats: Math.round(fats * 10) / 10,
-      waterLiters: currentDailyEntry?.waterLiters ?? 0,
-      mealCount: dayLogs.length,
-      fastingDeclared: Boolean(currentDailyEntry?.fastingDeclared),
-      dayType: currentDailyEntry?.dayType ?? 'base',
-      notes: currentDailyEntry?.notes ?? '',
-    };
-  }, [isDemoMode, selectedDate, selectedDaySummary, mealLogs, dailyLogsByDate]);
+    return buildDaySummary(todayStr);
+  }, [isDemoMode, selectedDate, selectedDaySummary, buildDaySummary]);
   const selectedDateFormatted = formatSpanishDate(selectedDate);
 
   // Recipe Library & Weekly Meal Plans
@@ -8117,6 +8296,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         deleteMealLog,
         duplicateMealLog,
         copyMealsFromPreviousDay,
+        cloneWeekMealsFromPrevious,
         dailyLogsByDate,
         setDayWaterLiters,
         adjustWaterLiters,

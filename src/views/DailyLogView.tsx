@@ -7,10 +7,20 @@ import {
   FoodItem,
   HYBRID_FOOD_CATEGORIES,
   HybridFoodCategory,
+  MealDayProfile,
+  MealEntryStatus,
+  MealRecurrence,
   NUTRITION_DAY_TYPE_META,
   NutritionDayType,
   computeAdjustedMacroTargets,
 } from '../types/nutrition';
+import {
+  ResolvedMealEntry,
+  dayProfileToNutritionDayType,
+  nutritionDayTypeToDayProfile,
+  resolveDayMeals,
+} from '../utils/mealPlanResolver';
+import { MealRecurrenceSelector } from '../components/nutrition/MealRecurrenceSelector';
 import {
   calculateNutrients,
   getFoodById,
@@ -67,6 +77,10 @@ interface EditingMealState {
   baseCarbs: number;
   baseFats: number;
   foodId?: string;
+  recurrence: MealRecurrence;
+  status: MealEntryStatus;
+  isRecurringInstance?: boolean;
+  originalDateTime?: string;
 }
 
 function getCurrentTimeHHmm(): string {
@@ -107,7 +121,12 @@ export const DailyLogView: React.FC = () => {
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const [composerTab, setComposerTab] = useState<ComposerTab>('catalog');
   const [composerMoment, setComposerMoment] = useState<MealMoment>('almuerzo');
+  const [composerRecurrence, setComposerRecurrence] = useState<MealRecurrence>({
+    type: 'once',
+    date: selectedDate,
+  });
   const [isSubmittingMeal, setIsSubmittingMeal] = useState(false);
+  const [togglingStatusId, setTogglingStatusId] = useState<string | null>(null);
 
   // Catalog tab state
   const [foodQuery, setFoodQuery] = useState('');
@@ -182,6 +201,9 @@ export const DailyLogView: React.FC = () => {
     setCustomWaterInput(String(dailyLogsByDate[selectedDate]?.waterLiters ?? 0));
     setEditingMeal(null);
     setConfirmDeleteId(null);
+    setComposerRecurrence(prev =>
+      prev.type === 'once' ? { type: 'once', date: selectedDate } : prev
+    );
     if (existingNote) {
       setShowNoteEditor(true);
     }
@@ -193,7 +215,10 @@ export const DailyLogView: React.FC = () => {
     }
   }, [hybridFoods, selectedFood]);
 
-  const activeDayType: NutritionDayType = dailyLogsByDate[selectedDate]?.dayType ?? 'base';
+  const activeDayProfile: MealDayProfile =
+    dailyLogsByDate[selectedDate]?.dayProfile ??
+    nutritionDayTypeToDayProfile(dailyLogsByDate[selectedDate]?.dayType);
+  const activeDayType: NutritionDayType = dayProfileToNutritionDayType(activeDayProfile);
 
   const adjustedMacroTargets = useMemo(
     () => computeAdjustedMacroTargets(biometrics, activeDayType),
@@ -216,27 +241,38 @@ export const DailyLogView: React.FC = () => {
     };
   }, [adjustedMacroTargets, athletePreferences.dailyWaterLiters]);
 
-  // Real day meals grouped by moment
-  const dayMeals = useMemo(() => {
-    return mealLogs
-      .filter(m => getLocalDateString(m.dateTime) === selectedDate)
-      .sort((a, b) => a.dateTime.localeCompare(b.dateTime));
-  }, [mealLogs, selectedDate]);
+  // Resolve day meals (point entries + recurring rules, deduplicated, planned vs consumed)
+  const resolvedDay = useMemo(() => {
+    const pointEntries = mealLogs.filter(m => !m.recurrence || m.recurrence.type === 'once');
+    const recurringRules = mealLogs.filter(m => m.recurrence && m.recurrence.type !== 'once');
+    return resolveDayMeals({
+      date: selectedDate,
+      dayProfile: activeDayProfile,
+      pointEntries,
+      recurringRules,
+    });
+  }, [mealLogs, selectedDate, activeDayProfile]);
+
+  const dayMeals = useMemo(() => resolvedDay.entries.map(r => r.entry), [resolvedDay]);
+  const plannedItemsCount = useMemo(
+    () => resolvedDay.entries.filter(r => r.effectiveStatus === 'planned').length,
+    [resolvedDay]
+  );
 
   const mealsByMoment = useMemo(() => {
-    const grouped: Record<MealMoment, MealLogItem[]> = {
+    const grouped: Record<MealMoment, ResolvedMealEntry<MealLogItem>[]> = {
       desayuno: [],
       almuerzo: [],
       merienda: [],
       cena: [],
       snack: [],
     };
-    for (const item of dayMeals) {
-      const key = grouped[item.moment] ? item.moment : 'snack';
-      grouped[key].push(item);
+    for (const resolved of resolvedDay.entries) {
+      const key = grouped[resolved.entry.moment] ? resolved.entry.moment : 'snack';
+      grouped[key].push(resolved);
     }
     return grouped;
-  }, [dayMeals]);
+  }, [resolvedDay]);
 
   // Catalog search results & calculated macros
   const catalogResults = useMemo(() => {
@@ -307,6 +343,13 @@ export const DailyLogView: React.FC = () => {
           ? getCurrentTimeHHmm()
           : momentInfo?.defaultTime || '12:00';
 
+      const normalizedRecurrence: MealRecurrence =
+        composerRecurrence.type === 'once'
+          ? { type: 'once', date: selectedDate }
+          : composerRecurrence;
+      const defaultStatus: MealEntryStatus =
+        normalizedRecurrence.type === 'once' ? 'consumed' : 'planned';
+
       const created = await addMealLog({
         dateTime: `${selectedDate}T${timeStr}`,
         moment: composerMoment,
@@ -326,6 +369,8 @@ export const DailyLogView: React.FC = () => {
             ? selectedFood.source.fdcId
             : undefined,
         grams: gramsNum,
+        recurrence: normalizedRecurrence,
+        status: defaultStatus,
       });
       if (created) {
         setFoodQuery('');
@@ -349,6 +394,12 @@ export const DailyLogView: React.FC = () => {
           : momentInfo?.defaultTime || '12:00';
       const baseGrams = recipe.ingredients.reduce((acc, ing) => acc + (ing.grams || 0), 0);
       const totalGrams = Math.round(baseGrams * scale);
+      const normalizedRecurrence: MealRecurrence =
+        composerRecurrence.type === 'once'
+          ? { type: 'once', date: selectedDate }
+          : composerRecurrence;
+      const defaultStatus: MealEntryStatus =
+        normalizedRecurrence.type === 'once' ? 'consumed' : 'planned';
 
       await addMealLog({
         dateTime: `${selectedDate}T${timeStr}`,
@@ -364,6 +415,8 @@ export const DailyLogView: React.FC = () => {
         source: 'Receta',
         verified: true,
         grams: totalGrams > 0 ? totalGrams : undefined,
+        recurrence: normalizedRecurrence,
+        status: defaultStatus,
       });
     } finally {
       setIsSubmittingMeal(false);
@@ -408,6 +461,12 @@ export const DailyLogView: React.FC = () => {
           : momentInfo?.defaultTime || '12:00';
       const cleanPortion =
         customPortion.trim() || (gramsVal && gramsVal > 0 ? `${gramsVal} g` : '1 porción');
+      const normalizedRecurrence: MealRecurrence =
+        composerRecurrence.type === 'once'
+          ? { type: 'once', date: selectedDate }
+          : composerRecurrence;
+      const defaultStatus: MealEntryStatus =
+        normalizedRecurrence.type === 'once' ? 'consumed' : 'planned';
 
       const created = await addMealLog({
         dateTime: `${selectedDate}T${timeStr}`,
@@ -422,6 +481,8 @@ export const DailyLogView: React.FC = () => {
         source: 'Manual',
         verified: true,
         grams: gramsVal && Number.isFinite(gramsVal) && gramsVal > 0 ? gramsVal : undefined,
+        recurrence: normalizedRecurrence,
+        status: defaultStatus,
       });
       if (created) {
         setCustomName('');
@@ -486,17 +547,62 @@ export const DailyLogView: React.FC = () => {
     };
   }, [mealLogs, yesterdayDate]);
 
-  const handleChangeDayType = async (nextType: NutritionDayType) => {
-    if (nextType === activeDayType) return;
+  const handleChangeDayProfile = async (nextProfile: MealDayProfile) => {
+    if (nextProfile === activeDayProfile) return;
+    const nextType = dayProfileToNutritionDayType(nextProfile);
     setIsSavingMeta(true);
     try {
-      const ok = await updateDailyLogMeta(selectedDate, { dayType: nextType });
+      const ok = await updateDailyLogMeta(selectedDate, {
+        dayProfile: nextProfile,
+        dayType: nextType,
+      });
       if (ok) {
         const metaLabel = NUTRITION_DAY_TYPE_META[nextType].label;
-        showToast(`Metas del día actualizadas a modo ${metaLabel}`, 'info');
+        showToast(`Perfil del día actualizado a ${metaLabel}`, 'info');
       }
     } finally {
       setIsSavingMeta(false);
+    }
+  };
+
+  const handleToggleMealStatus = async (resolved: ResolvedMealEntry<MealLogItem>) => {
+    const item = resolved.entry;
+    const nextStatus: MealEntryStatus =
+      resolved.effectiveStatus === 'consumed' ? 'planned' : 'consumed';
+    setTogglingStatusId(item.id);
+    try {
+      if (resolved.isRecurringInstance) {
+        const timePart =
+          formatTimeOnly(item.dateTime) ||
+          MEAL_MOMENTS.find(m => m.id === item.moment)?.defaultTime ||
+          '12:00';
+        await addMealLog({
+          dateTime: `${selectedDate}T${timePart}`,
+          moment: item.moment,
+          title: item.title,
+          description: item.description,
+          portion: item.portion,
+          calories: item.calories,
+          protein: item.protein,
+          carbs: item.carbs,
+          fats: item.fats,
+          fiber: item.fiber,
+          source: item.source,
+          verified: item.verified,
+          foodId: item.foodId,
+          foodFdcId: item.foodFdcId,
+          grams: item.grams,
+          recurrence: { type: 'once', date: selectedDate },
+          status: nextStatus,
+          sourceRuleId: item.id,
+        });
+      } else {
+        await updateMealLog(item.id, {
+          status: nextStatus,
+        });
+      }
+    } finally {
+      setTogglingStatusId(null);
     }
   };
 
@@ -512,7 +618,8 @@ export const DailyLogView: React.FC = () => {
     }
   };
 
-  const startEditingMeal = (item: MealLogItem) => {
+  const startEditingMeal = (resolved: ResolvedMealEntry<MealLogItem>) => {
+    const item = resolved.entry;
     setConfirmDeleteId(null);
     setEditingMeal({
       id: item.id,
@@ -530,6 +637,10 @@ export const DailyLogView: React.FC = () => {
       baseCarbs: item.carbs,
       baseFats: item.fats,
       foodId: item.foodId,
+      recurrence: resolved.effectiveRecurrence,
+      status: resolved.effectiveStatus,
+      isRecurringInstance: resolved.isRecurringInstance,
+      originalDateTime: item.dateTime,
     });
   };
 
@@ -598,6 +709,8 @@ export const DailyLogView: React.FC = () => {
         protein: Math.round((Number.isFinite(protein) ? Math.max(0, protein) : 0) * 10) / 10,
         carbs: Math.round((Number.isFinite(carbs) ? Math.max(0, carbs) : 0) * 10) / 10,
         fats: Math.round((Number.isFinite(fats) ? Math.max(0, fats) : 0) * 10) / 10,
+        recurrence: editingMeal.recurrence,
+        status: editingMeal.status,
       });
       if (ok) {
         setEditingMeal(null);
@@ -700,11 +813,13 @@ export const DailyLogView: React.FC = () => {
     showToast(`CSV exportado (${dayMeals.length} registros de ${selectedDate})`);
   };
 
-  const calPct = targets.calories > 0 ? Math.round((selectedDaySummary.calories / targets.calories) * 100) : 0;
-  const calDiff = targets.calories - selectedDaySummary.calories;
-  const protPct = targets.protein > 0 ? Math.round((selectedDaySummary.protein / targets.protein) * 100) : 0;
-  const carbsPct = targets.carbs > 0 ? Math.round((selectedDaySummary.carbs / targets.carbs) * 100) : 0;
-  const fatsPct = targets.fats > 0 ? Math.round((selectedDaySummary.fats / targets.fats) * 100) : 0;
+  const consumedTotals = resolvedDay.totals.consumed;
+  const plannedTotals = resolvedDay.totals.planned;
+  const calPct = targets.calories > 0 ? Math.round((consumedTotals.calories / targets.calories) * 100) : 0;
+  const calDiff = targets.calories - consumedTotals.calories;
+  const protPct = targets.protein > 0 ? Math.round((consumedTotals.protein / targets.protein) * 100) : 0;
+  const carbsPct = targets.carbs > 0 ? Math.round((consumedTotals.carbs / targets.carbs) * 100) : 0;
+  const fatsPct = targets.fats > 0 ? Math.round((consumedTotals.fats / targets.fats) * 100) : 0;
   const waterPct = targets.water > 0 ? Math.round((selectedDaySummary.waterLiters / targets.water) * 100) : 0;
   const todayAnchor = isDemoMode ? '2024-10-24' : getTodayLocalDateString();
 
@@ -826,57 +941,76 @@ export const DailyLogView: React.FC = () => {
           </div>
         </div>
 
-        {/* Compact Day Type Selector */}
+        {/* Compact Day Profile Selector (Base | Fuerza | Fondo) */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-outline-variant/60">
-          <div className="flex flex-nowrap items-center gap-1 p-1 rounded-xl bg-surface-container-low border border-outline-variant/70 overflow-x-auto no-scrollbar max-w-full">
-            {(['base', 'strength', 'long_run'] as NutritionDayType[]).map(typeKey => {
-              const meta = NUTRITION_DAY_TYPE_META[typeKey];
-              const isSelected = activeDayType === typeKey;
+          <div className="flex flex-nowrap items-center rounded-xl border border-outline-variant/80 bg-surface-container-low divide-x divide-outline-variant/70 overflow-hidden max-w-full">
+            {(['Base', 'Fuerza', 'Fondo'] as MealDayProfile[]).map(profile => {
+              const isSelected = activeDayProfile === profile;
+              const profileTarget = computeAdjustedMacroTargets(
+                biometrics,
+                dayProfileToNutritionDayType(profile)
+              );
               return (
                 <button
-                  key={typeKey}
+                  key={profile}
                   type="button"
                   disabled={isSavingMeta}
-                  onClick={() => handleChangeDayType(typeKey)}
-                  className={`shrink-0 min-h-10 sm:min-h-8 px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  onClick={() => handleChangeDayProfile(profile)}
+                  className={`shrink-0 min-h-10 sm:min-h-8 px-3 py-1 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
                     isSelected
                       ? 'bg-primary text-on-primary'
-                      : 'text-on-surface-variant hover:text-on-surface'
+                      : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'
                   }`}
                 >
-                  {meta.label}
+                  <span>{profile}</span>
+                  <span
+                    className={`hidden sm:inline text-[11px] font-normal tabular-nums ${
+                      isSelected ? 'text-on-primary/85' : 'text-on-surface-variant/80'
+                    }`}
+                  >
+                    {profileTarget.calories.toLocaleString('es-ES')}
+                  </span>
                 </button>
               );
             })}
           </div>
 
-          {activeDayType !== 'base' && (
-            <span className="text-xs font-medium text-primary tabular-nums">
-              {adjustedMacroTargets.carbsDeltaG >= 0
-                ? `+${adjustedMacroTargets.carbsDeltaG}`
-                : adjustedMacroTargets.carbsDeltaG}
-              g C
-              {adjustedMacroTargets.fatsDeltaG !== 0
-                ? ` · ${adjustedMacroTargets.fatsDeltaG >= 0 ? `+${adjustedMacroTargets.fatsDeltaG}` : adjustedMacroTargets.fatsDeltaG}g G`
-                : ''}{' '}
-              ({adjustedMacroTargets.caloriesDelta >= 0 ? `+${adjustedMacroTargets.caloriesDelta}` : adjustedMacroTargets.caloriesDelta}{' '}
-              kcal)
-            </span>
-          )}
+          <span className="text-xs font-medium tabular-nums text-on-surface-variant">
+            {activeDayProfile !== 'Base' ? (
+              <span className="text-primary">
+                {activeDayProfile === 'Fuerza' ? 'Entreno pesado' : 'Día de fondo'} ·{' '}
+                {adjustedMacroTargets.carbsDeltaG >= 0
+                  ? `+${adjustedMacroTargets.carbsDeltaG}`
+                  : adjustedMacroTargets.carbsDeltaG}
+                g C (
+                {adjustedMacroTargets.caloriesDelta >= 0
+                  ? `+${adjustedMacroTargets.caloriesDelta}`
+                  : adjustedMacroTargets.caloriesDelta}{' '}
+                kcal)
+              </span>
+            ) : (
+              <span>Meta: {targets.calories.toLocaleString('es-ES')} kcal</span>
+            )}
+          </span>
         </div>
 
-        {/* Minimalist Calorie Bar + 3 Macros */}
+        {/* Minimalist Calorie Bar (Real / Comido + discrete Planificado) + 3 Macros */}
         <div className="space-y-3.5 pt-2 border-t border-outline-variant/60">
           {/* Calories */}
           <div className="space-y-1.5">
-            <div className="flex items-baseline justify-between gap-2 tabular-nums">
-              <div className="flex items-baseline gap-1.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 tabular-nums">
+              <div className="flex flex-wrap items-baseline gap-1.5">
                 <span className="text-2xl sm:text-3xl font-bold tracking-tight text-on-surface">
-                  {selectedDaySummary.calories.toLocaleString('es-ES')}
+                  {consumedTotals.calories.toLocaleString('es-ES')}
                 </span>
                 <span className="text-xs sm:text-sm text-on-surface-variant">
                   / {targets.calories.toLocaleString('es-ES')} kcal
                 </span>
+                {plannedItemsCount > 0 && (
+                  <span className="ml-1 text-xs font-medium text-on-surface-variant/90 border-l border-outline-variant pl-2">
+                    Plan: {plannedTotals.calories.toLocaleString('es-ES')} kcal
+                  </span>
+                )}
               </div>
               <span className="text-xs font-medium text-on-surface-variant">
                 {calDiff >= 0
@@ -900,7 +1034,7 @@ export const DailyLogView: React.FC = () => {
               <div className="flex items-baseline justify-between gap-1 text-xs">
                 <span className="font-medium text-on-surface-variant">Proteína</span>
                 <span className="font-semibold text-on-surface">
-                  {selectedDaySummary.protein}
+                  {consumedTotals.protein}
                   <span className="text-on-surface-variant font-normal">/{targets.protein}g</span>
                 </span>
               </div>
@@ -916,7 +1050,7 @@ export const DailyLogView: React.FC = () => {
               <div className="flex items-baseline justify-between gap-1 text-xs">
                 <span className="font-medium text-on-surface-variant">Carbos</span>
                 <span className="font-semibold text-on-surface">
-                  {selectedDaySummary.carbs}
+                  {consumedTotals.carbs}
                   <span className="text-on-surface-variant font-normal">/{targets.carbs}g</span>
                 </span>
               </div>
@@ -932,7 +1066,7 @@ export const DailyLogView: React.FC = () => {
               <div className="flex items-baseline justify-between gap-1 text-xs">
                 <span className="font-medium text-on-surface-variant">Grasas</span>
                 <span className="font-semibold text-on-surface">
-                  {selectedDaySummary.fats}
+                  {consumedTotals.fats}
                   <span className="text-on-surface-variant font-normal">/{targets.fats}g</span>
                 </span>
               </div>
@@ -991,7 +1125,7 @@ export const DailyLogView: React.FC = () => {
                 className="min-h-9 px-3 py-1 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface font-medium border border-outline-variant/70 inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
               >
                 <span className="material-symbols-outlined text-base text-primary">content_copy</span>
-                <span>Copiar de ayer</span>
+                <span>Copiar ayer</span>
               </button>
 
               <button
@@ -1244,6 +1378,14 @@ export const DailyLogView: React.FC = () => {
               ))}
             </div>
           </div>
+
+          <MealRecurrenceSelector
+            value={composerRecurrence}
+            anchorDate={selectedDate}
+            defaultDayProfile={activeDayProfile}
+            onChange={setComposerRecurrence}
+            compact
+          />
 
           {/* Tab 1: Catálogo Híbrido */}
           {composerTab === 'catalog' && (
@@ -1629,26 +1771,37 @@ export const DailyLogView: React.FC = () => {
       {/* Clean Meal Sections separated by 1px hairline dividers */}
       <section className="vc-card rounded-2xl divide-y divide-outline-variant/80">
         {MEAL_MOMENTS.map(moment => {
-          const items = mealsByMoment[moment.id];
-          const sectionKcal = Math.round(items.reduce((acc, i) => acc + (i.calories || 0), 0));
-          const sectionP = Math.round(items.reduce((acc, i) => acc + (i.protein || 0), 0) * 10) / 10;
-          const sectionC = Math.round(items.reduce((acc, i) => acc + (i.carbs || 0), 0) * 10) / 10;
-          const sectionF = Math.round(items.reduce((acc, i) => acc + (i.fats || 0), 0) * 10) / 10;
+          const resolvedItems = mealsByMoment[moment.id];
+          const consumedInMoment = resolvedItems.filter(r => r.effectiveStatus === 'consumed');
+          const hasPlannedInMoment = consumedInMoment.length < resolvedItems.length;
+          const sectionKcal = Math.round(
+            consumedInMoment.reduce((acc, r) => acc + (r.entry.calories || 0), 0)
+          );
+          const sectionPlannedKcal = Math.round(
+            resolvedItems.reduce((acc, r) => acc + (r.entry.calories || 0), 0)
+          );
+          const sectionP =
+            Math.round(consumedInMoment.reduce((acc, r) => acc + (r.entry.protein || 0), 0) * 10) / 10;
+          const sectionC =
+            Math.round(consumedInMoment.reduce((acc, r) => acc + (r.entry.carbs || 0), 0) * 10) / 10;
+          const sectionF =
+            Math.round(consumedInMoment.reduce((acc, r) => acc + (r.entry.fats || 0), 0) * 10) / 10;
 
           return (
             <div key={moment.id} className="p-4 sm:p-5 space-y-2.5">
               {/* Moment Header */}
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-base font-semibold text-on-surface">{moment.label}</h2>
-                    {items.length > 0 && (
+                    {resolvedItems.length > 0 && (
                       <span className="text-xs font-medium text-on-surface-variant tabular-nums">
                         {sectionKcal} kcal
+                        {hasPlannedInMoment ? ` · Plan: ${sectionPlannedKcal}` : ''}
                       </span>
                     )}
                   </div>
-                  {items.length > 0 && (
+                  {consumedInMoment.length > 0 && (
                     <p className="text-[11px] text-on-surface-variant tabular-nums">
                       P {sectionP}g · C {sectionC}g · G {sectionF}g
                     </p>
@@ -1666,13 +1819,15 @@ export const DailyLogView: React.FC = () => {
               </div>
 
               {/* Foods / Recipes rows */}
-              {items.length === 0 ? (
+              {resolvedItems.length === 0 ? (
                 <p className="text-xs text-on-surface-variant/80 py-1">
                   Sin alimentos registrados.
                 </p>
               ) : (
                 <div className="divide-y divide-outline-variant/50">
-                  {items.map(item => {
+                  {resolvedItems.map(resolved => {
+                    const item = resolved.entry;
+                    const isPlanned = resolved.effectiveStatus === 'planned';
                     const isEditingThis = editingMeal?.id === item.id;
                     const isConfirmingDelete = confirmDeleteId === item.id;
 
@@ -1831,7 +1986,36 @@ export const DailyLogView: React.FC = () => {
                             </div>
                           </div>
 
-                          <div className="flex items-center justify-end gap-2">
+                          <MealRecurrenceSelector
+                            value={editingMeal.recurrence}
+                            anchorDate={selectedDate}
+                            defaultDayProfile={activeDayProfile}
+                            onChange={nextRec =>
+                              setEditingMeal(prev => (prev ? { ...prev, recurrence: nextRec } : null))
+                            }
+                            compact
+                          />
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="inline-flex items-center rounded-lg border border-outline-variant/80 bg-surface-container-lowest divide-x divide-outline-variant/70 overflow-hidden">
+                              {(['planned', 'consumed'] as MealEntryStatus[]).map(st => (
+                                <button
+                                  key={st}
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingMeal(prev => (prev ? { ...prev, status: st } : null))
+                                  }
+                                  className={`px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                                    editingMeal.status === st
+                                      ? 'bg-primary text-on-primary'
+                                      : 'text-on-surface-variant hover:text-on-surface'
+                                  }`}
+                                >
+                                  {st === 'planned' ? 'Planificado' : 'Comido'}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="flex items-center gap-2">
                             <button
                               type="button"
                               onClick={() => setEditingMeal(null)}
@@ -1846,24 +2030,53 @@ export const DailyLogView: React.FC = () => {
                             >
                               {isSavingEdit ? 'Guardando...' : 'Guardar'}
                             </button>
+                            </div>
                           </div>
                         </form>
                       );
                     }
 
                     const quantityLabel = item.grams ? `${item.grams} g` : item.portion;
+                    const isToggling = togglingStatusId === item.id;
 
                     return (
                       <div
-                        key={item.id}
-                        className="py-2.5 flex items-center justify-between gap-3"
+                        key={`${item.id}_${resolved.isRecurringInstance ? 'rec' : 'pt'}`}
+                        className={`py-2.5 flex items-center justify-between gap-2.5 transition-opacity ${
+                          isPlanned
+                            ? 'opacity-75 border border-dashed border-outline-variant/80 rounded-xl px-2.5 my-1 bg-surface-container-low/30'
+                            : ''
+                        }`}
                       >
+                        {/* 1-tap Check / Toggle: Planificado <-> Comido */}
+                        <button
+                          type="button"
+                          disabled={isToggling}
+                          onClick={() => handleToggleMealStatus(resolved)}
+                          title={isPlanned ? 'Marcar como comido' : 'Marcar como planificado'}
+                          aria-label={
+                            isPlanned
+                              ? `Marcar ${item.title} como comido`
+                              : `Marcar ${item.title} como planificado`
+                          }
+                          aria-pressed={!isPlanned}
+                          className={`shrink-0 h-7 w-7 rounded-full flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 ${
+                            isPlanned
+                              ? 'border border-dashed border-outline-variant text-on-surface-variant hover:border-primary hover:text-primary bg-surface'
+                              : 'bg-primary text-on-primary border border-primary hover:bg-primary-container'
+                          }`}
+                        >
+                          <span className="material-symbols-outlined text-[15px]">
+                            {isPlanned ? 'radio_button_unchecked' : 'check'}
+                          </span>
+                        </button>
+
                         {/* Left: Name + grams */}
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-baseline gap-1.5 flex-wrap">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             <button
                               type="button"
-                              onClick={() => startEditingMeal(item)}
+                              onClick={() => startEditingMeal(resolved)}
                               className="text-sm font-medium text-on-surface hover:text-primary text-left cursor-pointer"
                             >
                               {item.title}
@@ -1871,6 +2084,19 @@ export const DailyLogView: React.FC = () => {
                             {quantityLabel && (
                               <span className="text-xs text-on-surface-variant tabular-nums">
                                 · {quantityLabel}
+                              </span>
+                            )}
+                            {isPlanned && (
+                              <span className="text-[10px] font-medium text-on-surface-variant border border-dashed border-outline-variant rounded px-1.5 py-0.5 leading-none">
+                                Planificado
+                              </span>
+                            )}
+                            {resolved.isRecurringInstance && (
+                              <span
+                                title="Comida recurrente"
+                                className="inline-flex items-center text-[10px] text-primary"
+                              >
+                                <span className="material-symbols-outlined text-[13px]">repeat</span>
                               </span>
                             )}
                           </div>
@@ -1897,46 +2123,50 @@ export const DailyLogView: React.FC = () => {
                             <span className="material-symbols-outlined text-[18px]">swap_horiz</span>
                           </button>
 
-                          <button
-                            type="button"
-                            onClick={() => duplicateMealLog(item.id, selectedDate)}
-                            className="hidden sm:flex min-h-8 min-w-8 rounded-lg text-on-surface-variant hover:text-primary hover:bg-surface-container-low transition-colors cursor-pointer items-center justify-center"
-                            title="Duplicar en este día"
-                            aria-label={`Duplicar ${item.title}`}
-                          >
-                            <span className="material-symbols-outlined text-[18px]">content_copy</span>
-                          </button>
-
-                          {isConfirmingDelete ? (
-                            <div className="flex items-center gap-1 ml-0.5">
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  await deleteMealLog(item.id);
-                                  setConfirmDeleteId(null);
-                                }}
-                                className="min-h-9 px-2.5 py-1 rounded-lg bg-error text-on-error text-xs font-semibold cursor-pointer"
-                              >
-                                Borrar
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="min-h-9 px-2 py-1 rounded-lg bg-surface-container-low text-xs text-on-surface cursor-pointer"
-                              >
-                                No
-                              </button>
-                            </div>
-                          ) : (
+                          {!resolved.isRecurringInstance && (
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteId(item.id)}
-                              className="min-h-10 min-w-10 sm:min-h-8 sm:min-w-8 rounded-lg text-on-surface-variant hover:text-error hover:bg-error-container/25 transition-colors cursor-pointer flex items-center justify-center"
-                              title="Eliminar registro"
-                              aria-label={`Eliminar ${item.title}`}
+                              onClick={() => duplicateMealLog(item.id, selectedDate)}
+                              className="hidden sm:flex min-h-8 min-w-8 rounded-lg text-on-surface-variant hover:text-primary hover:bg-surface-container-low transition-colors cursor-pointer items-center justify-center"
+                              title="Duplicar en este día"
+                              aria-label={`Duplicar ${item.title}`}
                             >
-                              <span className="material-symbols-outlined text-[18px]">delete</span>
+                              <span className="material-symbols-outlined text-[18px]">content_copy</span>
                             </button>
+                          )}
+
+                          {!resolved.isRecurringInstance && (
+                            isConfirmingDelete ? (
+                              <div className="flex items-center gap-1 ml-0.5">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await deleteMealLog(item.id);
+                                    setConfirmDeleteId(null);
+                                  }}
+                                  className="min-h-9 px-2.5 py-1 rounded-lg bg-error text-on-error text-xs font-semibold cursor-pointer"
+                                >
+                                  Borrar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="min-h-9 px-2 py-1 rounded-lg bg-surface-container-low text-xs text-on-surface cursor-pointer"
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(item.id)}
+                                className="min-h-10 min-w-10 sm:min-h-8 sm:min-w-8 rounded-lg text-on-surface-variant hover:text-error hover:bg-error-container/25 transition-colors cursor-pointer flex items-center justify-center"
+                                title="Eliminar registro"
+                                aria-label={`Eliminar ${item.title}`}
+                              >
+                                <span className="material-symbols-outlined text-[18px]">delete</span>
+                              </button>
+                            )
                           )}
                         </div>
                       </div>

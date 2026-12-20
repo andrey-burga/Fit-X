@@ -399,6 +399,9 @@ export function toCleanMealLog(item: Omit<MealLogItem, 'id'> & { id?: string }):
     source: item.source === 'Plantilla' ? 'Plan' : item.source,
     ...(item.foodId ? { foodId: item.foodId } : {}),
     ...(typeof item.grams === 'number' ? { grams: item.grams } : {}),
+    ...(item.recurrence ? { recurrence: item.recurrence } : {}),
+    ...(item.status === 'planned' || item.status === 'consumed' ? { status: item.status } : {}),
+    ...(item.sourceRuleId ? { sourceRuleId: item.sourceRuleId } : {}),
   };
 }
 
@@ -423,6 +426,9 @@ export function fromCleanMealLog(rec: MealLogRecord & { title?: string; calories
     foodId: rec.foodId,
     grams: rec.grams,
     fiber: rec.fiber,
+    ...(rec.recurrence ? { recurrence: rec.recurrence } : {}),
+    ...(rec.status === 'planned' || rec.status === 'consumed' ? { status: rec.status } : {}),
+    ...(rec.sourceRuleId ? { sourceRuleId: rec.sourceRuleId } : {}),
   };
 }
 
@@ -434,12 +440,17 @@ export function toCleanDailyLog(entry: DailyLogEntry): DailyLogRecord {
     entry.dayType === 'base' || entry.dayType === 'strength' || entry.dayType === 'long_run'
       ? entry.dayType
       : undefined;
+  const safeDayProfile =
+    entry.dayProfile === 'Base' || entry.dayProfile === 'Fuerza' || entry.dayProfile === 'Fondo'
+      ? entry.dayProfile
+      : undefined;
   return {
     id: safeDate,
     date: safeDate,
     waterLiters: Math.max(0, Math.min(20, Math.round((Number(entry.waterLiters) || 0) * 100) / 100)),
     ...(entry.fastingDeclared !== undefined ? { fastingDeclared: Boolean(entry.fastingDeclared) } : {}),
     ...(safeDayType ? { dayType: safeDayType } : {}),
+    ...(safeDayProfile ? { dayProfile: safeDayProfile } : {}),
     ...(typeof entry.notes === 'string' && entry.notes.trim()
       ? { notes: entry.notes.trim().slice(0, 1000) }
       : typeof entry.notes === 'string'
@@ -454,11 +465,16 @@ export function fromCleanDailyLog(rec: DailyLogRecord & Record<string, any>): Da
   const parsedWater = Number(rec.waterLiters);
   const safeDayType: NutritionDayType =
     rec.dayType === 'strength' || rec.dayType === 'long_run' ? rec.dayType : 'base';
+  const safeDayProfile =
+    rec.dayProfile === 'Base' || rec.dayProfile === 'Fuerza' || rec.dayProfile === 'Fondo'
+      ? rec.dayProfile
+      : undefined;
   return {
     date: safeDate,
     waterLiters: Number.isFinite(parsedWater) ? Math.max(0, Math.min(20, Math.round(parsedWater * 100) / 100)) : 0,
     ...(typeof rec.fastingDeclared === 'boolean' ? { fastingDeclared: rec.fastingDeclared } : {}),
     dayType: safeDayType,
+    ...(safeDayProfile ? { dayProfile: safeDayProfile } : {}),
     ...(typeof rec.notes === 'string' ? { notes: rec.notes } : {}),
     ...(typeof rec.updatedAt === 'string' ? { updatedAt: rec.updatedAt } : {}),
   };
@@ -690,6 +706,7 @@ export function toCleanMealPlan(plan: WeeklyMealPlan): MealPlanRecord {
       date: day.date,
       dayLabel: day.dayLabel,
       ...(day.dayType ? { dayType: day.dayType } : {}),
+      ...(day.dayProfile ? { dayProfile: day.dayProfile } : {}),
       meals: mappedMeals,
     };
   }
@@ -832,6 +849,7 @@ export function fromCleanMealPlan(
       date: day.date,
       dayLabel: day.dayLabel,
       dayType: day.dayType,
+      ...(day.dayProfile ? { dayProfile: day.dayProfile } : {}),
       meals: mappedMeals,
     };
   }

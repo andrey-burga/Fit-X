@@ -1,4 +1,10 @@
-import type { DayTypeMacroAdjustments, NutritionDayType } from './nutrition';
+import type {
+  DayTypeMacroAdjustments,
+  MealDayProfile,
+  MealEntryStatus,
+  MealRecurrence,
+  NutritionDayType,
+} from './nutrition';
 
 export type AuthStatus = 'initializing' | 'authenticated' | 'unauthenticated' | 'email_verification_required' | 'error';
 
@@ -111,6 +117,10 @@ export interface MealLogItem {
   foodFdcId?: number;
   grams?: number;
   fiber?: number;
+  // Campos opcionales de planificación y recurrencia (v1.8 Bloque 1)
+  recurrence?: MealRecurrence;
+  status?: MealEntryStatus;
+  sourceRuleId?: string;
 }
 
 export interface DailyLogEntry {
@@ -118,6 +128,7 @@ export interface DailyLogEntry {
   waterLiters: number;
   fastingDeclared?: boolean;
   dayType?: NutritionDayType;
+  dayProfile?: MealDayProfile;
   notes?: string;
   updatedAt?: string;
 }

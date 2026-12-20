@@ -283,6 +283,60 @@ export function normalizeMealLogInput(payload: Record<string, unknown>): {
 }
 
 const VALID_MEAL_MOMENTS = new Set(['desayuno', 'almuerzo', 'merienda', 'cena', 'snack']);
+const VALID_MEAL_STATUSES = new Set(['planned', 'consumed']);
+const VALID_MEAL_DAY_PROFILES = new Set(['Base', 'Fuerza', 'Fondo']);
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function validateOptionalMealStatus(raw: unknown, errorCode: string, contextLabel: string): void {
+  if (raw === undefined) return;
+  if (typeof raw !== 'string' || !VALID_MEAL_STATUSES.has(raw)) {
+    throw new DomainValidationError(errorCode, `${contextLabel} must be 'planned' or 'consumed'.`);
+  }
+}
+
+function validateOptionalMealDayProfile(raw: unknown, errorCode: string, contextLabel: string): void {
+  if (raw === undefined) return;
+  if (typeof raw !== 'string' || !VALID_MEAL_DAY_PROFILES.has(raw)) {
+    throw new DomainValidationError(errorCode, `${contextLabel} must be 'Base', 'Fuerza', or 'Fondo'.`);
+  }
+}
+
+function validateOptionalMealRecurrence(raw: unknown, errorCode: string, contextLabel: string): void {
+  if (raw === undefined) return;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new DomainValidationError(errorCode, `${contextLabel} must be an object.`);
+  }
+  const rec = raw as Record<string, unknown>;
+  if (rec.type === 'once') {
+    if (!isNonEmptyString(rec.date, 20) || !ISO_DATE_ONLY_RE.test(rec.date)) {
+      throw new DomainValidationError(errorCode, `${contextLabel}.date must match YYYY-MM-DD.`);
+    }
+    return;
+  }
+  if (rec.type === 'weekdays') {
+    if (!Array.isArray(rec.days) || rec.days.length === 0 || rec.days.length > 7) {
+      throw new DomainValidationError(errorCode, `${contextLabel}.days must be a non-empty array of up to 7 weekdays.`);
+    }
+    for (const d of rec.days) {
+      if (typeof d !== 'number' || !Number.isInteger(d) || d < 0 || d > 6) {
+        throw new DomainValidationError(errorCode, `${contextLabel}.days entries must be integers in [0, 6].`);
+      }
+    }
+    return;
+  }
+  if (rec.type === 'day_profile') {
+    if (!Array.isArray(rec.profiles) || rec.profiles.length === 0 || rec.profiles.length > 3) {
+      throw new DomainValidationError(errorCode, `${contextLabel}.profiles must be a non-empty array of up to 3 profiles.`);
+    }
+    for (const p of rec.profiles) {
+      if (typeof p !== 'string' || !VALID_MEAL_DAY_PROFILES.has(p)) {
+        throw new DomainValidationError(errorCode, `${contextLabel}.profiles entries must be 'Base', 'Fuerza', or 'Fondo'.`);
+      }
+    }
+    return;
+  }
+  throw new DomainValidationError(errorCode, `${contextLabel}.type must be 'once', 'weekdays', or 'day_profile'.`);
+}
 
 export function validateMealLogPayload(payload: Record<string, unknown>): void {
   if (!isNonEmptyString(payload.dateTime, 40) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(payload.dateTime)) {
@@ -320,6 +374,11 @@ export function validateMealLogPayload(payload: Record<string, unknown>): void {
   if (payload.foodId !== undefined && (typeof payload.foodId !== 'string' || payload.foodId.length > 128)) {
     throw new DomainValidationError('INVALID_MEAL_LOG', 'foodId must be <= 128 characters.');
   }
+  validateOptionalMealRecurrence(payload.recurrence, 'INVALID_MEAL_LOG', 'recurrence');
+  validateOptionalMealStatus(payload.status, 'INVALID_MEAL_LOG', 'status');
+  if (payload.sourceRuleId !== undefined && (typeof payload.sourceRuleId !== 'string' || payload.sourceRuleId.length > 128)) {
+    throw new DomainValidationError('INVALID_MEAL_LOG', 'sourceRuleId must be <= 128 characters.');
+  }
   assertPayloadSizeBudget(payload);
 }
 
@@ -341,6 +400,7 @@ export function validateDailyLogPayload(payload: Record<string, unknown>): void 
   ) {
     throw new DomainValidationError('INVALID_DAILY_LOG', "dayType must be 'base', 'strength', or 'long_run'.");
   }
+  validateOptionalMealDayProfile(payload.dayProfile, 'INVALID_DAILY_LOG', 'dayProfile');
   if (payload.notes !== undefined && (typeof payload.notes !== 'string' || payload.notes.length > 1000)) {
     throw new DomainValidationError('INVALID_DAILY_LOG', 'notes must be <= 1000 characters.');
   }
@@ -541,6 +601,7 @@ export function validateMealPlanPayload(payload: Record<string, unknown>): void 
       throw new DomainValidationError('INVALID_MEAL_PLAN', `Day '${dateKey}' must be an object.`);
     }
     const dayObj = rawDay as Record<string, unknown>;
+    validateOptionalMealDayProfile(dayObj.dayProfile, 'INVALID_MEAL_PLAN', `Day '${dateKey}' dayProfile`);
     if (dayObj.meals !== undefined) {
       if (typeof dayObj.meals !== 'object' || dayObj.meals === null || Array.isArray(dayObj.meals)) {
         throw new DomainValidationError('INVALID_MEAL_PLAN', `Day '${dateKey}' meals must be an object.`);
@@ -554,6 +615,11 @@ export function validateMealPlanPayload(payload: Record<string, unknown>): void 
           throw new DomainValidationError('INVALID_MEAL_PLAN', `Slot '${momentKey}' on '${dateKey}' must be an object.`);
         }
         const slot = rawSlot as Record<string, unknown>;
+        validateOptionalMealRecurrence(slot.recurrence, 'INVALID_MEAL_PLAN', `Slot '${momentKey}' recurrence`);
+        validateOptionalMealStatus(slot.status, 'INVALID_MEAL_PLAN', `Slot '${momentKey}' status`);
+        if (slot.sourceRuleId !== undefined && (typeof slot.sourceRuleId !== 'string' || slot.sourceRuleId.length > 128)) {
+          throw new DomainValidationError('INVALID_MEAL_PLAN', `Slot '${momentKey}' sourceRuleId must be <= 128 characters.`);
+        }
         if (slot.items !== undefined) {
           if (!Array.isArray(slot.items) || slot.items.length === 0 || slot.items.length > 30) {
             throw new DomainValidationError(
@@ -568,6 +634,11 @@ export function validateMealPlanPayload(payload: Record<string, unknown>): void 
             const item = rawItem as Record<string, unknown>;
             if (!isNonEmptyString(item.id, 128)) {
               throw new DomainValidationError('INVALID_MEAL_PLAN', `Each item in '${momentKey}' requires a valid id.`);
+            }
+            validateOptionalMealRecurrence(item.recurrence, 'INVALID_MEAL_PLAN', `Item in '${momentKey}' recurrence`);
+            validateOptionalMealStatus(item.status, 'INVALID_MEAL_PLAN', `Item in '${momentKey}' status`);
+            if (item.sourceRuleId !== undefined && (typeof item.sourceRuleId !== 'string' || item.sourceRuleId.length > 128)) {
+              throw new DomainValidationError('INVALID_MEAL_PLAN', `Item in '${momentKey}' sourceRuleId must be <= 128 characters.`);
             }
             if (item.kind === 'recipe') {
               if (!isNonEmptyString(item.recipeId, 128)) {
