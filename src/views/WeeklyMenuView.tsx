@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { MealMoment } from '../types';
+import { MealLogItem, MealMoment } from '../types';
 import {
   MealDayProfile,
   PlannedMealSlot,
@@ -145,12 +145,127 @@ export const WeeklyMenuView: React.FC = () => {
     const pointEntries = mealLogs.filter(m => !m.recurrence || m.recurrence.type === 'once');
     const recurringRules = mealLogs.filter(m => m.recurrence && m.recurrence.type !== 'once');
     return resolveWeekMeals({
-      weekStart: activeWeekStart,
+      weekStart: weekRange.weekStart,
       dayProfiles: weekDayProfiles,
       pointEntries,
       recurringRules,
     });
-  }, [activeWeekStart, weekDayProfiles, mealLogs]);
+  }, [weekRange.weekStart, weekDayProfiles, mealLogs]);
+
+  const printResolvedWeek = useMemo(() => {
+    const planEntries: MealLogItem[] = [];
+
+    for (const d of weekDays) {
+      const dayPlan = currentMealPlan?.days?.[d.dateStr];
+      if (!dayPlan?.meals) continue;
+
+      for (const moment of STANDARD_MOMENTS) {
+        const slot = dayPlan.meals[moment];
+        if (!slot) continue;
+
+        const items = normalizeSlotItems(slot, recipes);
+        const time = MOMENT_TIMES[moment] || '12:00';
+
+        if (items.length > 0) {
+          for (const item of items) {
+            const details = resolveMealPlanItemDetails(item, recipes, hybridFoods);
+            const portionLabel =
+              typeof details.grams === 'number' && details.grams > 0
+                ? `${Math.round(details.grams)} g`
+                : details.portions && details.portions > 0
+                  ? `${details.portions} ${details.portions === 1 ? 'porción' : 'porciones'}`
+                  : '';
+
+            planEntries.push({
+              id: `plan_${d.dateStr}_${moment}_${details.id}`,
+              dateTime: `${d.dateStr}T${time}`,
+              moment,
+              title: details.title,
+              description: details.subtitle || '',
+              portion: portionLabel,
+              calories: Math.round(details.calories || 0),
+              protein: Math.round((details.protein || 0) * 10) / 10,
+              carbs: Math.round((details.carbs || 0) * 10) / 10,
+              fats: Math.round((details.fats || 0) * 10) / 10,
+              source: details.kind === 'recipe' ? 'Receta' : 'Plantilla',
+              verified: true,
+              ...(details.foodId ? { foodId: details.foodId } : {}),
+              ...(typeof details.grams === 'number' && details.grams > 0
+                ? { grams: details.grams }
+                : {}),
+              recurrence: { type: 'once', date: d.dateStr },
+              status: slot.logged ? 'consumed' : item.status ?? slot.status ?? 'planned',
+              ...(item.sourceRuleId ?? slot.sourceRuleId
+                ? { sourceRuleId: item.sourceRuleId ?? slot.sourceRuleId }
+                : {}),
+            });
+          }
+        } else if (slot.recipeName || (slot.calories || 0) > 0) {
+          planEntries.push({
+            id: `plan_${d.dateStr}_${moment}_${slot.id || 'slot'}`,
+            dateTime: `${d.dateStr}T${time}`,
+            moment,
+            title: slot.recipeName || MOMENT_LABELS[moment],
+            description: '',
+            portion:
+              slot.servings && slot.servings > 0
+                ? `${slot.servings} ${slot.servings === 1 ? 'porción' : 'porciones'}`
+                : '',
+            calories: Math.round(slot.calories || 0),
+            protein: Math.round((slot.protein || 0) * 10) / 10,
+            carbs: Math.round((slot.carbs || 0) * 10) / 10,
+            fats: Math.round((slot.fats || 0) * 10) / 10,
+            source: 'Plantilla',
+            verified: true,
+            recurrence: { type: 'once', date: d.dateStr },
+            status: slot.logged ? 'consumed' : slot.status ?? 'planned',
+            ...(slot.sourceRuleId ? { sourceRuleId: slot.sourceRuleId } : {}),
+          });
+        }
+      }
+    }
+
+    const normalizeKey = (moment: string, title: string) =>
+      `${moment}::${title
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ')}`;
+
+    const logPointEntries = mealLogs.filter(m => !m.recurrence || m.recurrence.type === 'once');
+    const loggedKeysByDate = new Map<string, Set<string>>();
+    for (const entry of logPointEntries) {
+      const entryDate =
+        entry.recurrence?.type === 'once'
+          ? getLocalDateString(entry.recurrence.date)
+          : getLocalDateString(entry.dateTime);
+      if (!entryDate) continue;
+      let keys = loggedKeysByDate.get(entryDate);
+      if (!keys) {
+        keys = new Set<string>();
+        loggedKeysByDate.set(entryDate, keys);
+      }
+      keys.add(normalizeKey(entry.moment, entry.title));
+    }
+
+    const nonDuplicatePlanEntries = planEntries.filter(pe => {
+      const peDate =
+        pe.recurrence?.type === 'once' ? pe.recurrence.date : getLocalDateString(pe.dateTime);
+      const existing = loggedKeysByDate.get(peDate);
+      if (!existing) return true;
+      return !existing.has(normalizeKey(pe.moment, pe.title));
+    });
+
+    const recurringRules = mealLogs.filter(m => m.recurrence && m.recurrence.type !== 'once');
+
+    return resolveWeekMeals({
+      weekStart: weekRange.weekStart,
+      dayProfiles: weekDayProfiles,
+      pointEntries: [...logPointEntries, ...nonDuplicatePlanEntries],
+      recurringRules,
+    });
+  }, [weekDays, currentMealPlan, recipes, hybridFoods, mealLogs, weekRange.weekStart, weekDayProfiles]);
 
   const resolvedByDate = useMemo(() => {
     const map = new Map(resolvedWeek.map(d => [d.date, d]));
@@ -1785,7 +1900,7 @@ export const WeeklyMenuView: React.FC = () => {
       <WeeklyMenuPrintView
         isOpen={isPrintPreviewOpen}
         onClose={() => setIsPrintPreviewOpen(false)}
-        resolvedWeek={resolvedWeek}
+        resolvedWeek={printResolvedWeek}
         weekLabel={weekRange.label}
         biometrics={biometrics}
       />

@@ -16,6 +16,7 @@ import type {
   MealRecurrence,
   NutritionDayType,
 } from '../types/nutrition';
+import { getLocalDateString } from '../services/dateUtils';
 
 export interface MacroSubtotals {
   calories: number;
@@ -146,9 +147,9 @@ export function extractEntryDate(entry: Pick<ResolvableMealEntry, 'date' | 'date
   if (entry.date && ISO_DATE_RE.test(entry.date)) {
     return entry.date;
   }
-  if (entry.dateTime && entry.dateTime.length >= 10) {
-    const prefix = entry.dateTime.slice(0, 10);
-    if (ISO_DATE_RE.test(prefix)) return prefix;
+  if (entry.dateTime) {
+    const localDate = getLocalDateString(entry.dateTime);
+    if (ISO_DATE_RE.test(localDate)) return localDate;
   }
   return null;
 }
