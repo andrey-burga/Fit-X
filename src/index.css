@@ -356,7 +356,16 @@
     box-shadow: none !important;
   }
 
-  #weekly-menu-print-root .print-day-column,
+  #weekly-menu-print-root .weekly-print-table {
+    width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+  }
+
+  #weekly-menu-print-root .weekly-print-table td.print-day-cell {
+    vertical-align: top !important;
+  }
+
   #weekly-menu-print-root .print-meal-block,
   #weekly-menu-print-root .print-meal-item {
     break-inside: avoid !important;

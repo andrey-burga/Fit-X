@@ -71,55 +71,66 @@ function formatPortion(entry: MealLogItem): string {
   }
   if (trimmed) {
     return trimmed
-      .replace(/\bporci[oó]n(?:es)?\b/i, match =>
-        match.toLowerCase().startsWith('porciones') ? 'porc.' : 'porc.'
-      )
+      .replace(/\bporci[oó]n(?:es)?\b/i, 'porc.')
       .replace(/\bunidad(?:es)?\b/i, 'unid');
   }
   return '';
 }
 
-function splitNameAndPrep(entry: MealLogItem): { name: string; prep: string | null } {
-  let rawName = (entry.title || '').trim();
-  let prep: string | null = null;
+const PREP_WORD_RE = /\b(crudo|cruda|cocido|cocida|hervido|hervida|horneado|horneada|asado|asada|plancha)\b/i;
 
-  // Extract explicit parenthetical or trailing state like "(crudo)", "(cocido)", "— crudo"
-  const parenMatch = rawName.match(/\s*\((crudo|cruda|cocido|cocida)\)\s*$/i);
-  if (parenMatch) {
-    prep = parenMatch[1].toLowerCase().startsWith('crud') ? 'crudo' : 'cocido';
-    rawName = rawName.slice(0, parenMatch.index).trim();
-  } else {
-    const dashMatch = rawName.match(/\s*[·\-—]\s*(crudo|cruda|cocido|cocida)\s*$/i);
-    if (dashMatch) {
-      prep = dashMatch[1].toLowerCase().startsWith('crud') ? 'crudo' : 'cocido';
-      rawName = rawName.slice(0, dashMatch.index).trim();
-    } else if (/\b(crudo|cruda)\b/i.test(rawName)) {
-      prep = 'crudo';
-      rawName = rawName.replace(/\s*\b(crudo|cruda)\b/i, '').replace(/\s{2,}/g, ' ').trim();
-    } else if (/\b(cocido|cocida)\b/i.test(rawName)) {
-      prep = 'cocido';
-      rawName = rawName.replace(/\s*\b(cocido|cocida)\b/i, '').replace(/\s{2,}/g, ' ').trim();
+/**
+ * Cleans redundant slash-parenthetical preparation tags while strictly preserving
+ * the original Spanish wording and grammatical gender (e.g. `cocida`, `cruda`).
+ * Never appends a duplicate state word if one is already present.
+ */
+function formatKitchenFoodName(entry: MealLogItem): { name: string; prep: string | null } {
+  let clean = (entry.title || '').trim();
+
+  // Convert compound slash parentheticals cleanly without leaving broken "(/ hervido)"
+  // e.g. "Arroz blanco (cocido / hervido)" -> "Arroz blanco cocido"
+  clean = clean
+    .replace(/\(\s*(cocido|cocida|crudo|cruda)\s*\/[^)]*\)/gi, ' $1')
+    .replace(/\(\s*[^/)]*\/\s*(cocido|cocida|crudo|cruda)\s*\)/gi, ' $1')
+    .replace(/\(\s*(cocido|cocida|crudo|cruda)\s*\)/gi, ' $1')
+    .replace(/\(\s*\/?\s*\)/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([,.;:])/g, '$1')
+    .trim();
+
+  // If the cleaned name already mentions a preparation state, preserve it as-is
+  // and optionally style only a standalone trailing crudo/a or cocido/a word.
+  if (PREP_WORD_RE.test(clean)) {
+    const trailingState = clean.match(/\s+(crudo|cruda|cocido|cocida)$/i);
+    if (trailingState && typeof trailingState.index === 'number') {
+      return {
+        name: clean.slice(0, trailingState.index).trim(),
+        prep: trailingState[1].toLowerCase(),
+      };
+    }
+    return { name: clean, prep: null };
+  }
+
+  // Only fall back to description when the title has NO preparation state word
+  if (entry.description) {
+    const descMatch = entry.description.match(/\b(crudo|cruda|cocido|cocida)\b/i);
+    if (descMatch) {
+      return { name: clean || entry.title, prep: descMatch[1].toLowerCase() };
     }
   }
 
-  // Secondary check against description if not already found in title
-  if (!prep && entry.description) {
-    if (/\b(crudo|cruda)\b/i.test(entry.description)) {
-      prep = 'crudo';
-    } else if (/\b(cocido|cocida)\b/i.test(entry.description)) {
-      prep = 'cocido';
-    }
-  }
-
-  // Clean trailing punctuation artifacts after stripping preparation tag
-  rawName = rawName.replace(/[,;:\-—]+$/, '').trim();
-
-  return { name: rawName || entry.title, prep };
+  return { name: clean || entry.title, prep: null };
 }
 
-function formatDelta(value: number, unit: string): string {
-  if (value === 0) return `0${unit}`;
-  return `${value > 0 ? '+' : ''}${value}${unit}`;
+function formatProfileMacroDelta(carbsDeltaG: number, fatsDeltaG: number): string | null {
+  const parts: string[] = [];
+  if (carbsDeltaG !== 0) {
+    parts.push(`${carbsDeltaG > 0 ? '+' : ''}${carbsDeltaG}g Carbos`);
+  }
+  if (fatsDeltaG !== 0) {
+    parts.push(`${fatsDeltaG > 0 ? '+' : ''}${fatsDeltaG}g Grasas`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : null;
 }
 
 function getProfileBadgeClass(profile: MealDayProfile): string {
@@ -217,11 +228,21 @@ const WeeklyMenuPrintSheet: React.FC<WeeklyMenuPrintSheetProps> = ({
     [biometrics.dayTypeMacroAdjustments]
   );
 
+  const strengthDeltaText = formatProfileMacroDelta(
+    adjustments.strength.carbsDeltaG,
+    adjustments.strength.fatsDeltaG
+  );
+  const longRunDeltaText = formatProfileMacroDelta(
+    adjustments.longRun.carbsDeltaG,
+    adjustments.longRun.fatsDeltaG
+  );
+
   const generatedDate = useMemo(() => formatGeneratedDate(new Date()), []);
+  const columnWidth = `${100 / Math.max(1, daysWithData.length)}%`;
 
   return (
     <div
-      className="weekly-menu-print-sheet bg-white text-[#18181b] w-full flex flex-col justify-between p-4 print:p-0 box-border"
+      className="weekly-menu-print-sheet bg-white text-[#18181b] w-full flex flex-col p-4 print:p-0 box-border"
       style={{ fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' }}
     >
       {/* Minimalist Kitchen Header */}
@@ -239,7 +260,10 @@ const WeeklyMenuPrintSheet: React.FC<WeeklyMenuPrintSheetProps> = ({
         <div className="text-right tabular-nums shrink-0 flex items-baseline gap-2.5">
           {showTotals ? (
             <span className="text-[9px] text-[#52525b]">
-              Meta prom. <strong className="font-semibold text-[#18181b]">{avgTargetKcal.toLocaleString('es-ES')} kcal</strong>
+              Meta prom.{' '}
+              <strong className="font-semibold text-[#18181b]">
+                {avgTargetKcal.toLocaleString('es-ES')} kcal
+              </strong>
               {' · '}P {avgTargetP} · C {avgTargetC} · G {avgTargetF}
             </span>
           ) : null}
@@ -255,88 +279,127 @@ const WeeklyMenuPrintSheet: React.FC<WeeklyMenuPrintSheetProps> = ({
         </p>
       ) : null}
 
-      {/* 7-Column Minimalist Monday–Sunday Grid */}
-      <div className="grid grid-cols-7 border-b border-[#d4d4d8] divide-x divide-[#e4e4e7] flex-1">
-        {daysWithData.map(({ day, groups }) => {
-          const planned = day.totals.planned;
-          const dayAbbr = WEEKDAY_ABBR_ES[day.dayOfWeek] ?? day.date;
-
-          return (
-            <section
-              key={day.date}
-              className="print-day-column flex flex-col min-w-0 bg-white px-2.5 first:pl-1.5 last:pr-1.5 pt-2 pb-1.5 break-inside-avoid"
-            >
-              {/* Compact Day Header */}
-              <div className="flex items-center justify-between gap-1 pb-1.5 border-b border-[#18181b]">
-                <h2 className="text-[10px] font-semibold text-[#09090b] tracking-tight tabular-nums leading-none whitespace-nowrap">
-                  {dayAbbr} <span className="font-normal text-[#52525b]">{formatShortDate(day.date)}</span>
-                </h2>
-                <span
-                  className={`shrink-0 px-1.5 py-[1px] rounded border text-[7px] font-semibold uppercase tracking-wider leading-tight ${getProfileBadgeClass(
-                    day.dayProfile
-                  )}`}
+      {/* Fixed 7-Column HTML Table — guaranteed top-baseline alignment in Chrome/Edge PDF */}
+      <table className="weekly-print-table w-full border-collapse table-fixed">
+        <thead>
+          <tr>
+            {daysWithData.map(({ day }, idx) => {
+              const dayAbbr = WEEKDAY_ABBR_ES[day.dayOfWeek] ?? day.date;
+              const isLast = idx === daysWithData.length - 1;
+              return (
+                <th
+                  key={`head-${day.date}`}
+                  style={{ width: columnWidth, verticalAlign: 'middle' }}
+                  className={`text-left font-normal px-2 first:pl-1 last:pr-1 py-2 border-b border-[#18181b] ${
+                    isLast ? '' : 'border-r border-r-[#e4e4e7]'
+                  }`}
                 >
-                  {day.dayProfile}
-                </span>
-              </div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[9.5px] font-semibold text-[#09090b] tracking-tight tabular-nums leading-none whitespace-nowrap">
+                      {dayAbbr}{' '}
+                      <span className="font-normal text-[#52525b]">
+                        {formatShortDate(day.date)}
+                      </span>
+                    </span>
+                    <span
+                      className={`shrink-0 px-1.5 py-[1px] rounded border text-[6.5px] font-semibold uppercase tracking-wider leading-tight ${getProfileBadgeClass(
+                        day.dayProfile
+                      )}`}
+                    >
+                      {day.dayProfile}
+                    </span>
+                  </div>
+                </th>
+              );
+            })}
+          </tr>
+        </thead>
 
-              {/* Grouped Meal Blocks (only populated blocks shown) */}
-              <div className="flex-1 flex flex-col gap-2 pt-2">
-                {groups.length === 0 ? (
-                  <p className="text-[8.5px] text-[#a1a1aa] italic py-4 text-center">
-                    Sin comidas
-                  </p>
-                ) : (
-                  groups.map(group => (
-                    <div key={group.moment} className="print-meal-block break-inside-avoid">
-                      <h3 className="text-[7.5px] font-semibold uppercase tracking-[0.08em] text-[#71717a] pb-0.5 mb-0.5 border-b border-[#e4e4e7]">
-                        {group.label}
-                      </h3>
-                      <ul className="space-y-1 pt-0.5">
-                        {group.items.map(item => {
-                          const { name, prep } = splitNameAndPrep(item.entry);
-                          const portionLabel = formatPortion(item.entry);
-                          return (
-                            <li
-                              key={`${day.date}-${item.entry.id}`}
-                              className="print-meal-item flex items-baseline justify-between gap-1.5 leading-[1.28] break-inside-avoid"
-                            >
-                              <span className="text-[8.5px] text-[#18181b] min-w-0 break-words">
-                                {name}
-                                {prep ? (
-                                  <span className="ml-1 text-[7px] text-[#71717a] italic">
-                                    {prep}
+        <tbody>
+          <tr>
+            {daysWithData.map(({ day, groups }, idx) => {
+              const isLast = idx === daysWithData.length - 1;
+              return (
+                <td
+                  key={`body-${day.date}`}
+                  style={{ width: columnWidth, verticalAlign: 'top' }}
+                  className={`print-day-cell px-2 first:pl-1 last:pr-1 pt-2 pb-2 border-b border-[#d4d4d8] ${
+                    isLast ? '' : 'border-r border-r-[#e4e4e7]'
+                  }`}
+                >
+                  {groups.length === 0 ? (
+                    <p className="text-[8.5px] text-[#a1a1aa] italic py-4 text-center">
+                      Sin comidas
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {groups.map(group => (
+                        <div key={group.moment} className="print-meal-block break-inside-avoid">
+                          <div className="text-[7px] font-semibold uppercase tracking-[0.08em] text-[#71717a] pb-0.5 mb-0.5 border-b border-[#e4e4e7] leading-tight">
+                            {group.label}
+                          </div>
+                          <ul className="space-y-[3px] pt-0.5">
+                            {group.items.map(item => {
+                              const { name, prep } = formatKitchenFoodName(item.entry);
+                              const portionLabel = formatPortion(item.entry);
+                              return (
+                                <li
+                                  key={`${day.date}-${item.entry.id}`}
+                                  className="print-meal-item flex items-baseline justify-between gap-1 text-[8.5px] leading-[1.24] break-inside-avoid"
+                                >
+                                  <span className="text-[#18181b] min-w-0 break-words">
+                                    {name}
+                                    {prep ? (
+                                      <span className="ml-1 text-[7.5px] text-[#71717a] italic">
+                                        {prep}
+                                      </span>
+                                    ) : null}
                                   </span>
-                                ) : null}
-                              </span>
-                              {portionLabel ? (
-                                <span className="shrink-0 text-[8px] font-semibold text-[#18181b] tabular-nums whitespace-nowrap">
-                                  {portionLabel}
-                                </span>
-                              ) : null}
-                            </li>
-                          );
-                        })}
-                      </ul>
+                                  {portionLabel ? (
+                                    <span className="shrink-0 text-[8px] font-semibold text-[#18181b] tabular-nums whitespace-nowrap">
+                                      {portionLabel}
+                                    </span>
+                                  ) : null}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      ))}
                     </div>
-                  ))
-                )}
-              </div>
+                  )}
+                </td>
+              );
+            })}
+          </tr>
+        </tbody>
 
-              {/* Optional Compact Single-Line Day Totals */}
-              {showTotals ? (
-                <div className="mt-2 pt-1.5 border-t border-[#d4d4d8] tabular-nums text-[7.5px] text-[#52525b] leading-tight break-inside-avoid">
-                  <span className="font-semibold text-[#09090b]">
-                    {planned.calories.toLocaleString('es-ES')} kcal
-                  </span>
-                  {' · '}P {Math.round(planned.protein)} · C {Math.round(planned.carbs)} · G{' '}
-                  {Math.round(planned.fats)}
-                </div>
-              ) : null}
-            </section>
-          );
-        })}
-      </div>
+        {showTotals ? (
+          <tfoot>
+            <tr>
+              {daysWithData.map(({ day }, idx) => {
+                const planned = day.totals.planned;
+                const isLast = idx === daysWithData.length - 1;
+                return (
+                  <td
+                    key={`foot-${day.date}`}
+                    style={{ width: columnWidth, verticalAlign: 'top' }}
+                    className={`px-2 first:pl-1 last:pr-1 py-1.5 border-b border-[#d4d4d8] bg-[#fafafa] tabular-nums text-[7.5px] text-[#52525b] leading-tight ${
+                      isLast ? '' : 'border-r border-r-[#e4e4e7]'
+                    }`}
+                  >
+                    <span className="font-semibold text-[#09090b]">
+                      {planned.calories.toLocaleString('es-ES')} kcal
+                    </span>
+                    {' · '}P {Math.round(planned.protein)} · C {Math.round(planned.carbs)} · G{' '}
+                    {Math.round(planned.fats)}
+                  </td>
+                );
+              })}
+            </tr>
+          </tfoot>
+        ) : null}
+      </table>
 
       {/* Whisper-Quiet Legend Footer */}
       <footer className="mt-1.5 pt-1 flex items-center justify-between gap-4 text-[7.5px] text-[#71717a] tabular-nums">
@@ -345,25 +408,19 @@ const WeeklyMenuPrintSheet: React.FC<WeeklyMenuPrintSheetProps> = ({
             <span className="px-1 rounded border border-[#d4d4d8] bg-white text-[#52525b] font-semibold text-[6.5px] uppercase">
               Base
             </span>
-            <span>Estándar</span>
+            {showTotals ? <span>Estándar</span> : null}
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="px-1 rounded border border-[#a1a1aa] bg-[#f4f4f5] text-[#18181b] font-semibold text-[6.5px] uppercase">
               Fuerza
             </span>
-            <span>
-              C {formatDelta(adjustments.strength.carbsDeltaG, 'g')} / G{' '}
-              {formatDelta(adjustments.strength.fatsDeltaG, 'g')}
-            </span>
+            {showTotals && strengthDeltaText ? <span>{strengthDeltaText}</span> : null}
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="px-1 rounded border border-[#111827] bg-[#111827] text-white font-semibold text-[6.5px] uppercase">
               Fondo
             </span>
-            <span>
-              C {formatDelta(adjustments.longRun.carbsDeltaG, 'g')} / G{' '}
-              {formatDelta(adjustments.longRun.fatsDeltaG, 'g')}
-            </span>
+            {showTotals && longRunDeltaText ? <span>{longRunDeltaText}</span> : null}
           </span>
         </div>
         <span className="shrink-0">{generatedDate}</span>
@@ -474,7 +531,9 @@ export const WeeklyMenuPrintView: React.FC<WeeklyMenuPrintViewProps> = ({
                 <span className="material-symbols-outlined text-sm">info</span>
                 <span>
                   En el cuadro de impresión, desactiva{' '}
-                  <strong className="font-medium text-on-surface">«Encabezados y pies de página»</strong>{' '}
+                  <strong className="font-medium text-on-surface">
+                    «Encabezados y pies de página»
+                  </strong>{' '}
                   para ocultar la URL y fecha del navegador.
                 </span>
               </p>
