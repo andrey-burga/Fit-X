@@ -87,8 +87,6 @@ const PREP_WORD_RE = /\b(crudo|cruda|cocido|cocida|hervido|hervida|horneado|horn
 function formatKitchenFoodName(entry: MealLogItem): { name: string; prep: string | null } {
   let clean = (entry.title || '').trim();
 
-  // Convert compound slash parentheticals cleanly without leaving broken "(/ hervido)"
-  // e.g. "Arroz blanco (cocido / hervido)" -> "Arroz blanco cocido"
   clean = clean
     .replace(/\(\s*(cocido|cocida|crudo|cruda)\s*\/[^)]*\)/gi, ' $1')
     .replace(/\(\s*[^/)]*\/\s*(cocido|cocida|crudo|cruda)\s*\)/gi, ' $1')
@@ -98,8 +96,6 @@ function formatKitchenFoodName(entry: MealLogItem): { name: string; prep: string
     .replace(/\s+([,.;:])/g, '$1')
     .trim();
 
-  // If the cleaned name already mentions a preparation state, preserve it as-is
-  // and optionally style only a standalone trailing crudo/a or cocido/a word.
   if (PREP_WORD_RE.test(clean)) {
     const trailingState = clean.match(/\s+(crudo|cruda|cocido|cocida)$/i);
     if (trailingState && typeof trailingState.index === 'number') {
@@ -111,7 +107,6 @@ function formatKitchenFoodName(entry: MealLogItem): { name: string; prep: string
     return { name: clean, prep: null };
   }
 
-  // Only fall back to description when the title has NO preparation state word
   if (entry.description) {
     const descMatch = entry.description.match(/\b(crudo|cruda|cocido|cocida)\b/i);
     if (descMatch) {
@@ -143,31 +138,6 @@ function getProfileBadgeClass(profile: MealDayProfile): string {
   return 'bg-white text-[#52525b] border-[#d4d4d8]';
 }
 
-interface GroupedMomentBlock {
-  moment: MealMomentType;
-  label: string;
-  items: ResolvedMealEntry<MealLogItem>[];
-}
-
-function groupEntriesByMoment(entries: ResolvedMealEntry<MealLogItem>[]): GroupedMomentBlock[] {
-  const buckets = new Map<MealMomentType, ResolvedMealEntry<MealLogItem>[]>();
-  for (const item of entries) {
-    const moment = item.entry.moment;
-    let list = buckets.get(moment);
-    if (!list) {
-      list = [];
-      buckets.set(moment, list);
-    }
-    list.push(item);
-  }
-
-  return MOMENT_ORDER.filter(moment => (buckets.get(moment)?.length ?? 0) > 0).map(moment => ({
-    moment,
-    label: MOMENT_LABELS[moment],
-    items: buckets.get(moment)!,
-  }));
-}
-
 interface WeeklyMenuPrintSheetProps {
   resolvedWeek: ResolvedDayMealPlan<MealLogItem>[];
   weekLabel: string;
@@ -183,45 +153,68 @@ const WeeklyMenuPrintSheet: React.FC<WeeklyMenuPrintSheetProps> = ({
   notes,
   showTotals,
 }) => {
-  const { daysWithData, avgTargetKcal, avgTargetP, avgTargetC, avgTargetF, profileSummary } =
-    useMemo(() => {
-      const counts: Record<MealDayProfile, number> = { Base: 0, Fuerza: 0, Fondo: 0 };
-      let sumKcal = 0;
-      let sumP = 0;
-      let sumC = 0;
-      let sumF = 0;
+  const {
+    daysWithBuckets,
+    activeMoments,
+    avgTargetKcal,
+    avgTargetP,
+    avgTargetC,
+    avgTargetF,
+    profileSummary,
+  } = useMemo(() => {
+    const counts: Record<MealDayProfile, number> = { Base: 0, Fuerza: 0, Fondo: 0 };
+    const populatedMoments = new Set<MealMomentType>();
+    let sumKcal = 0;
+    let sumP = 0;
+    let sumC = 0;
+    let sumF = 0;
 
-      const items = resolvedWeek.map(day => {
-        counts[day.dayProfile] += 1;
-        const target = computeAdjustedMacroTargets(
-          biometrics,
-          dayProfileToNutritionDayType(day.dayProfile)
-        );
-        sumKcal += target.calories;
-        sumP += target.protein;
-        sumC += target.carbs;
-        sumF += target.fats;
-        return {
-          day,
-          target,
-          groups: groupEntriesByMoment(day.entries),
-        };
-      });
+    const items = resolvedWeek.map(day => {
+      counts[day.dayProfile] += 1;
+      const target = computeAdjustedMacroTargets(
+        biometrics,
+        dayProfileToNutritionDayType(day.dayProfile)
+      );
+      sumKcal += target.calories;
+      sumP += target.protein;
+      sumC += target.carbs;
+      sumF += target.fats;
 
-      const divisor = Math.max(1, items.length);
-      const summaryParts = (['Base', 'Fuerza', 'Fondo'] as MealDayProfile[])
-        .filter(p => counts[p] > 0)
-        .map(p => `${counts[p]} ${p}`);
+      const byMoment = new Map<MealMomentType, ResolvedMealEntry<MealLogItem>[]>();
+      for (const entry of day.entries) {
+        populatedMoments.add(entry.entry.moment);
+        let list = byMoment.get(entry.entry.moment);
+        if (!list) {
+          list = [];
+          byMoment.set(entry.entry.moment, list);
+        }
+        list.push(entry);
+      }
 
-      return {
-        daysWithData: items,
-        avgTargetKcal: Math.round(sumKcal / divisor),
-        avgTargetP: Math.round(sumP / divisor),
-        avgTargetC: Math.round(sumC / divisor),
-        avgTargetF: Math.round(sumF / divisor),
-        profileSummary: summaryParts.join(' · '),
-      };
-    }, [resolvedWeek, biometrics]);
+      return { day, target, byMoment };
+    });
+
+    const divisor = Math.max(1, items.length);
+    const summaryParts = (['Base', 'Fuerza', 'Fondo'] as MealDayProfile[])
+      .filter(p => counts[p] > 0)
+      .map(p => `${counts[p]} ${p}`);
+
+    // Show every moment that has at least one entry in the week; if week is completely empty show canonical 5.
+    const moments =
+      populatedMoments.size > 0
+        ? MOMENT_ORDER.filter(m => populatedMoments.has(m))
+        : MOMENT_ORDER;
+
+    return {
+      daysWithBuckets: items,
+      activeMoments: moments,
+      avgTargetKcal: Math.round(sumKcal / divisor),
+      avgTargetP: Math.round(sumP / divisor),
+      avgTargetC: Math.round(sumC / divisor),
+      avgTargetF: Math.round(sumF / divisor),
+      profileSummary: summaryParts.join(' · '),
+    };
+  }, [resolvedWeek, biometrics]);
 
   const adjustments = useMemo(
     () => normalizeDayTypeMacroAdjustments(biometrics.dayTypeMacroAdjustments),
@@ -238,125 +231,125 @@ const WeeklyMenuPrintSheet: React.FC<WeeklyMenuPrintSheetProps> = ({
   );
 
   const generatedDate = useMemo(() => formatGeneratedDate(new Date()), []);
-  const columnWidth = `${100 / Math.max(1, daysWithData.length)}%`;
+  const columnWidth = `${100 / Math.max(1, daysWithBuckets.length)}%`;
 
   return (
     <div
-      className="weekly-menu-print-sheet bg-white text-[#18181b] w-full flex flex-col p-4 print:p-0 box-border"
+      className="weekly-menu-print-sheet bg-white text-[#18181b] w-full flex flex-col justify-between p-4 print:p-0 box-border"
       style={{ fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' }}
     >
-      {/* Minimalist Kitchen Header */}
-      <header className="flex items-baseline justify-between gap-4 pb-2 border-b border-[#18181b]">
-        <div className="flex items-baseline gap-2.5 min-w-0">
-          <h1 className="text-[15px] font-semibold tracking-tight text-[#09090b] whitespace-nowrap">
-            Menú Semanal
-          </h1>
-          <span className="text-[10px] text-[#52525b] tabular-nums truncate">
-            {weekLabel}
-            {profileSummary ? ` · ${profileSummary}` : ''}
-          </span>
-        </div>
-
-        <div className="text-right tabular-nums shrink-0 flex items-baseline gap-2.5">
-          {showTotals ? (
-            <span className="text-[9px] text-[#52525b]">
-              Meta prom.{' '}
-              <strong className="font-semibold text-[#18181b]">
-                {avgTargetKcal.toLocaleString('es-ES')} kcal
-              </strong>
-              {' · '}P {avgTargetP} · C {avgTargetC} · G {avgTargetF}
+      {/* Top Content Group: Header + Row-Aligned Table */}
+      <div className="print-sheet-body flex flex-col flex-1 min-h-0">
+        {/* Minimalist Kitchen Header */}
+        <header className="flex items-baseline justify-between gap-4 pb-2 mb-2 border-b border-[#18181b] shrink-0">
+          <div className="flex items-baseline gap-2.5 min-w-0">
+            <h1 className="text-[16px] font-semibold tracking-tight text-[#09090b] whitespace-nowrap">
+              Menú Semanal
+            </h1>
+            <span className="text-[10.5px] text-[#52525b] tabular-nums truncate">
+              {weekLabel}
+              {profileSummary ? ` · ${profileSummary}` : ''}
             </span>
-          ) : null}
-          <span className="text-[9px] font-semibold tracking-widest uppercase text-[#71717a]">
-            VigorCore
-          </span>
-        </div>
-      </header>
+          </div>
 
-      {notes?.trim() ? (
-        <p className="text-[9px] text-[#3f3f46] py-1.5 border-b border-[#e4e4e7] leading-snug">
-          <span className="font-semibold text-[#18181b]">Notas:</span> {notes.trim()}
-        </p>
-      ) : null}
+          <div className="text-right tabular-nums shrink-0 flex items-baseline gap-3">
+            {showTotals ? (
+              <span className="text-[9.5px] text-[#52525b]">
+                Meta prom.{' '}
+                <strong className="font-semibold text-[#18181b]">
+                  {avgTargetKcal.toLocaleString('es-ES')} kcal
+                </strong>
+                {' · '}P {avgTargetP} · C {avgTargetC} · G {avgTargetF}
+              </span>
+            ) : null}
+            <span className="text-[9.5px] font-semibold tracking-widest uppercase text-[#71717a]">
+              VigorCore
+            </span>
+          </div>
+        </header>
 
-      {/* Fixed 7-Column HTML Table — guaranteed top-baseline alignment in Chrome/Edge PDF */}
-      <table className="weekly-print-table w-full border-collapse table-fixed">
-        <thead>
-          <tr>
-            {daysWithData.map(({ day }, idx) => {
-              const dayAbbr = WEEKDAY_ABBR_ES[day.dayOfWeek] ?? day.date;
-              const isLast = idx === daysWithData.length - 1;
-              return (
-                <th
-                  key={`head-${day.date}`}
-                  style={{ width: columnWidth, verticalAlign: 'middle' }}
-                  className={`text-left font-normal px-2 first:pl-1 last:pr-1 py-2 border-b border-[#18181b] ${
-                    isLast ? '' : 'border-r border-r-[#e4e4e7]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[9.5px] font-semibold text-[#09090b] tracking-tight tabular-nums leading-none whitespace-nowrap">
-                      {dayAbbr}{' '}
-                      <span className="font-normal text-[#52525b]">
-                        {formatShortDate(day.date)}
+        {notes?.trim() ? (
+          <p className="text-[9.5px] text-[#3f3f46] pb-1.5 mb-1.5 border-b border-[#e5e7eb] leading-snug shrink-0">
+            <span className="font-semibold text-[#18181b]">Notas:</span> {notes.trim()}
+          </p>
+        ) : null}
+
+        {/* Fixed 7-Column HTML Table with One Row per Meal Block */}
+        <table className="weekly-print-table w-full border-collapse table-fixed flex-1 border border-[#e5e7eb]">
+          <thead>
+            <tr>
+              {daysWithBuckets.map(({ day }) => {
+                const dayAbbr = WEEKDAY_ABBR_ES[day.dayOfWeek] ?? day.date;
+                return (
+                  <th
+                    key={`head-${day.date}`}
+                    style={{ width: columnWidth, verticalAlign: 'middle' }}
+                    className="text-left font-normal px-[6px] py-[6px] bg-[#fafafa] border border-[#e5e7eb] border-b-[#18181b]"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-semibold text-[#09090b] tracking-tight tabular-nums leading-none whitespace-nowrap">
+                        {dayAbbr}{' '}
+                        <span className="font-normal text-[#52525b]">
+                          {formatShortDate(day.date)}
+                        </span>
                       </span>
-                    </span>
-                    <span
-                      className={`shrink-0 px-1.5 py-[1px] rounded border text-[6.5px] font-semibold uppercase tracking-wider leading-tight ${getProfileBadgeClass(
-                        day.dayProfile
-                      )}`}
-                    >
-                      {day.dayProfile}
-                    </span>
-                  </div>
-                </th>
-              );
-            })}
-          </tr>
-        </thead>
+                      <span
+                        className={`shrink-0 px-1.5 py-[1px] rounded border text-[7px] font-semibold uppercase tracking-wider leading-tight ${getProfileBadgeClass(
+                          day.dayProfile
+                        )}`}
+                      >
+                        {day.dayProfile}
+                      </span>
+                    </div>
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
 
-        <tbody>
-          <tr>
-            {daysWithData.map(({ day, groups }, idx) => {
-              const isLast = idx === daysWithData.length - 1;
-              return (
-                <td
-                  key={`body-${day.date}`}
-                  style={{ width: columnWidth, verticalAlign: 'top' }}
-                  className={`print-day-cell px-2 first:pl-1 last:pr-1 pt-2 pb-2 border-b border-[#d4d4d8] ${
-                    isLast ? '' : 'border-r border-r-[#e4e4e7]'
-                  }`}
-                >
-                  {groups.length === 0 ? (
-                    <p className="text-[8.5px] text-[#a1a1aa] italic py-4 text-center">
-                      Sin comidas
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {groups.map(group => (
-                        <div key={group.moment} className="print-meal-block break-inside-avoid">
-                          <div className="text-[7px] font-semibold uppercase tracking-[0.08em] text-[#71717a] pb-0.5 mb-0.5 border-b border-[#e4e4e7] leading-tight">
-                            {group.label}
-                          </div>
-                          <ul className="space-y-[3px] pt-0.5">
-                            {group.items.map(item => {
+          <tbody>
+            {activeMoments.map(moment => (
+              <React.Fragment key={moment}>
+                {/* Subtle full-width band header aligning every day horizontally */}
+                <tr className="print-moment-header">
+                  <td
+                    colSpan={daysWithBuckets.length}
+                    className="px-[6px] py-[3px] bg-[#f8fafc] border border-[#e5e7eb] text-[7.5px] font-semibold uppercase tracking-[0.1em] text-[#52525b] leading-none"
+                  >
+                    {MOMENT_LABELS[moment]}
+                  </td>
+                </tr>
+
+                {/* 7 aligned meal cells for this moment */}
+                <tr className="print-moment-row">
+                  {daysWithBuckets.map(({ day, byMoment }) => {
+                    const cellItems = byMoment.get(moment) ?? [];
+                    return (
+                      <td
+                        key={`${moment}-${day.date}`}
+                        style={{ width: columnWidth, verticalAlign: 'top' }}
+                        className="print-day-cell p-[6px] border border-[#e5e7eb] bg-white"
+                      >
+                        {cellItems.length > 0 ? (
+                          <ul className="space-y-1">
+                            {cellItems.map(item => {
                               const { name, prep } = formatKitchenFoodName(item.entry);
                               const portionLabel = formatPortion(item.entry);
                               return (
                                 <li
                                   key={`${day.date}-${item.entry.id}`}
-                                  className="print-meal-item flex items-baseline justify-between gap-1 text-[8.5px] leading-[1.24] break-inside-avoid"
+                                  className="print-meal-item flex items-baseline justify-between gap-1.5 text-[9.5px] leading-[1.35] break-inside-avoid"
                                 >
                                   <span className="text-[#18181b] min-w-0 break-words">
                                     {name}
                                     {prep ? (
-                                      <span className="ml-1 text-[7.5px] text-[#71717a] italic">
+                                      <span className="ml-1 text-[8px] text-[#71717a] italic">
                                         {prep}
                                       </span>
                                     ) : null}
                                   </span>
                                   {portionLabel ? (
-                                    <span className="shrink-0 text-[8px] font-semibold text-[#18181b] tabular-nums whitespace-nowrap">
+                                    <span className="shrink-0 text-[9px] font-semibold text-[#09090b] tabular-nums whitespace-nowrap">
                                       {portionLabel}
                                     </span>
                                   ) : null}
@@ -364,45 +357,42 @@ const WeeklyMenuPrintSheet: React.FC<WeeklyMenuPrintSheetProps> = ({
                               );
                             })}
                           </ul>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </td>
-              );
-            })}
-          </tr>
-        </tbody>
+                        ) : null}
+                      </td>
+                    );
+                  })}
+                </tr>
+              </React.Fragment>
+            ))}
+          </tbody>
 
-        {showTotals ? (
-          <tfoot>
-            <tr>
-              {daysWithData.map(({ day }, idx) => {
-                const planned = day.totals.planned;
-                const isLast = idx === daysWithData.length - 1;
-                return (
-                  <td
-                    key={`foot-${day.date}`}
-                    style={{ width: columnWidth, verticalAlign: 'top' }}
-                    className={`px-2 first:pl-1 last:pr-1 py-1.5 border-b border-[#d4d4d8] bg-[#fafafa] tabular-nums text-[7.5px] text-[#52525b] leading-tight ${
-                      isLast ? '' : 'border-r border-r-[#e4e4e7]'
-                    }`}
-                  >
-                    <span className="font-semibold text-[#09090b]">
-                      {planned.calories.toLocaleString('es-ES')} kcal
-                    </span>
-                    {' · '}P {Math.round(planned.protein)} · C {Math.round(planned.carbs)} · G{' '}
-                    {Math.round(planned.fats)}
-                  </td>
-                );
-              })}
-            </tr>
-          </tfoot>
-        ) : null}
-      </table>
+          {showTotals ? (
+            <tfoot>
+              <tr>
+                {daysWithBuckets.map(({ day }) => {
+                  const planned = day.totals.planned;
+                  return (
+                    <td
+                      key={`foot-${day.date}`}
+                      style={{ width: columnWidth, verticalAlign: 'middle' }}
+                      className="px-[6px] py-[5px] border border-[#e5e7eb] border-t-[#d4d4d8] bg-[#fafafa] tabular-nums text-[8px] text-[#52525b] leading-tight"
+                    >
+                      <span className="font-semibold text-[#09090b]">
+                        {planned.calories.toLocaleString('es-ES')} kcal
+                      </span>
+                      {' · '}P {Math.round(planned.protein)} · C {Math.round(planned.carbs)} · G{' '}
+                      {Math.round(planned.fats)}
+                    </td>
+                  );
+                })}
+              </tr>
+            </tfoot>
+          ) : null}
+        </table>
+      </div>
 
-      {/* Whisper-Quiet Legend Footer */}
-      <footer className="mt-1.5 pt-1 flex items-center justify-between gap-4 text-[7.5px] text-[#71717a] tabular-nums">
+      {/* Whisper-Quiet Legend Footer pinned cleanly to bottom of page */}
+      <footer className="mt-2 pt-1.5 flex items-center justify-between gap-4 text-[8px] text-[#71717a] tabular-nums shrink-0">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
           <span className="inline-flex items-center gap-1">
             <span className="px-1 rounded border border-[#d4d4d8] bg-white text-[#52525b] font-semibold text-[6.5px] uppercase">
@@ -482,7 +472,7 @@ export const WeeklyMenuPrintView: React.FC<WeeklyMenuPrintViewProps> = ({
         onClick={onClose}
       >
         <div
-          className="bg-surface-container-lowest border border-outline-variant rounded-2xl w-full max-w-[1220px] mx-auto max-h-full flex flex-col overflow-hidden"
+          className="bg-surface-container-lowest border border-outline-variant rounded-2xl w-full max-w-[1260px] mx-auto max-h-full flex flex-col overflow-hidden"
           onClick={e => e.stopPropagation()}
         >
           {/* Preview Modal Header */}
@@ -542,7 +532,7 @@ export const WeeklyMenuPrintView: React.FC<WeeklyMenuPrintViewProps> = ({
 
           {/* Paper Preview Area */}
           <div className="flex-1 overflow-auto bg-[#e4e4e7] dark:bg-[#18181b] p-3 sm:p-6">
-            <div className="mx-auto bg-white text-[#18181b] border border-[#d4d4d8] rounded-sm min-w-[940px] max-w-[1120px] p-4 shadow-sm">
+            <div className="mx-auto bg-white text-[#18181b] border border-[#d4d4d8] rounded-sm min-w-[980px] max-w-[1160px] p-4 shadow-sm">
               <WeeklyMenuPrintSheet
                 resolvedWeek={resolvedWeek}
                 weekLabel={weekLabel}
